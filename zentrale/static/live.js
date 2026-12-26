@@ -92,7 +92,7 @@ export async function live(e, s, {filter, kopf, status, hole, uebersetze, sende,
     const st = status()
     setze(lage, !st.mqtt.eingerichtet ? "" : !st.mqtt.verbunden ? "Keine Verbindung zum Broker" : steht() ? `${angehalten ? "Angehalten" : "Angehalten, solange die Maus über der Liste ist"}${wartend.length ? `, ${wartend.length >= ZEILEN ? "mehr als " : ""}${mehrzahl(wartend.length, "neue Nachricht", "neue Nachrichten")}` : ""}` : "Läuft mit. Rechtsklick auf eine Nachricht oder „⋯“ öffnet das Menü.")
     if (!gezeigt && !wartend.length && !liste.childElementCount)
-      setze(liste, h("div", {class: "leer"}, !st.mqtt.eingerichtet ? [h("h2", {}, "Kein Broker verbunden"), h("a", {class: "knopf haupt", href: "#einstellungen"}, "Broker verbinden")] : [h("h2", {}, suche.value ? "Kein Treffer" : "Noch keine Nachrichten"), h("p", {}, "Neue Nachrichten erscheinen hier sofort.")]))
+      setze(liste, h("div", {class: "leer"}, !st.mqtt.eingerichtet ? [h("h2", {}, "Kein Broker verbunden"), h("a", {class: "knopf haupt", href: "#einstellungen/mqtt"}, "Broker verbinden")] : [h("h2", {}, suche.value ? "Kein Treffer" : "Noch keine Nachrichten"), h("p", {}, "Neue Nachrichten erscheinen hier sofort.")]))
   }
   async function holeNeue() {
     if (holt) return; holt = true

@@ -1,5 +1,6 @@
 import {h, setze, bild, marke, knopf, api, hinweis, mache, dialog, frage, feld, haken, vor, uhr, datum, mehrzahl, pruefung, fertig} from "./basis.js"
 import {laeufe} from "./laeufe.js"
+import {einstellungen, mqttZustand, influxZustand, gitZustand} from "./einstellungen.js"
 import {flach, live, oeffne} from "./live.js"
 
 const app = document.getElementById("app")
@@ -48,13 +49,12 @@ const probleme = s => s.probleme.map(p => ({t: p.titel, d: p.zeit ? `${p.text}, 
 function lage(s) {
   const m = s.mqtt, laufen = s.skripte.filter(k => k.zustand !== "aus").length, kaputt = s.skripte.filter(k => k.zustand === "fehler").length
   const gestoert = s.wache.filter(w => w.zustand === "gestört").length, gut = s.wache.filter(w => w.zustand === "ok").length
-  const git = v => !v.eingerichtet ? ["ruhig", "nicht verbunden"] : ({ok: ["gut", "abgeglichen"], verfuegbar: ["achtung", "Update verfügbar"], konflikt: ["schlecht", "Entscheidung nötig"], abgelehnt: ["schlecht", "Update abgelehnt"], fehler: ["schlecht", "Fehler"]})[v.zustand] || ["ruhig", "wartet"]
   return [
-    ["Broker", ...(!m.eingerichtet ? ["ruhig", "nicht eingerichtet"] : m.verbunden ? m.nur_lesen ? ["achtung", "hört nur zu"] : ["gut", "verbunden"] : m.fehler ? ["schlecht", "getrennt"] : ["ruhig", "verbindet"]), "einstellungen", m.fehler && !m.verbunden ? m.fehler : m.eingerichtet ? `${m.host}, ${mehrzahl(m.topics, "Topic", "Topics")}` : ""],
+    ["Broker", ...mqttZustand(m), "einstellungen/mqtt", m.fehler && !m.verbunden ? m.fehler : m.eingerichtet ? `${m.host}, ${mehrzahl(m.topics, "Topic", "Topics")}` : ""],
     ["Skripte", ...(s.motor.zustand === "abgestürzt" ? ["schlecht", "abgestürzt"] : s.motor.zustand !== "läuft" ? ["ruhig", "starten"] : kaputt || s.motor.systemfehler ? ["schlecht", kaputt ? `${kaputt} mit Fehler` : "Fehler"] : ["gut", laufen ? `${laufen} aktiv` : "bereit"]), "skripte", "HABApp " + s.motor.zustand],
     ["Überwachung", ...(gestoert ? ["schlecht", `${gestoert} gestört`] : gut ? ["gut", `${gut} OK`] : ["ruhig", s.wache.length ? "wartet" : "leer"]), "ueberwachung", `${gut} von ${s.wache.length} OK`],
-    ...influxZiele(s).map(i => [i.titel, ...(i.fehler ? ["schlecht", "nimmt nichts an"] : m.nur_lesen ? ["achtung", "aus, nur zuhören"] : i.zuletzt ? ["gut", "schreibt"] : ["ruhig", "noch keine Werte"]), "einstellungen", i.fehler ? `${i.fehler}, ${mehrzahl(i.wartend, "Wert wartet", "Werte warten")}` : i.zuletzt ? `${mehrzahl(i.geschrieben, "Wert", "Werte")} seit dem Start der Skripte` : ""]),
-    ...Object.values(s.server).map(v => [v.name, ...git(v), v.eingerichtet ? "versionen" : "einstellungen", v.text || ""]),
+    ...influxZiele(s).map(i => [i.titel, ...influxZustand(i, m), "einstellungen/influx" + (i.name ? "/" + i.name : ""), i.fehler ? `${i.fehler}, ${mehrzahl(i.wartend, "Wert wartet", "Werte warten")}` : i.zuletzt ? `${mehrzahl(i.geschrieben, "Wert", "Werte")} seit dem Start der Skripte` : ""]),
+    ...Object.entries(s.server).map(([k, v]) => [v.name, ...gitZustand(v), v.eingerichtet ? "versionen" : "einstellungen/" + k, v.text || ""]),
     ["RUSH", ...(s.startet_neu ? ["achtung", "startet neu"] : ({ok: ["gut", s.version], verfuegbar: ["achtung", "Update verfügbar"], abgelehnt: ["schlecht", "Update abgelehnt"], fehler: ["achtung", "Update nicht prüfbar"]})[s.quelle.zustand] || ["ruhig", s.version]), "versionen", s.quelle.text || ""]]
 }
 let leisteAlt = ""
@@ -138,7 +138,7 @@ BAU.uebersicht = (e, s) => {
   const problemliste = bereich(() => probleme(status), () => { const p = probleme(status); return p.length > 0 && h("section", {class: "abschnitt"}, h("h2", {}, "Das braucht Aufmerksamkeit"), h("ul", {class: "liste"}, p.map(x => h("li", {}, bild_z("schlecht"), h("a", {class: "haupt-text", href: "#" + x.z}, h("b", {}, x.t), h("span", {}, x.d)))))) })
   const schritte = bereich(() => [status.mqtt.eingerichtet, Object.values(status.server).map(v => v.eingerichtet), status.uebersetzt, status.skripte.length, status.image_neu_bauen, status.benachrichtigung.kanaele.length], () => {
     const offen = []
-    if (!status.mqtt.eingerichtet) offen.push(["MQTT-Broker verbinden", "Adresse, Benutzer und Passwort eintragen.", "#einstellungen", "Verbinden"])
+    if (!status.mqtt.eingerichtet) offen.push(["MQTT-Broker verbinden", "Adresse, Benutzer und Passwort eintragen.", "#einstellungen/mqtt", "Verbinden"])
     if (!Object.values(status.server).some(v => v.eingerichtet)) offen.push(["GitHub oder Gitea verbinden", "Sichert jede Version und bringt neue Skripte automatisch hierher.", "#einstellungen", "Verbinden"])
     if (status.mqtt.eingerichtet && !status.uebersetzt) offen.push(["Erstes Topic vereinheitlichen", "Ein altes Topic auswählen und ihm einen einheitlichen Namen geben.", "#topics", "Topics ansehen"])
     if (!status.skripte.length) offen.push(["Erstes Skript anlegen", "Mit einer Vorlage beginnen, der passende Test ist schon dabei.", "#skripte", "Skript anlegen"])
@@ -309,7 +309,7 @@ BAU.topics = async (e, s, teil, wort) => {
         neu.set(t.topic, z)
       }
       if ([...neu.keys()].join("\n") !== [...zeilen.keys()].join("\n") || !liste.childElementCount)
-        setze(liste, neu.size ? [...neu.values()] : h("div", {class: "leer"}, d.gesamt ? [h("h2", {}, "Kein Treffer"), h("p", {}, "Mehrere Wörter schränken die Suche weiter ein.")] : !status.mqtt.eingerichtet ? [h("h2", {}, "Kein Broker verbunden"), h("a", {class: "knopf haupt", href: "#einstellungen"}, "Broker verbinden")] : [h("h2", {}, status.mqtt.verbunden ? "Noch keine Nachrichten" : "Keine Verbindung zum Broker"), h("p", {}, status.mqtt.fehler || "Sobald ein Gerät etwas sendet, erscheint es hier.")]))
+        setze(liste, neu.size ? [...neu.values()] : h("div", {class: "leer"}, d.gesamt ? [h("h2", {}, "Kein Treffer"), h("p", {}, "Mehrere Wörter schränken die Suche weiter ein.")] : !status.mqtt.eingerichtet ? [h("h2", {}, "Kein Broker verbunden"), h("a", {class: "knopf haupt", href: "#einstellungen/mqtt"}, "Broker verbinden")] : [h("h2", {}, status.mqtt.verbunden ? "Noch keine Nachrichten" : "Keine Verbindung zum Broker"), h("p", {}, status.mqtt.fehler || "Sobald ein Gerät etwas sendet, erscheint es hier.")]))
       zeilen = neu
       if (gewaehlt) await zeigeDetail(gewaehlt)
     } catch { /* die Statusleiste meldet Verbindungsprobleme */ } finally { laedt = false }
@@ -346,7 +346,7 @@ async function statistik(e, s, reiter) {
   async function lade() {
     if (Date.now() - zuletzt < 10000) return; zuletzt = Date.now()
     const d = await api("statistik"); if (seite !== s) return
-    if (!d.topics) { setze(inhaltS, h("div", {class: "leer"}, h("h2", {}, "Noch nichts gezählt"), h("p", {}, status.mqtt.eingerichtet ? "Sobald ein Gerät etwas sendet, erscheint es hier." : "RUSH zählt mit, sobald der Broker verbunden ist."), !status.mqtt.eingerichtet && h("a", {class: "knopf haupt", href: "#einstellungen"}, "Broker verbinden"))); return }
+    if (!d.topics) { setze(inhaltS, h("div", {class: "leer"}, h("h2", {}, "Noch nichts gezählt"), h("p", {}, status.mqtt.eingerichtet ? "Sobald ein Gerät etwas sendet, erscheint es hier." : "RUSH zählt mit, sobald der Broker verbunden ist."), !status.mqtt.eingerichtet && h("a", {class: "knopf haupt", href: "#einstellungen/mqtt"}, "Broker verbinden"))); return }
     setze(inhaltS, h("p", {}, h("b", {}, anzahl(d.topics, "Topic", "Topics")), ` und ${anzahl(d.nachrichten, "Nachricht", "Nachrichten")} seit ${new Date(d.seit * 1000).toLocaleString("de-DE", {day: "numeric", month: "long", hour: "2-digit", minute: "2-digit"})}. Zurzeit etwa ${zahlText(Math.round(d.je_minute))} je Minute.`),
       d.uebergangen > 0 && h("p", {class: "kasten achtung", style: "margin-top:12px"}, "Mehr als 10.000 Topics. Weitere werden nicht mehr gezählt."),
       block("Auffälligkeiten", null, d.auffaellig.length ? h("ul", {class: "liste"}, d.auffaellig.map(a => h("li", {}, h("div", {class: "haupt-text"}, h("b", {}, a.titel), h("span", {}, a.text), a.topics.length > 0 && h("details", {class: "klein", open: offen.has(a.titel), ontoggle: ev => offen[ev.target.open ? "add" : "delete"](a.titel)}, h("summary", {}, "Topics ansehen"), a.topics.map(t => h("div", {}, link(t))), a.anzahl > a.topics.length && h("div", {class: "leise"}, `und ${zahlText(a.anzahl - a.topics.length)} weitere`))), h("span", {class: "leise klein"}, a.topics.length ? anzahl(a.anzahl, "Topic", "Topics") : `${a.anzahl} Schreibweisen`)))) : h("p", {class: "leise"}, "Nichts gefunden, die Formate sind einheitlich.")),
@@ -453,7 +453,7 @@ BAU.ueberwachung = async (e, s) => {
   const sortiert = art => status.wache.filter(w => w.art === art).map(fest).sort((a, b) => (b.zustand === "gestört") - (a.zustand === "gestört") || a.name.localeCompare(b.name))
   const teil = [bereich(() => sortiert("dienst"), () => { const l = sortiert("dienst"); return l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => dienst(tab.dienste.find(d => d.name === w.name) || {}, danach, w.name)))) : h("div", {class: "leer"}, h("p", {}, "Noch kein Dienst eingetragen.")) }),
     bereich(() => [sortiert("gruppe"), status.neustart, status.mqtt.nur_lesen], () => { const l = sortiert("gruppe"), n = status.neustart; return [l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => gruppe(tab.gruppen.find(g => g.name === w.name) || {}, danach, w.name)))) : h("div", {class: "leer"}, h("p", {}, "Noch keine Gruppe eingetragen.")),
-      l.some(w => w.neustart) && h("p", {class: "leise klein", style: "margin-top:10px"}, !n.an ? ["Der Neustart des Brokers ist noch nicht eingerichtet. ", h("a", {href: "#einstellungen"}, "Einrichten")] : status.mqtt.nur_lesen ? "Solange „Nur zuhören“ an ist, startet RUSH den Broker nicht neu." : n.fehler ? "Letzter Neustart des Brokers fehlgeschlagen: " + n.fehler : n.letzter ? "Broker zuletzt neu gestartet " + vor(n.letzter) : "RUSH startet den Broker bei Funkstille neu.")] }),
+      l.some(w => w.neustart) && h("p", {class: "leise klein", style: "margin-top:10px"}, !n.an ? ["Der Neustart des Brokers ist noch nicht eingerichtet. ", h("a", {href: "#einstellungen/neustart"}, "Einrichten")] : status.mqtt.nur_lesen ? "Solange „Nur zuhören“ an ist, startet RUSH den Broker nicht neu." : n.fehler ? "Letzter Neustart des Brokers fehlgeschlagen: " + n.fehler : n.letzter ? "Broker zuletzt neu gestartet " + vor(n.letzter) : "RUSH startet den Broker bei Funkstille neu.")] }),
     bereich(() => sortiert("geraet"), () => { const l = sortiert("geraet"); return l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => { const x = tab.werte.find(y => y.nach === "haus/" + w.name); if (x) uebersetze(x, danach, x.nach) }))) : h("div", {class: "leer"}, h("p", {}, "Wähle beim Vereinheitlichen eines Topics „Bei Funkstille“ eine Zeit. Dann erscheint das Gerät hier.")) })]
   setze(e, kopf("Überwachung", "Störungen erscheinen hier und in Home Assistant als Problem-Sensor.", h("div", {class: "reihe"}, knopf("Als Text", ev => mache(ev, () => alsText(danach)), {art: "blass", titel: "Alle Dienste und Gruppen auf einmal bearbeiten"}), knopf("Gruppe hinzufügen", () => gruppe({}, danach)), knopf("Dienst hinzufügen", () => dienst({}, danach), {art: "haupt"}))),
     h("section", {}, h("h2", {style: "margin-bottom:10px"}, "Dienste"), teil[0]), h("section", {class: "abschnitt"}, h("h2", {}, "Topic-Gruppen"), teil[1]), h("section", {class: "abschnitt"}, h("h2", {}, "Geräte"), teil[2]))
@@ -544,75 +544,6 @@ BAU.protokoll = async (e, s, teil, suchtext = "") => {
 }
 
 // ---------- Einstellungen ----------
-BAU.einstellungen = async (e, s) => {
-  const d = await api("einstellungen"); if (seite !== s) return
-  const m = d.mqtt, geheim = da => h("input", {type: "password", autocomplete: "off", placeholder: da ? "gespeichert, zum Ändern neu eingeben" : ""})
-  const host = h("input", {value: m.host, placeholder: "192.168.1.10", required: true, spellcheck: "false"}), port = h("input", {inputmode: "numeric", value: m.port}), nutzer = h("input", {value: m.nutzer, autocomplete: "off", spellcheck: "false"}), pw = geheim(m.hat_passwort), tls = haken("Verschlüsselt (TLS)", m.tls), ungeprueft = haken("Zertifikat nicht prüfen", m.ungeprueft, "Für einen Broker mit selbst erstelltem Zertifikat."), lesen = haken("Nur zuhören", m.nur_lesen, "Skripte laufen mit, senden aber nichts. Gut zum Ausprobieren neben Node-RED.")
-  const mqttForm = h("form", {class: "formular", onsubmit: ev => mache(ev, async () => { await api("einstellungen/mqtt", {host: host.value, port: port.value, nutzer: nutzer.value, passwort: pw.value || (nutzer.value ? null : ""), tls: tls.eingabe.checked, ungeprueft: ungeprueft.eingabe.checked, nur_lesen: lesen.eingabe.checked}); hinweis("Verbunden und gespeichert"); await hole(); zeige() })},
-    h("div", {class: "zwei"}, feld("Adresse des Brokers", host), feld("Port", port)), h("div", {class: "zwei"}, feld("Benutzer", nutzer), feld("Passwort", pw)), tls, ungeprueft, lesen, h("div", {}, h("button", {class: "knopf haupt"}, "Verbinden und speichern")))
-  const git = (k, name, bsp, hilfe) => {
-    const g = d.git[k], url = h("input", {value: g.url.replace(/\.git$/, ""), placeholder: bsp, spellcheck: "false", type: "url"}), token = geheim(g.hat_token)
-    return h("form", {class: "formular", onsubmit: ev => mache(ev, async () => { await api("einstellungen/git/" + k, {url: url.value, token: token.value || null}); hinweis(url.value ? `Mit ${name} verbunden, der Abgleich läuft` : `${name} getrennt`); await hole(); zeige() })},
-      h("div", {class: "reihe"}, h("h3", {}, name), g.url ? (status.server[k].zustand === "ok" ? marke("gut", "Verbunden") : marke("achtung", status.server[k].text || "Abgleich steht aus")) : marke("ruhig", "Nicht verbunden")), feld("Adresse des Repositorys", url), feld("Zugangsschlüssel (Token)", token, hilfe),
-      h("div", {class: "reihe"}, h("button", {class: "knopf haupt"}, "Verbinden und speichern"), g.url && knopf("Trennen", () => frage(`${name} trennen?`, "Hier läuft alles weiter. Das Repository dort bleibt bestehen.", "Trennen", async () => { await api("einstellungen/git/" + k, {url: ""}); await hole(); zeige() }))))
-  }
-  const n = d.neustart, nAn = haken("Broker bei Störung neu starten", n.an, "Wenn eine Topic-Gruppe mit dieser Option verstummt oder der Broker eine Minute nicht erreichbar ist. Hilft es nicht, wartet RUSH jedes Mal länger."), nUrl = h("input", {value: n.url, placeholder: "http://192.168.1.10:5001", spellcheck: "false"}), nName = h("input", {value: n.container, required: true, spellcheck: "false"})
-  const helfer = () => `services:
-  rush-neustart:
-    image: ghcr.io/tedeler/rush:latest
-    container_name: rush-neustart
-    command: python /app/neustart.py
-    restart: unless-stopped
-    ports:
-      - "5001:5001"
-    environment:
-      CONTAINER: ${nName.value.trim()}
-      SCHLUESSEL: ${n.schluessel}
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-`
-  const helferText = h("pre", {}, helfer()); nName.oninput = () => setze(helferText, helfer())
-  const neustartForm = h("form", {class: "formular", onsubmit: ev => mache(ev, async () => { await api("einstellungen/neustart", {an: nAn.eingabe.checked, url: nUrl.value, container: nName.value}); hinweis(nAn.eingabe.checked ? "Helfer gefunden, Neustart eingerichtet" : "Gespeichert"); await hole() })},
-    nAn, h("div", {class: "zwei"}, feld("Name des Broker-Containers", nName), feld("Adresse des Helfers", nUrl)),
-    h("details", {}, h("summary", {}, "Helfer auf dem Host des Brokers einrichten"), h("p", {class: "hilfe", style: "margin:10px 0"}, "Dort als neuen Stack starten. Der Helfer kann nur diesen einen Container neu starten und nur mit diesem Schlüssel."), h("div", {class: "kasten"}, helferText, h("div", {}, knopf("Kopieren", () => kopiere(helfer()))))),
-    h("div", {}, h("button", {class: "knopf haupt"}, "Prüfen und speichern")))
-  const influxForm = (name, i) => {        // name "": das erste Ziel, null: ein neues
-    const erstes = name === "", iName = h("input", {required: true, pattern: "[a-z0-9_\\-]{1,30}", title: "Kleinbuchstaben, Ziffern, - und _", placeholder: "neu", autocomplete: "off", spellcheck: "false"})
-    const iUrl = h("input", {value: i.url, required: !erstes, placeholder: "http://192.168.1.10:8086", spellcheck: "false"}), iOrg = h("input", {value: i.org, autocomplete: "off", spellcheck: "false"}), iBucket = h("input", {value: i.bucket, autocomplete: "off", spellcheck: "false"}), iToken = geheim(i.hat_token)
-    const ziel = () => name ?? iName.value.trim()
-    return h("form", {class: "formular", onsubmit: ev => mache(ev, async () => { await api("einstellungen/influx", {name: ziel(), neu: name === null, url: iUrl.value, org: iOrg.value, bucket: iBucket.value, token: iToken.value || null}); hinweis(iUrl.value.trim() ? "InfluxDB verbunden und gespeichert" : "InfluxDB getrennt"); await hole(); zeige() })},
-      name === null && feld("Name", iName, "So nennen Skripte dieses Ziel: self.influx(…, ziel=\"neu\")"),
-      feld("Adresse", iUrl), h("div", {class: "zwei"}, feld("Organisation", iOrg), feld("Bucket", iBucket)), feld("Zugangsschlüssel (Token)", iToken, "In InfluxDB unter Load Data, API Tokens. Schreibrecht auf diesen Bucket genügt."), h("div", {class: "reihe"}, h("button", {class: "knopf haupt"}, "Prüfen und speichern"), i.url && knopf("Trennen", () => frage(erstes ? "InfluxDB trennen?" : `InfluxDB „${name}“ trennen?`, "Skripte schreiben dann keine Messwerte mehr dorthin. Gespeicherte Werte bleiben erhalten.", "Trennen", async () => { await api("einstellungen/influx", {name, url: "", org: "", bucket: ""}); await hole(); zeige() }))))
-  }
-  const influxTeil = [influxForm("", d.influx), Object.entries(d.influx_weitere).map(([n, i]) => [h("h3", {style: "margin:28px 0 12px"}, `Weitere InfluxDB: ${n}`), influxForm(n, i)]),
-    d.influx.url && h("details", {style: "margin-top:20px"}, h("summary", {}, "Weitere InfluxDB hinzufügen"), h("p", {class: "hilfe", style: "margin:10px 0"}, "Zum Beispiel für einen Umzug: Alte Skripte schreiben weiter in die erste, neue in diese. Fällt eine aus, schreibt die andere weiter."), influxForm(null, {url: "", org: "", bucket: ""}))]
-  // Benachrichtigung: je Weg ein Formular, gespeichert wird erst nach einer Testnachricht
-  const weg = (k, name, felder, werte, text) => { const stand = status.benachrichtigung.kanaele.find(x => x.kanal === k), an = d[k].an
-    return h("form", {class: "formular", onsubmit: ev => mache(ev, async () => { await api("einstellungen/benachrichtigung/" + k, {an: true, ...werte()}); hinweis(`Testnachricht per ${name} verschickt und gespeichert`); await hole(); zeige() })},
-      h("div", {class: "reihe"}, h("h3", {}, name), !an ? marke("ruhig", "Aus") : stand?.fehler ? marke("schlecht", "Kommt nicht an") : marke("gut", "An")), stand?.fehler && h("p", {class: "leise klein"}, stand.fehler), text && h("p", {class: "leise klein"}, text), felder,
-      h("div", {class: "reihe"}, h("button", {class: "knopf haupt"}, an ? "Testen und speichern" : "Testen und einschalten"), an && knopf("Ausschalten", ev => mache(ev, async () => { await api("einstellungen/benachrichtigung/" + k, {an: false}); hinweis(`${name} ausgeschaltet`); await hole(); zeige() })))) }
-  const ml = d.email, sg = d.signal, PORT = {starttls: 587, tls: 465, keine: 25}
-  const mHost = h("input", {value: ml.host, required: true, placeholder: "smtp.example.org", spellcheck: "false"}), mPort = h("input", {inputmode: "numeric", value: ml.port}), mArt = h("select", {}, [["starttls", "STARTTLS"], ["tls", "TLS"], ["keine", "Keine"]].map(([k, t]) => h("option", {value: k, selected: k === ml.sicherheit}, t)))
-  mArt.onchange = () => { if (Object.values(PORT).includes(Number(mPort.value))) mPort.value = PORT[mArt.value] }
-  const mNutzer = h("input", {value: ml.nutzer, autocomplete: "off", spellcheck: "false"}), mPw = geheim(ml.hat_passwort), mVon = h("input", {value: ml.absender, type: "email", placeholder: "wie der Benutzer"}), mAn = h("input", {value: ml.empfaenger.join(", "), required: true, spellcheck: "false", placeholder: "name@example.org"})
-  const emailForm = weg("email", "E-Mail", [feld("Postausgangsserver (SMTP)", mHost), h("div", {class: "zwei"}, feld("Verschlüsselung", mArt), feld("Port", mPort)), h("div", {class: "zwei"}, feld("Benutzer", mNutzer), feld("Passwort", mPw, "Manche Anbieter verlangen ein eigenes App-Passwort.")), h("div", {class: "zwei"}, feld("Absender", mVon), feld("Empfänger", mAn, "Mehrere mit Komma trennen."))],
-    () => ({host: mHost.value, port: mPort.value, sicherheit: mArt.value, nutzer: mNutzer.value, passwort: mPw.value || null, absender: mVon.value, empfaenger: mAn.value}))
-  const gUrl = h("input", {value: sg.url, required: true, placeholder: "http://signal-api:8080", spellcheck: "false"}), gVon = h("input", {value: sg.absender, required: true, inputmode: "tel", placeholder: "+491701234567"}), gAn = h("input", {value: sg.empfaenger.join(", "), required: true, spellcheck: "false", placeholder: "+491701234567"})
-  const signalForm = weg("signal", "Signal", [feld("Adresse des Containers", gUrl), h("div", {class: "zwei"}, feld("Nummer des Absenders", gVon, "Die Nummer, die im Container angemeldet ist."), feld("Empfänger", gAn, "Mehrere mit Komma trennen, Gruppen als group.…"))],
-    () => ({url: gUrl.value, absender: gVon.value, empfaenger: gAn.value}), ["Braucht einen eigenen Container mit ", h("a", {href: "https://github.com/bbernhard/signal-cli-rest-api", target: "_blank", rel: "noreferrer"}, "signal-cli-rest-api"), " im selben Docker-Netz."])
-  const wiederGut = haken("Auch melden, wenn es wieder geht", d.benachrichtigung.behoben, null, ev => mache(null, async () => { await api("einstellungen/benachrichtigung", {behoben: ev.target.checked}); hinweis("Gespeichert") }))
-  const auto = haken("Neue Versionen automatisch übernehmen", d.update.an, "Nur nach bestandenen Tests. Startet eine neue Version nicht, läuft von selbst wieder die vorige."), minuten = h("select", {}, [1, 5, 15, 60, 360, 1440].map(n => h("option", {value: n, selected: n === d.update.minuten}, `Alle ${dauer(n * 60)}`.replace("Alle 1 Minute", "Jede Minute").replace("Alle 1 Stunde", "Jede Stunde").replace("Alle 1 Tag", "Einmal am Tag"))))
-  const updateForm = h("form", {class: "formular", onsubmit: ev => mache(ev, async () => { await api("einstellungen/update", {an: auto.eingabe.checked, minuten: Number(minuten.value)}); hinweis("Gespeichert") })}, auto, feld("Nach Neuem sehen", minuten), h("div", {}, h("button", {class: "knopf haupt"}, "Speichern")))
-  const alt = h("input", {type: "password", autocomplete: "current-password", required: true}), neu = h("input", {type: "password", autocomplete: "new-password", required: true, minlength: 8})
-  const pwForm = h("form", {class: "formular", onsubmit: ev => mache(ev, async () => { await api("einstellungen/passwort", {alt: alt.value, neu: neu.value}); alt.value = neu.value = ""; hinweis("Passwort geändert, andere Geräte sind abgemeldet") })}, h("div", {class: "zwei"}, feld("Bisheriges Passwort", alt), feld("Neues Passwort", neu, "Mindestens 8 Zeichen")), h("div", {}, h("button", {class: "knopf"}, "Passwort ändern")))
-  setze(e, kopf("Einstellungen"), h("section", {}, h("h2", {style: "margin-bottom:14px"}, "MQTT-Broker"), mqttForm),
-    h("section", {class: "abschnitt"}, h("h2", {}, "Benachrichtigung"), h("p", {class: "leise", style: "max-width:65ch;margin-bottom:18px"}, "RUSH meldet sich, wenn auf der Übersicht etwas Aufmerksamkeit braucht. Was sich in ein paar Minuten von selbst erledigt, wird nicht gemeldet. Sind beide Wege an, gehen Nachrichten über beide."),
-      h("div", {style: "margin-bottom:22px"}, wiederGut), h("div", {class: "nebeneinander"}, signalForm, emailForm)),
-    h("section", {class: "abschnitt"}, h("h2", {}, "Neustart des Brokers"), neustartForm),
-    h("section", {class: "abschnitt"}, h("h2", {}, "InfluxDB"), h("p", {class: "leise", style: "max-width:65ch;margin-bottom:18px"}, "Für Skripte, die Messwerte aufzeichnen. Die Vorlage „Steckdosen nach InfluxDB“ ist ein fertiges Beispiel."), influxTeil),
-    h("section", {class: "abschnitt"}, h("h2", {}, "GitHub und Gitea"), h("p", {class: "leise", style: "max-width:65ch;margin-bottom:18px"}, "Hier werden deine Skripte gesichert. Lege dort ein leeres, privates Repository an und trage es hier ein. Du kannst eines oder beide verbinden, beide bleiben auf gleichem Stand."),
-      h("div", {class: "nebeneinander"}, git("github", "GitHub", "https://github.com/name/skripte", h("span", {}, "In GitHub unter Settings, Developer settings, Fine-grained tokens. Nur dieses Repository auswählen und bei Contents „Read and write“ erlauben.")), git("gitea", "Gitea", "https://gitea.example.org/name/skripte", "In Gitea unter Einstellungen, Anwendungen. Bei repository „Lesen und Schreiben“ erlauben."))),
-    h("section", {class: "abschnitt"}, h("h2", {}, "Autoupdate"), updateForm), h("section", {class: "abschnitt"}, h("h2", {}, "Passwort"), pwForm))
-}
+BAU.einstellungen = (e, s, wahl, name) => einstellungen(e, s, wahl, name, {kopf, bereich, status: () => status, hole, zeige, aktuell: () => seite === s, kopiere, sperre: darf => { verlassen = darf }})
 
 beginne(); takt()
