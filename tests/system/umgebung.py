@@ -31,7 +31,7 @@ def warte_bis(bedingung, sekunden=60):
 
 
 class Umgebung:
-    def __init__(self, tmp, quelle=False):
+    def __init__(self, tmp, quelle=False, **mehr):
         self.daten, self.server, self.kopie = tmp / "data", tmp / "server.git", tmp / "kopie"
         self.daten.mkdir()
         self.image = tmp / "image"
@@ -56,7 +56,7 @@ class Umgebung:
             [sys.executable, "start.py"], cwd=self.image, stdout=self.protokoll, stderr=subprocess.STDOUT,
             env={"PATH": os.environ["PATH"], "HOME": str(tmp), "ZENTRALE_DATEN": str(self.daten),
                  "ZENTRALE_PORT": str(self.port), "ZENTRALE_PROBEZEIT": "30", "ZENTRALE_IM_TEST": "1", "PUID": str(os.getuid()),
-                 "RUSH_QUELLE": str(tmp / "quelle.git") if quelle else ""})
+                 "RUSH_QUELLE": str(tmp / "quelle.git") if quelle else "", **mehr})
         warte_bis(lambda: self.api("anmelden", {"passwort": "geheim123"}).get("ok"))
         warte_bis(lambda: self.status()["motor"]["zustand"] == "läuft")
 

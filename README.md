@@ -66,6 +66,14 @@ beim Zeigen mit der Maus erscheint die Beschreibung, über einem Topic die letzt
 unterstrichen, auch solche, die nur hier welche sind: ein vertippter Befehl, eine Funktion mit der falschen Zahl von
 Werten oder ein Topic, das es nicht gibt. Alles davon läuft auf dem eigenen Server, nichts geht ins Internet.
 
+### KI-Hilfe
+
+Unter Einstellungen, KI-Hilfe lässt sich ein eigener API-Schlüssel von Anthropic eintragen. Dann beantwortet „KI fragen“ im
+Editor Fragen zum Skript und schlägt Änderungen vor, die erst als Entwurf im Editor landen. Hinaus gehen nur die Frage, das
+Skript und sein Test. Texte, Topics, eigene Namen und Kommentare ersetzt RUSH vorher durch Platzhalter, Messwerte und
+Einstellungen bleiben immer hier. Vor jedem Senden zeigt RUSH den ganzen Text. Der Schlüssel liegt nur in
+`data/einstellungen.json`.
+
 ## Datenpunkte und Szenen
 
 Ein Datenpunkt sagt, was eine Nachricht bedeutet: auf welchem Topic ein Wert steht, wie er gesetzt wird, seine Art, Einheit

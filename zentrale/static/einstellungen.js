@@ -23,7 +23,8 @@ function gruppen(d, s) {
     {titel: "Verbindungen", punkte: [
       {pfad: "mqtt", titel: "MQTT-Broker", text: m.host ? `${m.host}, Port ${m.port}${m.tls ? ", verschlüsselt" : ""}` : "Damit beginnt alles: Von hier kommen die Topics", zustand: gross(mqttZustand(s.mqtt)), fehler: !s.mqtt.verbunden && s.mqtt.fehler},
       influx("", d.influx, s.influx), ...Object.entries(d.influx_weitere).map(([name, i]) => influx(name, i, s.influx.weitere.find(x => x.name === name))),
-      git("github", "GitHub"), git("gitea", "Gitea")]},
+      git("github", "GitHub"), git("gitea", "Gitea"),
+      {pfad: "ki", titel: "KI-Hilfe", text: d.ki.hat_token ? d.ki.modelle[d.ki.modell] : "Hilfe beim Schreiben von Skripten, mit eigenem Schlüssel", zustand: d.ki.hat_token ? ["gut", "Eingerichtet"] : ["ruhig", "Aus"]}]},
     {titel: "Benachrichtigung", punkte: [
       {pfad: "meldungen", titel: "Was gemeldet wird", text: d.benachrichtigung.bericht ? `Fehler sofort, Tagesbericht um ${d.benachrichtigung.bericht_um} Uhr` : "Fehler sofort, kein Tagesbericht"},
       weg("email", "E-Mail", "Meldungen an ein Postfach"), weg("signal", "Signal", "Meldungen aufs Handy, braucht einen eigenen Container"),
@@ -153,6 +154,14 @@ export async function einstellungen(e, s, wahl, name, {kopf, bereich, status, ho
       h("details", {open: !n.url}, h("summary", {}, "Helfer auf dem Host des Brokers einrichten"), h("p", {class: "hilfe", style: "margin:10px 0"}, "Dort als neuen Stack starten. Der Helfer kann nur diesen einen Container neu starten und nur mit diesem Schlüssel."), h("div", {class: "kasten"}, stack, h("div", {}, knopf("Kopieren", () => kopiere(helfer())))))],
       () => ({an: an.eingabe.checked, url: url.value, container: container.value}), "Prüfen und speichern", () => an.eingabe.checked ? "Helfer gefunden, Neustart eingerichtet" : "Gespeichert", {test: "neustart"})
   }
+  const ki = () => {
+    const k = d.ki, token = geheim(k.hat_token), modell = h("select", {}, Object.entries(k.modelle).map(([w, t]) => h("option", {value: w, selected: w === k.modell}, t)))
+    if (!k.hat_token) token.required = true
+    return [formular("ki", [feld("Schlüssel (API-Key)", token, "In der Claude Console unter API Keys anlegen. Er bleibt auf diesem Server und erscheint nie im Browser."), feld("Modell", modell, "Opus antwortet am besten, Sonnet kostet etwa die Hälfte.")],
+      () => ({token: token.value || null, modell: modell.value}), "Prüfen und speichern", "KI-Hilfe eingerichtet", {test: "ki", neben: k.hat_token && trenne("KI-Hilfe ausschalten?", "Der Schlüssel wird hier gelöscht. In der Claude Console bleibt er bestehen, bis du ihn dort entfernst.", "ki", {token: "", modell: k.modell})}),
+    h("div", {class: "einst-mehr"}, h("h2", {}, "Was hinausgeht"), h("p", {class: "leise"}, "Nur deine Frage und das offene Skript mit seinem Test. Texte, Topics, eigene Namen und Kommentare ersetzt RUSH vorher durch Platzhalter wie teil1 und setzt sie in der Antwort wieder ein. Messwerte, Adressen und Zugangsdaten gehen nie hinaus. Vor jedem Senden siehst du den ganzen Text."),
+      h("p", {class: "leise"}, "Anthropic rechnet jede Anfrage über deinen Schlüssel ab und bewahrt sie bis zu 30 Tage auf."))]
+  }
   const ausfall = () => {
     const wege = ["email", "signal"].filter(k => d[k].an), wert = x => JSON.stringify(String(x))
     if (!wege.length) return h("p", {}, "Dafür zuerst ", h("a", {href: "#einstellungen/email"}, "E-Mail"), " oder ", h("a", {href: "#einstellungen/signal"}, "Signal"), " einrichten.")
@@ -196,6 +205,7 @@ ${wege.flatMap(k => FELDER[k].map(f => `      ${k.toUpperCase()}_${f.toUpperCase
     "influx-neu": [influx, "Ein zusätzliches Ziel, das Skripte mit seinem Namen ansprechen."],
     github: [() => git("GitHub", "https://github.com/name/skripte", "In GitHub unter Settings, Developer settings, Fine-grained tokens. Nur dieses Repository auswählen und bei Contents „Read and write“ erlauben."), sichern],
     gitea: [() => git("Gitea", "https://gitea.example.org/name/skripte", "In Gitea unter Einstellungen, Anwendungen. Bei repository „Lesen und Schreiben“ erlauben."), sichern],
+    ki: [ki, "Beantwortet Fragen zu einem Skript und schlägt Änderungen vor. Ohne Schlüssel bleibt sie aus."],
     meldungen: [meldungen, "Fehler meldet RUSH sofort, alles andere sammelt der Tagesbericht. Sind E-Mail und Signal an, gehen Nachrichten über beide."],
     email: [email, "RUSH schickt Meldungen über dein Mailkonto. Gespeichert wird erst, wenn eine Testnachricht hinausging."],
     signal: [signal, ["Braucht einen eigenen Container mit ", h("a", {href: "https://github.com/bbernhard/signal-cli-rest-api", target: "_blank", rel: "noreferrer"}, "signal-cli-rest-api"), " im selben Docker-Netz. Gespeichert wird erst, wenn eine Testnachricht hinausging."]],

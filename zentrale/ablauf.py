@@ -13,6 +13,7 @@ from zentrale.ablage import DATEN, IMAGE, LAUF, QUELLE, REPO, SERVER, VERSIONEN,
 from zentrale.alarme import Alarme
 from zentrale.benachrichtigung import Benachrichtiger
 from zentrale.codehilfe import Codehilfe
+from zentrale.ki import Ki
 from zentrale.laeufe import Laeufe
 from zentrale.laufzeit import Laufzeit
 from zentrale.meldung import Meldung
@@ -60,6 +61,7 @@ class Zentrale:
         self.motor = Motor(self.protokoll, self.einstellungen, self.laeufe, self.alarme, self.laufzeit)
         self.beobachter = Beobachter(self.protokoll, self.einstellungen)
         self.codehilfe = Codehilfe(self.melde)
+        self.ki = Ki(self.einstellungen)
         self.waechter = Waechter(self.protokoll, self.einstellungen, self.beobachter,
                                  lambda: self.repo.datei("main", DIENSTE), alarme=self.alarme)
         self.ueberwachung = Ueberwachung(self.protokoll, self.einstellungen, self.beobachter, self.alarme, LAUF / "tabellen")

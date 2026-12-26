@@ -59,6 +59,7 @@ class Einstellungen:
             "email": {"an": False, "host": "", "port": 587, "sicherheit": "starttls", "nutzer": "", "passwort": "",
                       "absender": "", "empfaenger": []},
             "signal": {"an": False, "url": "", "absender": "", "empfaenger": []},
+            "ki": {"token": "", "modell": "claude-opus-5-6"},
             "update": {"an": True, "minuten": 5},
         }
         for name, wert in lies_json(self.DATEI).items():

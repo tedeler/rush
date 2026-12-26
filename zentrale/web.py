@@ -15,10 +15,11 @@ from haus import datenpunkte as dp
 from haus import influx
 from haus import tabellen as haus
 from haus.tabellen import TabellenFehler
-from zentrale import baukasten, hochladen, kanaele, laeufe, lage, laufzeit, mqtt, ordner, tabellen, vorschlaege
+from zentrale import baukasten, hochladen, kanaele, ki, laeufe, lage, laufzeit, mqtt, ordner, tabellen, vorschlaege
 from zentrale.ablage import QUELLE, SERVER
 from zentrale.ablauf import Meldung, git_klartext
 from zentrale.benachrichtigung import mit_praefix
+from zentrale.platzhalter import NichtLesbar
 from zentrale.repo import GitFehler
 from zentrale.verbindung import loese_auf
 from zentrale.waechter import rufe
@@ -407,6 +408,31 @@ async def _unbekannte_topics(z, benutzt):
             for t in benutzt if t["topic"] not in bekannt]
 
 
+# ---- KI-Hilfe ----
+
+@routen.post("/api/ki/vorschau")
+async def ki_vorschau(anfrage):
+    """Zeigt, was an die KI ginge. Verschickt wird hier noch nichts."""
+    z, d = anfrage.app[Z], await _daten(anfrage, "skript", "test", "frage")
+    if not all(isinstance(d[k], str) and len(d[k]) <= 200_000 for k in ("skript", "test", "frage")) or not d["frage"].strip():
+        raise Meldung("Bitte eine Frage eingeben.", 400)
+    if not z.einstellungen["ki"]["token"]:
+        raise Meldung("Bitte zuerst in den Einstellungen den Schlüssel für die KI-Hilfe eintragen.", 400)
+    try:
+        return web.json_response(z.ki.vorschau(d["skript"], d["test"], d["frage"]))
+    except NichtLesbar as fehler:
+        raise Meldung(str(fehler), 400) from None
+
+
+@routen.post("/api/ki/senden")
+async def ki_senden(anfrage):
+    z, d = anfrage.app[Z], await _daten(anfrage, "kennung")
+    try:
+        return web.json_response(await z.ki.sende(str(d["kennung"])))
+    except ki.KiFehler as fehler:
+        raise Meldung(str(fehler), 400) from None
+
+
 # ---- Topics und Tabellen ----
 
 @routen.get("/api/topics")
@@ -675,6 +701,7 @@ async def einstellungen(anfrage):
         "git": {k: {"url": g["url"], "hat_token": bool(g["token"])} for k, g in e["git"].items()},
         "influx": _influx_ohne_schluessel(e["influx"]),
         "influx_weitere": {n: _influx_ohne_schluessel(i) for n, i in e["influx_weitere"].items()},
+        "ki": {"modell": e["ki"]["modell"], "hat_token": bool(e["ki"]["token"]), "modelle": ki.MODELLE},
         "neustart": e["neustart"], "update": e["update"], "benachrichtigung": e["benachrichtigung"],
         "email": {**{k: v for k, v in e["email"].items() if k != "passwort"}, "hat_passwort": bool(e["email"]["passwort"])},
         "signal": e["signal"], "tests": anfrage.app[Z].tests.letzte,
@@ -829,6 +856,30 @@ async def setze_influx(anfrage):
         weitere.pop(name, None)
     z.einstellungen.sichern()
     await z.starte_skripte()
+    return web.json_response({"ok": True, "test": test})
+
+
+@routen.post("/api/einstellungen/ki")
+async def setze_ki(anfrage):
+    z, d = anfrage.app[Z], await _daten(anfrage, "modell")
+    alt = z.einstellungen["ki"]
+    if d["modell"] not in ki.MODELLE:
+        raise Meldung("Dieses Modell gibt es nicht.", 400)
+    token = alt["token"] if d.get("token") is None else str(d["token"]).strip()
+    if token and not re.fullmatch(r"[\x21-\x7e]+", token):
+        raise Meldung("Der Schlüssel enthält ungültige Zeichen.", 400)
+    if token:
+        async def pruefung(schritt):
+            if fehler := await ki.teste(token, d["modell"]):
+                return fehler
+            schritt(f"Der Schlüssel gilt, {ki.MODELLE[d['modell']]} ist erreichbar. Verschickt wurde nur der Name des Modells")
+        test = await _teste(z, "ki", "KI-Hilfe", pruefung, token)
+    elif d.get("token") is None:
+        raise Meldung("Bitte den Schlüssel eintragen.", 400)
+    else:
+        test = z.tests.vergiss("ki")
+    z.einstellungen.daten["ki"] = {"token": token, "modell": d["modell"]}
+    z.einstellungen.sichern()
     return web.json_response({"ok": True, "test": test})
 
 

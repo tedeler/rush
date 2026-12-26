@@ -203,3 +203,4 @@ dialog form{padding:24px;display:grid;gap:18px}dialog .fuss{display:flex;flex-wr
   .topic{grid-template-columns:minmax(0,1fr) auto}.topic .w{grid-row:2}.version{grid-template-columns:54px minmax(0,1fr)}.version>.reihe{grid-column:2}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}.dreher{animation-duration:3s}}
+.ki-antwort{white-space:pre-line}
