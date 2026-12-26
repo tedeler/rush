@@ -83,8 +83,8 @@ def lies_bericht(datei):
             continue
         text = (problem.text or problem.get("message") or "") if problem is not None else ""
         # Die letzte Stelle im Skript selbst, sonst die im Test dazu
-        stellen = re.findall(r"(skripte/(?:regeln|tests)/\w+\.py)(?::|\", line )(\d+)", text)
-        zeile = next((s for s in reversed(stellen) if "/regeln/" in s[0]), stellen[-1] if stellen else None)
+        stellen = re.findall(r"(skripte/(?:regeln|tests)/(?:[^/\n\":]+/)*\w+\.py)(?::|\", line )(\d+)", text)
+        zeile = next((s for s in reversed(stellen) if s[0].startswith("skripte/regeln/")), stellen[-1] if stellen else None)
         wichtig = [z[1:].strip() for z in text.splitlines() if z.startswith("E ")]
         wichtig = [re.sub(r"/\S*/versionen/[0-9a-f]{40}/", "", z) for z in wichtig]
         tests.append({
