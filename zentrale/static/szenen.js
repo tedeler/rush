@@ -106,7 +106,7 @@ async function bearbeite(e, s, name, m) {
     h("section", {}, h("div", {class: "seitenkopf", style: "margin:0 0 12px"}, h("div", {}, h("h2", {}, "Was gehört dazu?"), zahl), h("div", {class: "reihe"}, knopf("Ist-Zustand übernehmen", uebernimm))),
       gruppen, unbestaetigt, punkte.length > 0 && h("div", {class: "reihe vorschlag-kopf"}, suche, zeigen), punkte.length ? h("ul", {class: "liste szenen-wahl"}, zeilen.map(z => z.e)) : h("div", {class: "leer"}, h("p", {}, "Noch kein Datenpunkt, der sich setzen lässt."), h("a", {class: "knopf", href: "#szenen/datenpunkte"}, "Datenpunkte festlegen"))),
     h("div", {class: "reihe"}, h("button", {class: "knopf haupt"}, "Szene speichern"), h("a", {class: "knopf blass", href: "#szenen"}, "Abbrechen"),
-      name && knopf("Löschen", () => frage(`${nameVon(szene)} löschen?`, "Die Geräte bleiben, wie sie sind. Unter Einstellungen, Änderungsverlauf lässt sich das rückgängig machen.", "Löschen", async () => { if (fertig(await api(TABELLE.szenen, {eintrag: null, alt: name}), "Gelöscht")) location.hash = "szenen" }), {art: "blass gefahr"})))
+      name && knopf("Löschen", () => frage(`${nameVon(szene)} löschen?`, "Die Geräte bleiben, wie sie sind. Unter Versionen lässt sich das rückgängig machen.", "Löschen", async () => { if (fertig(await api(TABELLE.szenen, {eintrag: null, alt: name}), "Gelöscht")) location.hash = "szenen" }), {art: "blass gefahr"})))
   f.className = "szene"
   if (!szene) api("datenpunkte/vorschlaege").then(alle => {      // was noch niemand bestätigt hat, fehlt hier sonst unbemerkt
     const n = alle.filter(v => v.geraeteart && v.eintrag.setzen && !v.eintrag.gehoert_zu).length

@@ -1,6 +1,5 @@
 /** Einstellungen: eine Übersicht mit dem Zustand jeder Einstellung und je Einstellung eine eigene Seite. */
 import {h, setze, bild, marke, knopf, api, Fehler, hinweis, mache, frage, feld, haken, vor} from "./basis.js"
-import {verlauf} from "./verlauf.js"
 
 // ---------- Zustände, auch für die Leiste oben: [Art, Text] ----------
 export const mqttZustand = m => !m.eingerichtet ? ["ruhig", "nicht eingerichtet"] : m.verbunden ? m.nur_lesen ? ["achtung", "hört nur zu"] : ["gut", "verbunden"] : m.fehler ? ["schlecht", "getrennt"] : ["ruhig", "verbindet"]
@@ -33,7 +32,6 @@ function gruppen(d, s) {
     {titel: "Betrieb", punkte: [
       {pfad: "neustart", titel: "Neustart des Brokers", text: n.an ? `Container ${n.container}` : "Den Broker bei einer Störung von selbst neu starten", zustand: !n.an ? ["ruhig", "Aus"] : s.neustart.fehler ? ["schlecht", "Fehlgeschlagen"] : ["gut", "An"], fehler: n.an && s.neustart.fehler},
       {pfad: "update", titel: "Autoupdate", text: d.update.an ? `${takt(d.update.minuten)} nach Neuem sehen` : "Neue Versionen von Hand übernehmen", zustand: d.update.an ? ["gut", "An"] : ["ruhig", "Aus"]},
-      {pfad: "aenderungen", titel: "Änderungsverlauf", text: "Szenen, Datenpunkte, Topics und Überwachung ansehen und zurückholen"},
       {pfad: "passwort", titel: "Passwort", text: "Anmeldung an RUSH"}]}]
 }
 
@@ -200,14 +198,6 @@ ${wege.flatMap(k => FELDER[k].map(f => `      ${k.toUpperCase()}_${f.toUpperCase
     const alt = h("input", {type: "password", autocomplete: "current-password", required: true}), neu = h("input", {type: "password", autocomplete: "new-password", required: true, minlength: 8})
     return formular("passwort", [feld("Bisheriges Passwort", alt), feld("Neues Passwort", neu, "Mindestens 8 Zeichen")], () => ({alt: alt.value, neu: neu.value}), "Passwort ändern", "Passwort geändert, andere Geräte sind abgemeldet")
   }
-  let liste = null
-  const aenderungen = () => {
-    liste = verlauf({
-      pfad: "aenderungen", stand: () => status().sha, aktuell, danach: async () => { await hole(); liste.neu() },
-      kopf: x => h("span", {class: "leise klein"}, x.tabellen.join(", ")), marke: x => x.aktuell && marke("gut", "Aktuell"),
-      frage: x => [`${x.tabellen.join(", ")} zurückholen?`, "Dieser Bereich wird wieder so, wie er direkt nach dieser Änderung war. Was du dort später geändert hast, gilt dann nicht mehr, bleibt aber hier im Verlauf. Alles andere bleibt, wie es ist."]})
-    return h("div", {class: "einst-verlauf"}, liste.element)
-  }
   const sichern = "Hier werden deine Skripte gesichert. Lege dort ein leeres, privates Repository an und trage es hier ein. Du kannst GitHub, Gitea oder beide verbinden, beide bleiben auf gleichem Stand."
   const SEITEN = {
     mqtt: [mqtt, "Von diesem Broker liest RUSH alle Topics, und dorthin senden deine Skripte."],
@@ -222,7 +212,6 @@ ${wege.flatMap(k => FELDER[k].map(f => `      ${k.toUpperCase()}_${f.toUpperCase
     ausfall: [ausfall, "Steht RUSH selbst still, kann es nichts mehr melden. Das übernimmt ein kleiner Container, der alle 30 Sekunden nachsieht und sich nach fünf Minuten ohne Antwort meldet."],
     neustart: [neustart, "RUSH kann den Container des Brokers über einen kleinen Helfer neu starten."],
     update: [update, "Woher neue Versionen kommen und was zuletzt lief, steht unter Versionen."],
-    aenderungen: [aenderungen, "Was du in RUSH pflegst, steht hier und nicht unter Versionen. Wiederherstellen holt einen Bereich so zurück, wie er nach der Änderung war."],
     passwort: [passwort, "Nach dem Ändern sind alle anderen Geräte abgemeldet."]}
 
   const [baue, erklaerung] = SEITEN[wahl]
@@ -232,6 +221,5 @@ ${wege.flatMap(k => FELDER[k].map(f => `      ${k.toUpperCase()}_${f.toUpperCase
     h("div", {class: "einst-seite"}, h("a", {class: "zurueck", href: "#einstellungen"}, bild("zurueck"), "Alle Einstellungen"), h("h1", {}, punkt().titel), h("p", {class: "leise"}, erklaerung), zustand, baue())))
   if (frischGetestet) e.querySelector(".einst-ergebnis, .einst-test[open]")?.scrollIntoView({block: "center"})
   sperre(() => !geaendert || confirm("Die Änderungen sind noch nicht gespeichert. Trotzdem verlassen?"))
-  s.neu = () => { zustand.neu(); spalte.neu(); liste?.neu() }
-  await liste?.lade()
+  s.neu = () => { zustand.neu(); spalte.neu() }
 }

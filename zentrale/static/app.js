@@ -59,8 +59,8 @@ function lage(s) {
     ["Skripte", ...(s.motor.zustand === "abgestürzt" ? ["schlecht", "abgestürzt"] : s.motor.zustand !== "läuft" ? ["ruhig", "starten"] : kaputt || s.motor.systemfehler ? ["schlecht", kaputt ? `${kaputt} mit Fehler` : "Fehler"] : ["gut", laufen ? `${laufen} aktiv` : "bereit"]), "skripte", "HABApp " + s.motor.zustand],
     ["Überwachung", ...(gestoert ? ["schlecht", `${gestoert} gestört`] : gut ? ["gut", `${gut} OK`] : ["ruhig", s.wache.length ? "wartet" : "leer"]), "ueberwachung", `${gut} von ${s.wache.length} OK`],
     ...influxZiele(s).map(i => [i.titel, ...influxZustand(i, m), "einstellungen/influx" + (i.name ? "/" + i.name : ""), i.fehler ? `${i.fehler}, ${mehrzahl(i.wartend, "Wert wartet", "Werte warten")}` : i.zuletzt ? `${mehrzahl(i.geschrieben, "Wert", "Werte")} seit dem Start der Skripte` : ""]),
-    ...Object.entries(s.server).map(([k, v]) => [v.name, ...gitZustand(v), v.eingerichtet ? "versionen" : "einstellungen/" + k, v.text || ""]),
-    ["RUSH", ...(s.startet_neu ? ["achtung", "startet neu"] : ({ok: ["gut", s.version], verfuegbar: ["achtung", "Update verfügbar"], abgelehnt: ["schlecht", "Update abgelehnt"], fehler: ["achtung", "Update nicht prüfbar"]})[s.quelle.zustand] || ["ruhig", s.version]), "versionen", s.quelle.text || ""]]
+    ...Object.entries(s.server).map(([k, v]) => [v.name, ...gitZustand(v), v.eingerichtet ? "versionen/eigenes" : "einstellungen/" + k, v.text || ""]),
+    ["RUSH", ...(s.startet_neu ? ["achtung", "startet neu"] : ({ok: ["gut", s.version || "aktuell"], verfuegbar: ["achtung", "Update verfügbar"], abgelehnt: ["schlecht", "Update abgelehnt"], fehler: ["achtung", "Update nicht prüfbar"]})[s.quelle.zustand] || ["ruhig", s.version || "läuft"]), "versionen", s.quelle.text || ""]]
 }
 let leisteAlt = ""
 function maleLeiste() {
@@ -78,7 +78,7 @@ function maleRahmen() {
   if (neu === rahmenAlt && navi.childElementCount) return
   rahmenAlt = neu
   setze(navi, SEITEN.map(([k, t]) => h("a", {href: "#" + k, "aria-current": k === jetzt && "page"}, bild(k), t, k === "uebersicht" && p.length > 0 && h("span", {class: "zahl", title: mehrzahl(p.length, "Problem", "Probleme")}, p.length))))
-  setze(fuss, h("div", {}, "Version ", h("b", {}, status.version)), h("a", {href: "#credits", "aria-current": jetzt === "credits" && "page"}, "Credits"), h("button", {type: "button", onclick: async () => { await api("abmelden", {}); beginne() }}, "Abmelden"))
+  setze(fuss, h("div", {}, status.version ? ["Version ", h("b", {}, status.version)] : "RUSH"), h("a", {href: "#credits", "aria-current": jetzt === "credits" && "page"}, "Credits"), h("button", {type: "button", onclick: async () => { await api("abmelden", {}); beginne() }}, "Abmelden"))
   setze(meldung, getrennt ? h("div", {class: "getrennt", role: "alert"}, "Verbindung unterbrochen. Es geht gleich weiter …")
     : status.startet_neu ? h("div", {class: "getrennt", role: "status"}, "Eine neue Version startet …")
       : status.vorgang && h("div", {class: "vorgang", role: "status"}, h("span", {class: "dreher"}), status.vorgang.text + " …"))
@@ -136,15 +136,15 @@ BAU.uebersicht = (e, s) => {
     return h("section", {class: "lage" + (p.length ? " schlecht" : "")},
       h("div", {}, h("h1", {}, titel), h("p", {}, !m.eingerichtet ? "Verbinde den MQTT-Broker, dann siehst du sofort alle Topics." : p.length ? "Die Einzelheiten stehen darunter." : `${mehrzahl(m.topics, "Topic", "Topics")} am Broker, ${status.uebersetzt ? status.uebersetzt + " vereinheitlicht, " : ""}${mehrzahl(status.wache.length, "Gerät oder Dienst", "Geräte und Dienste")} überwacht.`)),
       h("ol", {class: "kette"},
-        h("li", {class: gitOffen ? "aus" : gitGut ? "" : "schlecht"}, h("a", {href: "#versionen"}, h("b", {}, git.length ? git.map(v => v.name).join(" und ") : "Kein Git-Server"), h("span", {}, !git.length ? "Skripte nur hier gesichert" : gitGut ? `Abgeglichen ${vor(status.letzter_abgleich)}` : git.find(v => v.zustand !== "ok")?.text || "Abgleich steht aus"))),
-        h("li", {class: status.motor.zustand === "läuft" ? "" : "schlecht"}, h("a", {href: "#skripte"}, h("b", {}, `Version ${status.version}`), h("span", {}, status.skripte.length ? `${laufen} von ${mehrzahl(status.skripte.length, "Skript läuft", "Skripten laufen")}` : "Noch keine eigenen Skripte"))),
+        h("li", {class: gitOffen ? "aus" : gitGut ? "" : "schlecht"}, h("a", {href: "#versionen/eigenes"}, h("b", {}, git.length ? git.map(v => v.name).join(" und ") : "Kein Git-Server"), h("span", {}, !git.length ? "Skripte nur hier gesichert" : gitGut ? `Abgeglichen ${vor(status.letzter_abgleich)}` : git.find(v => v.zustand !== "ok")?.text || "Abgleich steht aus"))),
+        h("li", {class: status.motor.zustand === "läuft" ? "" : "schlecht"}, h("a", {href: "#skripte"}, h("b", {}, status.version ? `Version ${status.version}` : "RUSH"), h("span", {}, status.skripte.length ? `${laufen} von ${mehrzahl(status.skripte.length, "Skript läuft", "Skripten laufen")}` : "Noch keine eigenen Skripte"))),
         h("li", {class: !m.eingerichtet ? "aus" : m.verbunden ? "" : "schlecht"}, h("a", {href: "#topics"}, h("b", {}, "MQTT-Broker"), h("span", {}, !m.eingerichtet ? "Noch nicht eingerichtet" : m.verbunden ? m.host + (m.nur_lesen ? ", nur zuhören" : "") : m.fehler || "Verbindet …")))))
   })
   const problemliste = bereich(() => probleme(status), () => { const p = probleme(status); return p.length > 0 && h("section", {class: "abschnitt"}, h("h2", {}, "Das braucht Aufmerksamkeit"), h("ul", {class: "liste"}, p.map(x => h("li", {}, bild_z("schlecht"), h("a", {class: "haupt-text", href: "#" + x.z}, h("b", {}, x.t), h("span", {}, x.d)))))) })
   const schritte = bereich(() => [status.mqtt.eingerichtet, Object.values(status.server).map(v => v.eingerichtet), status.skripte.length, status.image_neu_bauen, status.benachrichtigung.kanaele.length], () => {
     const offen = []
     if (!status.mqtt.eingerichtet) offen.push(["MQTT-Broker verbinden", "Adresse, Benutzer und Passwort eintragen.", "#einstellungen/mqtt", "Verbinden"])
-    if (!Object.values(status.server).some(v => v.eingerichtet)) offen.push(["GitHub oder Gitea verbinden", "Sichert jede Version und bringt neue Skripte automatisch hierher.", "#einstellungen", "Verbinden"])
+    if (!Object.values(status.server).some(v => v.eingerichtet)) offen.push(["GitHub oder Gitea verbinden", "Sichert Skripte und Szenen und bringt neue Skripte automatisch hierher.", "#einstellungen", "Verbinden"])
     if (!status.skripte.length) offen.push(["Erstes Skript anlegen", "Mit einer Vorlage beginnen, der passende Test ist schon dabei.", "#skripte", "Skript anlegen"])
     if (status.mqtt.eingerichtet && !status.benachrichtigung.kanaele.length) offen.push(["Benachrichtigung einrichten", "RUSH meldet sich per E-Mail oder Signal bei Fehlern und einmal am Tag mit einem Bericht.", "#einstellungen", "Einrichten"])
     if (status.image_neu_bauen.length) offen.push(["Container aktualisieren", "Der feste Teil von RUSH hat eine neue Version. In Dockge beim Stack auf „Aktualisieren“ klicken."])
@@ -152,7 +152,7 @@ BAU.uebersicht = (e, s) => {
   })
   const skripte = bereich(() => status.skripte.map(k => [k.titel, k.zustand]), () => status.skripte.length > 0 && [h("h2", {}, "Skripte"), h("ul", {class: "liste"}, status.skripte.map(k => h("li", {}, h("a", {class: "haupt-text", href: "#skripte/" + k.datei}, h("b", {}, k.titel)), skriptMarke(k))))])
   const zuletzt = h("div"); let stand
-  const versionen = async () => { if (stand === status.sha) return; stand = status.sha; const v = await api("versionen"); setze(zuletzt, h("h2", {}, "Letzte Änderungen"), h("ul", {class: "liste"}, v.slice(0, 5).map(x => h("li", {}, h("b", {class: "mono"}, x.nummer), h("a", {class: "haupt-text", href: "#versionen"}, h("b", {}, x.betreff), h("span", {}, `${x.autor}, ${datum(x.zeit)}`)))))) }
+  const versionen = async () => { if (stand === status.sha) return; stand = status.sha; const v = await api("aenderungen"); setze(zuletzt, h("h2", {}, "Letzte Änderungen"), h("ul", {class: "liste"}, v.slice(0, 5).map(x => h("li", {}, h("a", {class: "haupt-text", href: "#versionen/eigenes"}, h("b", {}, x.betreff), h("span", {}, `${x.autor}, ${datum(x.zeit)}`)))))) }
   versionen().catch(() => { stand = null })
   setze(e, lage, problemliste, schritte, h("div", {class: "nebeneinander abschnitt"}, skripte, zuletzt))
   s.neu = () => { lage.neu(); problemliste.neu(); schritte.neu(); skripte.neu(); versionen().catch(() => { stand = null }) }
@@ -175,7 +175,7 @@ async function fuegeHinzu(gewaehlt) {
   const inhalt = [!dateien.length && h("p", {}, "Hier ist kein Skript dabei."),
     liste("Skripte", "regeln", x => [h("b", {}, x.titel || name(x)), h("span", {}, x.pfad.replace("skripte/regeln/", "") + (hatTest(x) ? "" : ", ohne eigenen Test"))]),
     liste("Tests", "tests", x => h("b", {class: "mono"}, name(x))), liste("Tabellen", "tabellen", x => h("b", {class: "mono"}, name(x))),
-    dateien.some(x => x.stand === "ersetzt") && h("p", {class: "hilfe"}, "Was ersetzt wird, bleibt unter Versionen erhalten, Tabellen im Änderungsverlauf unter Einstellungen."),
+    dateien.some(x => x.stand === "ersetzt") && h("p", {class: "hilfe"}, "Was ersetzt wird, bleibt unter Versionen erhalten."),
     uebergangen.length > 0 && h("details", {open: !dateien.length}, h("summary", {class: "klein"}, mehrzahl(uebergangen.length, "Datei", "Dateien") + " übergangen"), h("ul", {class: "klein"}, uebergangen.map(u => h("li", {}, `${u.name}: ${u.grund}`))))]
   const neu = dateien.filter(x => x.stand !== "gleich")
   if (!neu.length) return void dialog(dateien.length ? "Alles schon vorhanden" : "Nichts zu übernehmen", inhalt, {ja: "Schließen", nur: true, tun: () => true})
@@ -251,7 +251,7 @@ async function editorSeite(e, s, datei) {
       if (!r.ok) { hinweis("Tests rot. Der bisherige Stand läuft weiter.", true); return }
       await lade()
       for (const k in text) if (text[k] === gesendet[k] && text[k] !== gespeichert[k]) { text[k] = gespeichert[k]; eds[k].setze(gespeichert[k]) }
-      zeigeErgebnis(r.pruefung); merke(); hinweis(`Version ${r.version} ist live.`); await hole(); loeschen.hidden = false
+      zeigeErgebnis(r.pruefung); merke(); hinweis("Gespeichert und live."); await hole(); loeschen.hidden = false
     } catch (f) {
       if (!f.daten?.konflikt) throw f
       frage("Inzwischen woanders geändert", "Dieses Skript hat einen neueren Stand, zum Beispiel aus Gitea. Soll dein Entwurf ihn ersetzen? Der andere Stand bleibt unter Versionen erhalten.", "Mit meinem Entwurf ersetzen", async () => { await lade(); merke(); setTimeout(() => speichere()) })
@@ -503,9 +503,10 @@ BAU.laufzeit = (e, s) => laufzeit(e, s, {kopf, status: () => status, aktuell: ()
 
 // ---------- Versionen ----------
 const abgleiche = (ev, daten = {}) => mache(ev, async () => { await api("abgleich", daten); await hole(); seite.neu?.(); hinweis("Abgleich fertig") })
-BAU.versionen = async (e, s) => {
+BAU.versionen = async (e, s, teil) => {
+  const eigenes = teil === "eigenes"
   const gitServer = da => {
-    if (!da.length) return h("div", {class: "kasten"}, h("b", {}, "Noch kein Git-Server verbunden"), h("p", {}, "Mit GitHub oder Gitea ist jede Version gesichert, und neue Skripte kommen automatisch."), h("div", {}, h("a", {class: "knopf", href: "#einstellungen"}, "Server verbinden")))
+    if (!da.length) return h("div", {class: "kasten"}, h("b", {}, "Noch kein Git-Server verbunden"), h("p", {}, "Mit GitHub oder Gitea sind deine Skripte, Szenen und Datenpunkte gesichert, und neue Skripte kommen automatisch."), h("div", {}, h("a", {class: "knopf", href: "#einstellungen"}, "Server verbinden")))
     return h("ul", {class: "liste"}, da.map(([k, v]) => h("li", {}, h("div", {class: "haupt-text"}, h("b", {}, v.name), h("span", {}, v.text || "Abgleich steht aus", v.dateien?.length ? ": " + v.dateien.map(d => d.split("/").pop()).join(", ") : "")),
       v.zustand === "ok" ? marke("gut", "Abgeglichen") : v.zustand === "verfuegbar" ? marke("achtung", "Update verfügbar") : v.zustand ? marke("schlecht", {konflikt: "Entscheidung nötig", abgelehnt: "Abgelehnt", fehler: "Fehler"}[v.zustand]) : marke("ruhig", "Wartet"),
       v.zustand === "verfuegbar" && knopf("Testen und übernehmen", ev => abgleiche(ev, {server: k}), {art: "haupt"}),
@@ -513,19 +514,24 @@ BAU.versionen = async (e, s) => {
       v.zustand === "konflikt" && [knopf("Meinen Stand behalten", () => frage("Meinen Stand behalten?", `Bei den betroffenen Stellen gilt, was hier läuft. Die Fassung von ${v.name} bleibt im Verlauf.`, "Meinen behalten", () => abgleiche(null, {server: k, bevorzugt: "eigen"})), {art: "haupt"}), knopf(`Stand von ${v.name} nehmen`, () => frage(`Stand von ${v.name} nehmen?`, "Bei den betroffenen Stellen gilt die Fassung vom Server. Deine bleibt gesichert.", "Übernehmen", () => abgleiche(null, {server: k, bevorzugt: "fremd"})))])))
   }
   const server = bereich(() => [status.server, status.update, status.quelle], () => {
-    const da = Object.entries(status.server).filter(([, v]) => v.eingerichtet)
-    const q = status.quelle, rush = q.zustand && h("ul", {class: "liste"}, h("li", {}, h("div", {class: "haupt-text"}, h("b", {}, "Neue Versionen von RUSH"), h("span", {}, q.text)),
-      q.zustand === "ok" ? marke("gut", "Aktuell") : q.zustand === "verfuegbar" ? marke("achtung", "Update verfügbar") : marke("schlecht", q.zustand === "abgelehnt" ? "Abgelehnt" : "Fehler")))
-    return [rush, gitServer(da)]
+    if (eigenes) return gitServer(Object.entries(status.server).filter(([, v]) => v.eingerichtet))
+    const q = status.quelle
+    return q.zustand && h("ul", {class: "liste"}, h("li", {}, h("div", {class: "haupt-text"}, h("b", {}, "Neue Versionen von RUSH"), h("span", {}, q.text)),
+      q.zustand === "ok" ? marke("gut", "Abgeglichen") : q.zustand === "verfuegbar" ? marke("achtung", "Update verfügbar") : marke("schlecht", q.zustand === "abgelehnt" ? "Abgelehnt" : "Fehler")))
   })
-  const v = verlauf({
-    pfad: "versionen", stand: () => status.sha, aktuell: () => seite === s, danach: async () => { await hole(); seite.neu?.() },
-    kopf: x => h("span", {class: "nr"}, x.nummer), marke: x => x.live && marke("gut", "Live"),
-    frage: x => [`Zurück zu Version ${x.nummer}?`, "Es entsteht eine neue Version, in der RUSH und die Skripte wieder so sind wie damals. Szenen, Datenpunkte, Topics, Überwachung und die Schalter der Skripte bleiben, wie sie jetzt sind. Auch diese Aktion lässt sich rückgängig machen."]})
-  setze(e, kopf("Versionen", ["Jede Änderung an RUSH und den Skripten ist eine Version. Szenen, Topics und Überwachung stehen im ", h("a", {href: "#einstellungen/aenderungen"}, "Änderungsverlauf"), "."], knopf("Jetzt abgleichen", ev => abgleiche(ev), {art: "haupt"})), server, h("section", {class: "abschnitt"}, h("h2", {}, "Verlauf"), v.element))
+  const gemeinsam = {stand: () => status.sha + status.version + status.quelle.text, aktuell: () => seite === s, danach: async () => { await hole(); seite.neu?.() }}
+  const v = verlauf(eigenes ? {...gemeinsam, pfad: "aenderungen", art: "breit", leer: "Noch nichts geändert.",
+    kopf: x => h("span", {class: "leise klein"}, x.bereiche.join(", ")), marke: x => x.aktuell && marke("gut", "Aktuell"),
+    frage: x => [`${x.bereiche.join(" und ")} wiederherstellen?`, `Es gilt wieder der Stand direkt nach „${x.betreff}“. Betroffen ist nur, was diese Änderung berührt hat: ${x.dateien.map(d => d.split("/").pop()).join(", ")}. Spätere Änderungen daran gelten dann nicht mehr, bleiben aber im Verlauf.`, "Testen und wiederherstellen"]}
+    : {...gemeinsam, pfad: "versionen", ja: "Zu dieser Version", leer: "Die Liste erscheint nach dem ersten Abgleich mit dem Repository von RUSH.",
+      kopf: x => h("span", {class: "nr"}, x.nummer), marke: x => x.live && marke("gut", "Live"),
+      frage: x => x.herstellbar && [`Zu Version ${x.nummer} wechseln?`, "RUSH testet diese Version und startet dann neu. Skripte, Szenen und alles andere Eigene bleiben, wie sie sind. Die nächste neue Version kommt wieder von selbst, wenn das Autoupdate an ist.", "Testen und wechseln"]})
+  const reiter = h("div", {class: "reiter", role: "tablist"}, [["", "RUSH"], ["eigenes", "Skripte und Szenen"]].map(([k, t]) => h("button", {type: "button", role: "tab", "aria-selected": String(eigenes === !!k), onclick: () => location.hash = "versionen" + (k && "/" + k)}, t)))
+  setze(e, kopf("Versionen", eigenes ? "Deine Skripte, Szenen, Datenpunkte, Topics und Überwachung. Das liegt in deinem eigenen Repository." : "Das Programm selbst. Es kommt aus dem öffentlichen Repository von RUSH.", knopf("Jetzt abgleichen", ev => abgleiche(ev), {art: "haupt"})), reiter, server, h("section", {class: "abschnitt"}, h("h2", {}, "Verlauf"), v.element))
   s.neu = () => { server.neu(); v.neu() }
   await v.lade()
 }
+
 // ---------- Protokoll ----------
 BAU.protokoll = async (e, s, teil, suchtext = "") => {
   const system = teil === "system"

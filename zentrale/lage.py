@@ -144,7 +144,7 @@ def lage(s):
         if v["eingerichtet"]:
             zustand = v.get("zustand")
             punkt(f"server/{k}", "unklar" if not zustand else "gut" if zustand in ("ok", "verfuegbar") else "schlecht",
-                  f"{v['name']}: {v.get('text')}", "Der bisherige Stand läuft weiter.", "versionen")
+                  f"{v['name']}: {v.get('text')}", "Der bisherige Stand läuft weiter.", "versionen" if k == "rush" else "versionen/eigenes")
     for k in s["benachrichtigung"]["kanaele"]:
         if k["fehler"]:
             punkt(f"kanal/{k['kanal']}", "schlecht", f"Zustellung per {k['name']} gestört", k["fehler"],

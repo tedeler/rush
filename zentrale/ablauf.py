@@ -20,7 +20,7 @@ from zentrale.meldung import Meldung
 from zentrale.motor import Motor, Protokoll
 from zentrale.mqtt import Beobachter
 from zentrale.pruefung import pruefe
-from zentrale.repo import TABELLEN, GitFehler, Repo
+from zentrale.repo import EIGENES, HINWEIS, PROGRAMM, GitFehler, Repo
 from zentrale.tabellen import DATENPUNKTE, DIENSTE
 from zentrale.ueberwachung import Ueberwachung
 from zentrale.verbindung import Verbindungstests
@@ -36,10 +36,6 @@ def ist_system(pfade):
 
 def nur_skripte(pfade):
     return all(p.startswith("skripte/") for p in pfade)
-
-
-def nur_tabellen(pfade):
-    return all(p.startswith(TABELLEN + "/") for p in pfade)
 
 
 def _pruefe_namen(vorhanden, aenderungen):
@@ -75,7 +71,7 @@ class Zentrale:
         self.server = {}
         self.quelle = {}
         self.vorgang = None
-        self.nummer = "?"
+        self.programm = self.nummer = None        # der veröffentlichte Commit von RUSH, der läuft, und seine Nummer
         self.neustart = asyncio.Event()
         self._schloss = asyncio.Lock()
         self._anstoss = asyncio.Event()
@@ -107,11 +103,11 @@ class Zentrale:
             grund = stand.get("gesperrt", {}).get(abgelehnt, "Die Version ließ sich nicht starten")
             if stand.get("herkunft"):
                 self.sperre(stand["herkunft"], grund)
-            self.melde(f"Version {await self.repo.nummer(abgelehnt)} zurückgenommen: {grund}", "ERROR")
+            self.melde(f"Neue Version zurückgenommen: {grund}", "ERROR")
             await self.repo.setze_main(sha)
-        self.nummer = await self.repo.nummer(sha)
+        await self._bestimme_programm()
         ordner = await self.repo.auspacken(sha, VERSIONEN / sha)
-        self.melde(f"RUSH {self.nummer} startet")
+        self.melde(f"RUSH {self.nummer or ''} startet".replace("  ", " "))
         await self.motor.starte(ordner)
         self._lade_datenpunkte(ordner)
         await self.ueberwachung.starte()      # vor dem Beobachter, sonst fehlen ihr die ersten Nachrichten
@@ -148,9 +144,11 @@ class Zentrale:
     async def _pflege(self):
         while aktiv().get("probe"):
             await asyncio.sleep(1)
-        for schritt in (self.uebernimm_image, self.raeume_auf):
+        for schritt in (self.trenne, self.uebernimm_image, self.raeume_auf):
             try:
                 await schritt()
+            except Meldung as fehler:     # gerade kam eine neue Version, nach ihrem Start folgt der Schritt
+                self.melde(str(fehler), "WARNING")
             except Exception as fehler:   # die Schleife muss weiterlaufen
                 self.melde(f"{schritt.__name__}: {fehler}", "ERROR")
         while not self.neustart.is_set():
@@ -199,7 +197,8 @@ class Zentrale:
         ordner = await self.repo.auspacken(sha, VERSIONEN / sha)
         return await pruefe(ordner, alles)
 
-    async def _aktiviere(self, sha, herkunft=None):
+    async def _aktiviere(self, sha, herkunft=None, eigenes=None):
+        """eigenes: der dazugehörige Commit im Verlauf des Eigenen, wenn er von einem Server kommt"""
         alt = aktiv()["aktiv"]
         pfade = await self.repo.geaendert(alt, sha)
         ordner = await self.repo.auspacken(sha, VERSIONEN / sha)
@@ -209,7 +208,7 @@ class Zentrale:
         setze_aktiv(aktiv=sha, vorher=alt, probe=system, herkunft=herkunft)
         if system:
             await self.repo.setze_main(sha)
-            self.melde(f"Version {await self.repo.nummer(sha)} wird gestartet")
+            self.melde("Die neue Version wird gestartet")
             asyncio.get_running_loop().call_later(0.7, self.neustart.set)
             return
         if any(p.startswith("habapp/") for p in pfade):
@@ -226,12 +225,32 @@ class Zentrale:
             self.motor.richte_ein(ordner)
         self._lade_datenpunkte(ordner)
         await self.repo.setze_main(sha)
-        self.nummer = await self.repo.nummer(sha)
-        self.melde("Geänderte Tabellen sind live" if nur_tabellen(pfade) else f"Version {self.nummer} ist live")
+        if eigenes:
+            await self.repo.git("update-ref", EIGENES, eigenes)
+        await self._halte_eigenes_fest()
+        if nur_skripte(pfade):
+            self.melde(f"Live: {await self.repo.git('log', '-1', '--format=%s', sha)}")
+        else:
+            await self._bestimme_programm()
+            self.melde(f"Version {self.nummer} ist live")
+
+    async def _bestimme_programm(self):
+        self.programm = await self.repo.programm("main")
+        self.nummer = self.programm and await self.repo.nummer(self.programm)
+
+    async def _halte_eigenes_fest(self):
+        return await self.repo.halte_eigenes_fest(ERSTER_COMMIT)
+
+    async def trenne(self):
+        """Erst wenn diese Version nachweislich läuft, bekommt das Eigene seinen Verlauf ohne das Programm. Holt auch nach, was
+        zwischen zwei Schritten verloren ging, etwa bei einem Stromausfall."""
+        async with self._exklusiv():
+            if await self._halte_eigenes_fest():
+                self.melde("Skripte und Tabellen haben jetzt ihren eigenen Verlauf")
 
     async def aendere(self, aenderungen, nachricht, stand=None, nur_pruefen=False, umzug=None):
         """Prüft Änderungen {Pfad: Inhalt|None} und schaltet sie live. stand: {Pfad: Blob}, auf dem sie beruhen.
-        umzug: {alter Pfad: neuer Pfad}. In der Antwort fehlt version, wenn nur Tabellen betroffen sind."""
+        umzug: {alter Pfad: neuer Pfad}"""
         async with self._exklusiv():
             main = await self.repo.kopf()
             if stand:
@@ -243,32 +262,30 @@ class Zentrale:
             sha = await self.repo.aendere(main, aenderungen, nachricht, umzug)
             if sha is None:
                 if not nur_pruefen:
-                    return {"ok": True, "unveraendert": True, "version": self.nummer}
+                    return {"ok": True, "unveraendert": True}
                 sha = main
             ergebnis = await self._pruefe(sha, alles=False)
             if nur_pruefen or not ergebnis["ok"]:
                 return {"ok": ergebnis["ok"], "pruefung": ergebnis}
-            ohne_version = nur_tabellen(await self.repo.geaendert(main, sha))
             await self._aktiviere(sha)
             self.stosse_abgleich_an()
-            return {"ok": True, "pruefung": ergebnis, "version": None if ohne_version else self.nummer}
+            return {"ok": True, "pruefung": ergebnis}
 
     async def stelle_her(self, alt):
-        """Zurück zu einer Version von RUSH und den Skripten. Szenen und andere Tabellen bleiben, wie sie sind."""
+        """Wechselt zu einer anderen Version von RUSH. Eigenes bleibt, wie es ist."""
         async with self._exklusiv():
-            main = await self.repo.kopf()
-            if not await self.repo.ist_vorfahre(alt, main):
-                raise Meldung("Diese Version gehört nicht zum Verlauf.", 404)
-            nummer = await self.repo.nummer(alt)
-            sha = await self.repo.wie(main, alt, f"Zurück zu Version {nummer}")
+            if not await self.repo.gibt_es(PROGRAMM) or not await self.repo.ist_vorfahre(alt, PROGRAMM):
+                raise Meldung("Diese Version gibt es nicht.", 404)
+            if await self.repo.datei(alt, HINWEIS) is None:
+                raise Meldung("Diese Version kennt die Trennung von RUSH und eigenen Skripten noch nicht.", 400)
+            sha = await self.repo.ersetze_system(await self.repo.kopf(), alt, f"RUSH auf Version {await self.repo.nummer(alt)} gestellt")
             if sha is None:
-                return {"ok": True, "unveraendert": True, "version": self.nummer}
-            ergebnis = await self._pruefe(sha, not nur_skripte(await self.repo.geaendert(main, sha)))
+                return {"ok": True, "unveraendert": True}
+            ergebnis = await self._pruefe(sha, alles=True)
             if not ergebnis["ok"]:
                 return {"ok": False, "pruefung": ergebnis}
             await self._aktiviere(sha)
-            self.stosse_abgleich_an()
-            return {"ok": True, "pruefung": ergebnis, "version": await self.repo.nummer(sha)}
+            return {"ok": True, "pruefung": ergebnis}
 
     # ---- Abgleich mit RUSH, GitHub und Gitea ----
 
@@ -307,16 +324,17 @@ class Zentrale:
                 self.server[kennung] = {**zustand, "zeit": time.time()}
             if self.neustart.is_set():
                 return     # erst zeigen, dass die neue Version läuft, dann weitergeben
-            main = await self.repo.kopf()
+            await self._halte_eigenes_fest()
+            eigen = await self.repo.kopf(EIGENES)
             for kennung in SERVER:
                 if self.server.get(kennung, {}).get("zustand") != "ok":
                     continue
                 g = self.einstellungen["git"][kennung]
                 try:
-                    if await self._server_stand(kennung) != main:
+                    if await self._server_stand(kennung) != eigen:
                         self._schritt(f"Übertrage zu {SERVER[kennung]}")
-                        await self.repo.schiebe(kennung, g["url"], g["token"], main)
-                        self.melde(f"Stand zu {SERVER[kennung]} übertragen")
+                        await self.repo.schiebe(kennung, g["url"], g["token"], eigen)
+                        self.melde(f"Eigenes zu {SERVER[kennung]} übertragen")
                 except GitFehler as fehler:
                     self.server[kennung] = {"zustand": "fehler", "text": git_klartext(str(fehler), True),
                                             "zeit": time.time()}
@@ -328,7 +346,13 @@ class Zentrale:
         ok = {"zustand": "ok", "text": "RUSH ist aktuell"}
         neu = await self.repo.hole("rush", QUELLE, "")
         stand = aktiv()
-        if neu is None or stand.get("quelle") == neu:
+        if self.programm is None:
+            await self._bestimme_programm()
+        if neu is None:
+            return ok
+        if stand.get("quelle") == neu:
+            if self.programm not in (None, neu):
+                ok["text"] = f"Du nutzt eine ältere Version, die neueste ist {await self.repo.nummer(neu)}"
             return ok
         if (grund := stand.get("gesperrt", {}).get(neu)) and not jetzt:
             return {"zustand": "abgelehnt", "text": f"Neue Version nicht übernommen: {grund}"}
@@ -364,51 +388,55 @@ class Zentrale:
         g, ok = self.einstellungen["git"][kennung], {"zustand": "ok", "text": "Auf gleichem Stand"}
         fremd = await self.repo.hole(kennung, g["url"], g["token"])
         main = await self.repo.kopf()
+        await self._halte_eigenes_fest()
+        eigen = await self.repo.kopf(EIGENES)
         if fremd is None:
             if await self._server_stand(kennung):     # Repository wurde dort geleert
                 await self.repo.git("update-ref", "-d", f"refs/server/{kennung}")
             return ok
-        if await self.repo.ist_vorfahre(fremd, main):
+        if await self.repo.ist_vorfahre(fremd, eigen):
             return ok
         if (grund := aktiv().get("gesperrt", {}).get(fremd)) and not (jetzt or bevorzugt):
             return {"zustand": "abgelehnt", "text": f"Neue Version nicht übernommen: {grund}",
                     "pruefung": self.server.get(kennung, {}).get("pruefung")}
-        neu = int(await self.repo.git("rev-list", "--count", f"{main}..{fremd}"))
+        neu = int(await self.repo.git("rev-list", "--count", f"{eigen}..{fremd}"))
         if not (self.einstellungen["update"]["an"] or jetzt or bevorzugt):
             return {"zustand": "verfuegbar", "text": f"{neu} neue {'Änderung' if neu == 1 else 'Änderungen'}"}
 
-        if await self.repo.ist_vorfahre(main, fremd):
+        if await self.repo.ist_vorfahre(eigen, fremd):
             kandidat = fremd
-        elif not await self._verwandt(main, fremd):
-            if int(await self.repo.git("rev-list", "--count", main)) == 1 or bevorzugt == "fremd":
+        elif not await self._verwandt(eigen, fremd):
+            if int(await self.repo.git("rev-list", "--count", eigen)) == 1 or bevorzugt == "fremd":
                 # Frische Installation: den gesicherten Stand vom Server übernehmen
-                await self.repo.git("update-ref", f"refs/sicherung/{int(time.time())}", main)
+                await self.repo.git("update-ref", f"refs/sicherung/{int(time.time())}", eigen)
                 kandidat = fremd
             elif bevorzugt == "eigen":
-                kandidat = await self.repo.git("commit-tree", f"{main}^{{tree}}", "-p", main, "-p", fremd, "-m",
+                kandidat = await self.repo.git("commit-tree", f"{eigen}^{{tree}}", "-p", eigen, "-p", fremd, "-m",
                                                f"Eigenen Stand mit {SERVER[kennung]} verbunden")
             else:
                 return {"zustand": "konflikt", "dateien": [],
                         "text": "Dort liegt ein anderer Stand ohne gemeinsamen Verlauf"}
         else:
-            kandidat, dateien = await self.repo.verbinde(main, fremd, bevorzugt)
+            kandidat, dateien = await self.repo.verbinde(eigen, fremd, bevorzugt)
             if kandidat is None:
                 return {"zustand": "konflikt", "dateien": dateien,
                         "text": "Hier und dort wurden dieselben Stellen geändert"}
-        pfade = await self.repo.geaendert(main, kandidat)
-        if "zentrale/ablauf.py" not in await self.repo.dateien(kandidat, "zentrale"):
-            return {"zustand": "fehler", "text": "Das Repository enthält kein RUSH"}
-        if pfade:
-            self.melde(f"{neu} neue {'Änderung' if neu == 1 else 'Änderungen'} von {SERVER[kennung]}, prüfe")
-            ergebnis = await self._pruefe(kandidat, alles=not nur_skripte(pfade))
-            if not ergebnis["ok"]:
-                rot = sum(not t["ok"] for t in ergebnis["tests"])
-                grund = f"{rot} {'Test ist' if rot == 1 else 'Tests sind'} rot" if rot else "Tests laufen nicht durch"
-                self.sperre(fremd, grund)
-                return {"zustand": "abgelehnt", "text": f"Neue Version nicht übernommen: {grund}",
-                        "pruefung": ergebnis}
+        if not await self.repo.dateien(kandidat, "skripte"):
+            return {"zustand": "fehler", "text": "Das Repository enthält keinen Ordner skripte"}
+        sha = await self.repo.ersetze_eigenes(main, kandidat, await self.repo.git("log", "-1", "--format=%s", fremd))
+        if sha is None:
+            await self.repo.git("update-ref", EIGENES, kandidat)
+            await self._halte_eigenes_fest()
+            return ok
+        self.melde(f"{neu} neue {'Änderung' if neu == 1 else 'Änderungen'} von {SERVER[kennung]}, prüfe")
+        ergebnis = await self._pruefe(sha, alles=False)
+        if not ergebnis["ok"]:
+            rot = sum(not t["ok"] for t in ergebnis["tests"])
+            grund = f"{rot} {'Test ist' if rot == 1 else 'Tests sind'} rot" if rot else "Tests laufen nicht durch"
+            self.sperre(fremd, grund)
+            return {"zustand": "abgelehnt", "text": f"Änderungen nicht übernommen: {grund}", "pruefung": ergebnis}
         try:
-            await self._aktiviere(kandidat, herkunft=fremd)
+            await self._aktiviere(sha, herkunft=fremd, eigenes=kandidat)
         except Meldung as fehler:
             self.sperre(fremd, str(fehler))
             raise

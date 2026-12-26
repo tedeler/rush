@@ -1,66 +1,69 @@
-"""Versionen zählen nur RUSH und die Skripte. Was in der Oberfläche gepflegt wird, hat einen eigenen Verlauf."""
+"""Programm und Eigenes liegen lokal zusammen, haben aber getrennte Verläufe."""
 import pytest
 
-from zentrale.repo import Repo
+from zentrale.repo import EIGENES, HINWEIS, PROGRAMM, Repo
 
-REGEL, SZENEN, PUNKTE = "skripte/regeln/a.py", "skripte/tabellen/szenen.yml", "skripte/tabellen/datenpunkte.yml"
+REGEL, SZENEN, TOPICS = "skripte/regeln/a.py", "skripte/tabellen/szenen.yml", "skripte/tabellen/topics.yml"
+ZEIT = "2026-01-01T00:00:00+0000"
 
 
 @pytest.fixture
 async def repo(tmp_path):
     quelle = tmp_path / "quelle"
-    (quelle / "skripte/tabellen").mkdir(parents=True)
-    (quelle / "skripte/tabellen/topics.yml").write_text("werte: []\n")
-    (quelle / "programm.txt").write_text("1\n")
+    for name, inhalt in {TOPICS: "werte: []\n", "zentrale/ablauf.py": "1\n", HINWEIS: "# Eigene Skripte\n", "README.md": "RUSH\n"}.items():
+        (quelle / name).parent.mkdir(parents=True, exist_ok=True)
+        (quelle / name).write_text(inhalt)
     r = Repo(tmp_path / "repo")
-    await r.anlegen(quelle, "2026-01-01T00:00:00+0000")
+    await r.anlegen(quelle, ZEIT)
     return r
 
 
-async def dazu(repo, aenderungen, nachricht, basis="main"):
-    sha = await repo.aendere(await repo.kopf(basis), aenderungen, nachricht)
-    if basis == "main":
-        await repo.setze_main(sha)
+async def dazu(repo, aenderungen, nachricht):
+    sha = await repo.aendere(await repo.kopf(), aenderungen, nachricht)
+    await repo.setze_main(sha)
     return sha
 
 
-async def test_tabellen_sind_keine_version(repo):
+async def test_frische_installation_beginnt_ohne_programm(repo):
+    assert await repo.halte_eigenes_fest(ZEIT) and not await repo.halte_eigenes_fest(ZEIT)
+    assert await repo.git("rev-list", "--count", EIGENES) == "1"
+    assert (await repo.git("ls-tree", "-r", "--name-only", EIGENES)).split() == ["CLAUDE.md", TOPICS]
+
+
+async def test_gemeinsames_repository_wird_getrennt(repo):
     await dazu(repo, {REGEL: "a = 1\n"}, "Skript")
-    szene = await dazu(repo, {SZENEN: "szenen: []\n"}, "Szene")
-    assert await repo.nummer(szene) == "0.02"
-    beides = await dazu(repo, {REGEL: "a = 2\n", SZENEN: "szenen: [1]\n"}, "Beides")
-    await dazu(repo, {PUNKTE: "datenpunkte: []\n"}, "Datenpunkt")
+    alt = await dazu(repo, {SZENEN: "szenen: []\n"}, "Szene")
+    await repo.halte_eigenes_fest(ZEIT)
+    # Ein weiterer Commit auf dem alten Stand: kein Force-Push nötig, die Geschichte der Skripte bleibt
+    assert await repo.kopf(f"{EIGENES}^") == alt
+    assert (await repo.git("ls-tree", "-r", "--name-only", EIGENES)).split() == ["CLAUDE.md", REGEL, SZENEN, TOPICS]
+    assert await repo.kopf() == alt and await repo.datei("main", "zentrale/ablauf.py")
+    assert [(e["betreff"], e["dateien"]) for e in await repo.aenderungen()] == [
+        ("Szene", [SZENEN]), ("Skript", [REGEL]), ("RUSH 0.01", [TOPICS])]
 
-    assert [(e["nummer"], e["betreff"], e["live"]) for e in await repo.verlauf("main")] == [
-        ("0.03", "Beides", True), ("0.02", "Skript", False), ("0.01", "RUSH 0.01", False)]
-    assert [e["betreff"] for e in await repo.verlauf("main", 1, 1)] == ["Skript"]
-    assert "szenen.yml" not in await repo.unterschied(beides)
-
-    liste = await repo.aenderungen("main")
-    assert [(e["betreff"], e["tabellen"], e["aktuell"]) for e in liste] == [
-        ("Datenpunkt", ["datenpunkte.yml"], True), ("Beides", ["szenen.yml"], True), ("Szene", ["szenen.yml"], False),
-        ("RUSH 0.01", ["topics.yml"], True)]
-    assert "a.py" not in await repo.unterschied(beides, tabellen=True)
-
-
-async def test_alte_version_laesst_tabellen_wie_sie_sind(repo):
-    alt = await dazu(repo, {REGEL: "a = 1\n", SZENEN: "szenen: [alt]\n"}, "Alt")
-    await dazu(repo, {REGEL: None, SZENEN: "szenen: [neu]\n", PUNKTE: "datenpunkte: []\n"}, "Neu")
-    sha = await repo.wie(await repo.kopf(), alt, "Zurück")
-    assert await repo.datei(sha, REGEL) == "a = 1\n"
-    assert await repo.datei(sha, SZENEN) == "szenen: [neu]\n" and await repo.datei(sha, PUNKTE)
-    assert await repo.wie(sha, alt, "Noch einmal") is None
+    await dazu(repo, {REGEL: "a = 2\n"}, "Skript geändert")
+    await repo.halte_eigenes_fest(ZEIT)
+    assert [(e["betreff"], e["aktuell"]) for e in await repo.aenderungen(2)] == [("Skript geändert", True), ("Szene", True)]
+    # Was nur das Programm betrifft, steht dort nicht
+    await dazu(repo, {"README.md": "neu\n"}, "RUSH aktualisiert")
+    assert not await repo.halte_eigenes_fest(ZEIT)
 
 
-async def test_zusammengefuehrtes_zaehlt_richtig(repo):
-    start = await repo.kopf()
-    await dazu(repo, {REGEL: "a = 1\n"}, "Skript hier")
-    fremd = await dazu(repo, {SZENEN: "szenen: []\n"}, "Szene dort", start)
-    zusammen, konflikte = await repo.verbinde(await repo.kopf(), fremd)
-    assert konflikte == []
-    await repo.setze_main(zusammen)
-    spaeter = await dazu(repo, {"skripte/regeln/b.py": "b = 1\n"}, "Danach")
-    namen = [e["betreff"] for e in await repo.verlauf("main")]
-    assert "Szene dort" not in namen and {"Skript hier", "Danach"} <= set(namen)
-    assert await repo.nummer(spaeter) == f"{len(namen) / 100:.2f}" > await repo.nummer(zusammen)
-    assert "Szene dort" in [e["betreff"] for e in await repo.aenderungen("main")]
+async def test_programm_wird_am_inhalt_erkannt(repo):
+    assert await repo.verlauf(None) == [] and await repo.programm("main") is None
+    # So sieht die Veröffentlichung aus: eigene Geschichte, leere Tabellen
+    erste = await repo.git("commit-tree", "main^{tree}", "-m", "Erste")
+    zweite = await repo.aendere(erste, {"README.md": "neu\n"}, "Zweite")
+    await repo.git("update-ref", PROGRAMM, zweite)
+    await dazu(repo, {REGEL: "a = 1\n"}, "Skript")
+    assert await repo.programm("main") == erste
+    assert [(v["nummer"], v["betreff"], v["live"], v["herstellbar"]) for v in await repo.verlauf(erste)] == [
+        ("0.02", "Zweite", False, True), ("0.01", "Erste", True, True)]
+    await repo.setze_main(await repo.ersetze_system("main", zweite, "RUSH aktualisiert"))
+    assert await repo.programm("main") == zweite and await repo.datei("main", REGEL)
+
+
+async def test_vom_server_kommt_nur_eigenes(repo):
+    fremd = await repo.aendere("main", {REGEL: "a = 1\n", "zentrale/ablauf.py": "böse\n"}, "Von außen")
+    sha = await repo.ersetze_eigenes("main", fremd, "Von außen")
+    assert await repo.datei(sha, REGEL) == "a = 1\n" and await repo.datei(sha, "zentrale/ablauf.py") == "1\n"
