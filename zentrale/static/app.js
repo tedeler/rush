@@ -355,9 +355,14 @@ BAU.ueberwachung = async (e, s) => {
     bereich(() => [sortiert("gruppe"), status.neustart, status.mqtt.nur_lesen], () => { const l = sortiert("gruppe"), n = status.neustart; return [l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => gruppe(tab.gruppen.find(g => g.name === w.name) || {}, danach, w.name)))) : h("div", {class: "leer"}, h("p", {}, "Noch keine Gruppe eingetragen.")),
       l.some(w => w.neustart) && h("p", {class: "leise klein", style: "margin-top:10px"}, !n.an ? ["Der Neustart des Brokers ist noch nicht eingerichtet. ", h("a", {href: "#einstellungen"}, "Einrichten")] : status.mqtt.nur_lesen ? "Solange „Nur zuhören“ an ist, startet RUSH den Broker nicht neu." : n.fehler ? "Letzter Neustart des Brokers fehlgeschlagen: " + n.fehler : n.letzter ? "Broker zuletzt neu gestartet " + vor(n.letzter) : "RUSH startet den Broker bei Funkstille neu.")] }),
     bereich(() => sortiert("geraet"), () => { const l = sortiert("geraet"); return l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => { const x = tab.werte.find(y => y.nach === "haus/" + w.name); if (x) uebersetze(x, danach, x.nach) }))) : h("div", {class: "leer"}, h("p", {}, "Wähle beim Vereinheitlichen eines Topics „Bei Funkstille“ eine Zeit. Dann erscheint das Gerät hier.")) })]
-  setze(e, kopf("Überwachung", "Störungen erscheinen hier und in Home Assistant als Problem-Sensor.", h("div", {class: "reihe"}, knopf("Gruppe hinzufügen", () => gruppe({}, danach)), knopf("Dienst hinzufügen", () => dienst({}, danach), {art: "haupt"}))),
+  setze(e, kopf("Überwachung", "Störungen erscheinen hier und in Home Assistant als Problem-Sensor.", h("div", {class: "reihe"}, knopf("Als Text", ev => mache(ev, () => alsText(danach)), {art: "blass", titel: "Alle Dienste und Gruppen auf einmal bearbeiten"}), knopf("Gruppe hinzufügen", () => gruppe({}, danach)), knopf("Dienst hinzufügen", () => dienst({}, danach), {art: "haupt"}))),
     h("section", {}, h("h2", {style: "margin-bottom:10px"}, "Dienste"), teil[0]), h("section", {class: "abschnitt"}, h("h2", {}, "Topic-Gruppen"), teil[1]), h("section", {class: "abschnitt"}, h("h2", {}, "Geräte"), teil[2]))
   s.neu = () => teil.forEach(t => t.neu())
+}
+async function alsText(danach) {
+  const pfad = "skripte/tabellen/dienste.yml", d = await api("datei?pfad=" + pfad), text = h("textarea", {rows: 18, spellcheck: "false", style: "font-family:var(--mono);font-size:13px;white-space:pre"}); text.value = d.inhalt || ""
+  dialog("Dienste und Gruppen als Text", [feld("dienste.yml", text)], {ja: "Testen und live schalten",
+    tun: async () => { if (!fertig(await api("speichern", {aenderungen: [{pfad, inhalt: text.value, blob: d.blob}]}))) return false; await danach() }})
 }
 function gruppe(g, danach, alt) {
   const name = h("input", {value: g.name || "", required: true, pattern: "[\\p{L}\\p{N}_\\-]+", title: "Buchstaben, Ziffern, - und _", placeholder: "hauptzaehler"}), topic = h("input", {value: g.topic || "", required: true, spellcheck: "false", placeholder: "shelly/status/#"})
