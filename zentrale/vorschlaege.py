@@ -1,7 +1,7 @@
 """Erkennt Datenpunkte an dem, was am Broker liegt. Das sind Vorschläge: Übernommen wird nur, was der Mensch bestätigt.
 
 Gelesen werden Home Assistant Discovery, Homie 3 bis 5, die eigenen Übersetzungen und die Muster von CCU-Jack, Shelly und Tasmota,
-dazu jedes Topic, zu dem es auch eines mit /set am Ende gibt.
+dazu jedes Topic, zu dem es auch eines mit /set am Ende gibt, und die Paare state und set oder setLevel, wie sie in FHEM üblich sind.
 """
 import json
 import re
@@ -316,14 +316,23 @@ def _muster(liste, topics, muster):
 
 
 def _mit_set(liste, topics, benutzt):
-    """X und X/set: Das Muster ist verbreitet, aber der Inhalt ist geraten."""
+    """X und X/set oder X/state und X/set: Das Muster ist verbreitet, aber der Inhalt ist geraten."""
     for topic, roh in topics.items():
+        roh = roh.removeprefix(dp.UNTERWEGS)
+        if topic.endswith("/set") or _json(roh) is not None or roh == "":
+            continue
+        typ, basis, mehr, hinweis = _art(roh), topic, {}, "Aus den Namen geraten. Bitte Art und Inhalt prüfen."
         ziel = f"{topic}/set"
-        if ziel in topics and ziel not in benutzt and _json(roh) is None and roh != "":
-            typ = _art(roh)
-            mehr = {"an": "true", "aus": "false"} if typ == "schalter" and roh.lower() in ("true", "false") else {}
-            liste.dazu("Topic mit /set", topic.replace("/", " "), "Aus den Namen geraten. Bitte Art und Inhalt prüfen.", lesen=topic,
-                       setzen=ziel, typ=typ, **mehr)
+        if topic.endswith("/state") and ziel not in topics:
+            basis = topic.removesuffix("/state")
+            ziel = f"{basis}/set"
+            if typ == "zahl":      # set nimmt dort Befehle wie up und stop, die Höhe hat ihr eigenes Topic
+                ziel, hinweis = f"{basis}/setLevel", "Aus den Namen geraten. Bitte prüfen, ob die Werte von 0 bis 100 gehen."
+                mehr = {"min": 0, "max": 100, "toleranz": 2, "einheit": "%"}
+        if ziel in topics and ziel not in benutzt:
+            if typ == "schalter" and roh in ("true", "false", "on", "off"):      # manche Geräte achten auf Groß und Klein
+                mehr = {"an": "true", "aus": "false"} if roh in ("true", "false") else {"an": "on", "aus": "off"}
+            liste.dazu("Topic mit /set", basis.strip("/").replace("/", " "), hinweis, lesen=topic, setzen=ziel, typ=typ, **mehr)
 
 
 def finde(topics, vorhanden, werte=(), befehle=(), muster=()):

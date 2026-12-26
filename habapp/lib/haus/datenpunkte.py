@@ -13,8 +13,10 @@ HEIKEL = re.compile(r"(?<![a-zäöüß])(lock|nuki|tor|hoftor|gartentor|gate|her
 
 GERAETEARTEN = ("rollladen", "licht", "andere")
 # Nur ein Anhaltspunkt aus den Namen. Was in der Tabelle steht, geht vor.
-ERKENNE = (("rollladen", re.compile(r"rolll?[aä]den|rolll?aeden|rollo|jalousie|raffstore|(?<![a-z])(cover|shutter|blinds?)(?![a-z])")),
-           ("licht", re.compile(r"licht(?!schranke|sensor)|lampe|leuchte|strahler|dimmer|(?<![a-z])(lights?|led|lamp)(?![a-z])")))
+ERKENNE = (("rollladen", re.compile(r"rolll?[aä]den|rolll?aeden|rollo|jalousie|raffstore|(?<![a-z])(rol|cover|shutter|blinds?)(?![a-z])")),
+           ("licht", re.compile(r"licht(?!schranke|sensor)|lampe|leuchte|strahler|dimmer|(?<![a-z])(lights?|led|lamp|lmp)(?![a-z])")))
+
+UNTERWEGS = "set_"      # FHEM meldet set_on, solange der Befehl unterwegs ist, und erst danach on
 
 
 def ist_heikel(e):
@@ -58,7 +60,10 @@ def lies(e, topic, roh):
     for quelle, feld in quellen(e):
         if quelle == topic:
             try:
-                return deute(e, feld_lesen(roh, feld) if feld else roh)
+                wert = feld_lesen(roh, feld) if feld else roh
+                if "setzen" in e and isinstance(wert, str) and wert.startswith(UNTERWEGS):
+                    return None
+                return deute(e, wert)
             except (FeldFehlt, ValueError):
                 continue
     return None

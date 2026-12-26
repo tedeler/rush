@@ -168,3 +168,22 @@ def test_regel_trifft_mehrere_geraete():
 def test_falsche_regeln(falsch, meldung):
     with pytest.raises(tabellen.TabellenFehler, match=meldung):
         tabellen._pruefe_muster({**REGEL, **falsch}, "x")
+
+
+def test_state_mit_set_und_setlevel():
+    """So richtet man MQTT in FHEM oft ein. set_on heißt dort nur: Der Befehl ist unterwegs."""
+    p = punkte({"/bus/LMP_A/state": "set_on", "/bus/LMP_A/set": "on",
+                "/bus/ROL_B/state": "40", "/bus/ROL_B/set": "stop", "/bus/ROL_B/setLevel": "40",
+                "/bus/ROL_C/state": "40", "/bus/ROL_C/set": "up", "/bus/KONTAKT/state": "closed"})
+    assert set(p) == {"bus_lmp_a", "bus_rol_b"}       # bei C ist nicht zu sehen, wohin die Höhe gehört
+    lampe, rollladen = p["bus_lmp_a"], p["bus_rol_b"]
+    assert lampe["setzen"] == "/bus/LMP_A/set" and [dp.nachricht(lampe, w) for w in ("ON", "OFF")] == ["on", "off"]
+    assert [dp.lies(lampe, "/bus/LMP_A/state", w) for w in ("set_on", "set_off", "on", "off")] == [None, None, "ON", "OFF"]
+    assert rollladen["setzen"] == "/bus/ROL_B/setLevel" and dp.lies(rollladen, "/bus/ROL_B/state", "set_50") is None
+    assert [dp.geraeteart(e, p) for e in (lampe, rollladen)] == ["licht", "rollladen"]
+
+
+def test_regel_fuer_state_und_setlevel():
+    regel = {"name": "laeden", "lesen": "/bus/(ROL_[^/]+)/state", "setzen": r"/bus/\1/setLevel", "typ": "zahl"}
+    p = punkte({"/bus/ROL_C/state": "40", "/bus/LMP_A/state": "on"}, muster=[regel])
+    assert p["rol_c"]["setzen"] == "/bus/ROL_C/setLevel" and len(p) == 1

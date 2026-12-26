@@ -122,6 +122,30 @@ async def test_skript_liest_und_setzt(ordner, broker, caplog):
         r.lies("weg")
 
 
+async def test_zwischenstand_ist_keine_bestaetigung(ordner, broker):
+    text = {"name": "modus", "lesen": "f/modus", "setzen": "f/modus/set", "typ": "text"}
+    schreibe(ordner, [{**DOSE, "an": "on", "aus": "off"}, text])
+    r = Regel()
+    for topic, punkt, alt, neu in (("stat/dose/POWER", "dose", "off", "on"), ("f/modus", "modus", "nacht", "tag")):
+        await broker.empfange(topic, alt)
+        vorher = r.lies(punkt)
+        r.setze(punkt, neu, zeit=5)
+        await broker.empfange(topic, f"set_{neu}")
+        assert r.lies(punkt) == vorher and r._befehle[f"punkt {punkt}"].wartet
+        await broker.empfange(topic, neu)
+        assert r.lies(punkt) != vorher and not r._befehle[f"punkt {punkt}"].wartet
+
+
+async def test_rollladen_bekommt_zeit_zum_fahren(ordner, broker, caplog):
+    schreibe(ordner, [{**ROLLO, "geraeteart": "rollladen"}])
+    r = Regel()
+    r.setze("rollo", 30)
+    await broker.warte(60)
+    await broker.empfange("s/status/cover:0", '{"current_pos":30}')
+    await broker.warte(300)
+    assert broker.werte("s/command/cover:0") == [ROLLO30] and "nicht bestätigt" not in caplog.text
+
+
 async def test_skript_merkt_geaenderte_datenpunkte(ordner, broker):
     schreibe(ordner, ALLE)
     r = Regel()

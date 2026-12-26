@@ -474,14 +474,17 @@ class Regel(HABApp.Rule):
         Werte, die der Broker nicht speichert, erst ab der ersten Abfrage."""
         return self._punkt(punkt).wert
 
-    def setze(self, punkt, wert, zeit=10, versuche=3, bei_erfolg=None, bei_fehler=None):
+    def setze(self, punkt, wert, zeit=None, versuche=3, bei_erfolg=None, bei_fehler=None):
         """Setzt einen Datenpunkt und prüft wie befehl(), ob das Gerät den Wert annimmt: self.setze("stehlampe", "ON")
 
-        Welches Topic welche Nachricht braucht, weiß der Datenpunkt."""
+        Welches Topic welche Nachricht braucht, weiß der Datenpunkt.
+        zeit: Sekunden je Versuch, ohne Angabe 10, bei Rollläden 90, denn sie melden das Ziel erst nach der Fahrt."""
         if versuche < 1:
             raise ValueError("versuche muss mindestens 1 sein")
         p = self._punkt(punkt)
         e, roh, wert = p.eintrag, datenpunkte.nachricht(p.eintrag, wert), datenpunkte.pruefe_wert(p.eintrag, wert)
+        if zeit is None:
+            zeit = 90 if datenpunkte.geraeteart(e, {}) == "rollladen" else 10
 
         def passt(topic):
             return lambda nachricht: datenpunkte.stimmt(e, datenpunkte.lies(e, topic, nachricht), wert)

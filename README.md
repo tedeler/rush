@@ -75,6 +75,8 @@ und Grenzen. RUSH erkennt viele davon an Home Assistant Discovery, Homie, CCU-Ja
 
 Gleichartige Geräte beschreibt eine Regel mit regulärem Ausdruck: lesen `quelle/([^/]+)/level`, setzen `quelle/\1/level/set`.
 Vor dem Speichern zeigt sie ihre Treffer. Was später dazukommt, erscheint als Vorschlag und rutscht nicht von selbst in eine Szene.
+Für Geräte aus FHEM zum Beispiel: lesen `/fhem/(LMP_[^/]+)/state`, setzen `/fhem/\1/set`, Senden für An `on` und für Aus `off`. Meldet
+ein Gerät erst `set_on` und dann `on`, wartet RUSH auf das `on`.
 
 Eine Szene speichert den Zustand ausgewählter Datenpunkte, auf Wunsch von allen Rollläden oder Lampen auf einmal:
 
