@@ -10,7 +10,7 @@ from umgebung import SKRIPT, Umgebung
 playwright = pytest.importorskip("playwright.async_api")
 pytestmark = pytest.mark.skipif(bool(os.environ.get("ZENTRALE_IM_TEST")), reason="läuft schon im Systemtest")
 expect = playwright.expect
-SEITEN = ["Übersicht", "Live", "Skripte", "Topics", "Überwachung", "Versionen", "Protokoll", "Einstellungen"]
+SEITEN = ["Übersicht", "Live", "Skripte", "Topics", "Überwachung", "Laufzeit", "Versionen", "Protokoll", "Einstellungen"]
 
 
 @pytest.fixture(scope="module")
@@ -151,6 +151,39 @@ async def test_ungespeichertes_geht_nicht_unbemerkt_verloren(seite):
     await asyncio.wait_for(gefragt.wait(), 10)
     await expect(seite).to_have_url(re.compile("#einstellungen/mqtt$"))
     await expect(seite.get_by_label("Adresse des Brokers")).to_have_value("broker.example.org")
+
+
+async def test_laufzeit_zeigt_ausloeser_und_naechsten_lauf(seite, rush):
+    skript = SKRIPT.format(titel="Uhrprobe").replace("    pass\n", """    def start(self):
+        self.alle(1, self.ticke)
+        self.taeglich("04:30", self.nachts)
+
+    def ticke(self):
+        pass
+
+    def nachts(self):
+        pass
+""")
+    assert rush.speichere("uhrprobe.py", skript)["ok"]
+    navi = seite.get_by_role("navigation", name="Bereiche")
+    await navi.get_by_role("link", name="Laufzeit").click()
+    for karte in ("Speicher", "CPU", "Verzögerung", "MQTT-Nachrichten", "Aufrufe der Skripte", "Fehler der Skripte"):
+        await expect(seite.get_by_role("heading", name=karte, exact=True)).to_be_visible()
+    zeile = seite.locator("details.skript-lz", has_text="Uhrprobe")
+    await expect(zeile.locator("summary")).to_contain_text(re.compile(r"[1-9]\d* Aufruf"), timeout=30000)
+    await zeile.locator("summary").click()
+    await expect(zeile.get_by_role("row", name=re.compile("Alle 1 Sekunden.*ticke, Zeile 7"))).to_contain_text(re.compile(r"in \d s"))
+    await expect(zeile.get_by_role("row", name=re.compile("Täglich 04:30.*nachts"))).to_contain_text("nie")
+    await seite.get_by_role("button", name="24 Stunden").click()
+    await expect(seite.get_by_role("button", name="24 Stunden")).to_have_attribute("aria-pressed", "true")
+    await seite.get_by_text("Verlauf als Tabelle").click()
+    await expect(seite.get_by_role("columnheader", name="Speicher RUSH")).to_be_visible()
+    await zeile.get_by_role("link", name="Skript öffnen").click()
+    await expect(seite.get_by_role("heading", name="uhrprobe.py")).to_be_visible()
+    kasten = seite.locator("details.skript-lz")
+    await expect(kasten.locator("summary")).to_contain_text("in 24 Stunden", timeout=15000)
+    await kasten.locator("summary").click()
+    await expect(kasten.get_by_role("row", name=re.compile("Alle 1 Sekunden"))).to_be_visible()
 
 
 async def test_editor_hilft_beim_schreiben(seite, rush):

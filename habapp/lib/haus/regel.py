@@ -13,7 +13,7 @@ from HABApp.mqtt.connection.messages import MessagesHandler
 from HABApp.mqtt.events import MqttValueUpdateEventFilter
 from HABApp.mqtt.items import MqttItem
 
-from haus import influx, laeufe
+from haus import influx, laeufe, laufzeit
 from haus.laeufe import als_text
 from haus.wandeln import FeldFehlt, feld_lesen, schalter, zahl
 
@@ -95,6 +95,10 @@ def passt(wert, gleich=None, ungleich=None, groesser=None, kleiner=None):
     return (groesser is None or z > groesser) and (kleiner is None or z < kleiner)
 
 
+def _verlangt(vergleich):
+    return " und ".join(f"{VERGLEICHE[k]} {als_text(v)}" for k, v in vergleich.items() if v is not None)
+
+
 def _bestaetigt(wert, erwartet, toleranz):
     """Wie _gleich, aber ON, true und 1 bedeuten dasselbe, und Zahlen dürfen um toleranz abweichen."""
     try:
@@ -152,6 +156,7 @@ class Befehl:
     def _sende(self):
         self._versuch += 1
         self._uhr = self._regel.run.once(self._zeit, laeufe.fortsetzung(self._regel, self._abgelaufen))
+        laufzeit.wartet(self._regel, ("befehl", self._topic), f"Bestätigung für {self._topic}", self._uhr)
         self._regel.sende(self._topic, self._wert)
 
     def _bestaetigt(self):
@@ -188,7 +193,9 @@ class Timer:
     """Läuft nach einer Zeit ab. starte() beginnt immer wieder von vorn."""
 
     def __init__(self, regel, sekunden, funktion):
-        self._uhr = regel.run.countdown(sekunden, laeufe.als_aufruf(regel, "Timer abgelaufen", funktion))
+        ausloeser = laufzeit.ausloeser(regel, "Timer", f"Nach {sekunden} Sekunden", funktion)
+        self._uhr = regel.run.countdown(sekunden, laeufe.als_aufruf(regel, "Timer abgelaufen", funktion, ausloeser))
+        ausloeser.uhren.append(self._uhr)
 
     def starte(self, sekunden=None):
         if sekunden is not None:
@@ -207,25 +214,28 @@ class Regel(HABApp.Rule):
         self._pause = None
         self._gesendet = {}      # {Topic: zuletzt mit nur_aenderung gesendeter Wert}
         self._befehle = {}       # {Topic: Befehl, der auf seine Bestätigung wartet}
-        laeufe.rufe(self, "Start", self.start)
+        laeufe.rufe(self, "Start", self.start, ausloeser=laufzeit.ausloeser(self, "Start", "Beim Laden"))
 
     def start(self):
         """Hier legt das eigene Skript fest, worauf es reagiert."""
 
-    def _rufe(self, funktion, topic, wert):
-        laeufe.rufe(self, "Nachricht", funktion, wert, topic=topic, wert=wert)
+    def _rufe(self, ausloeser, funktion, topic, wert):
+        laeufe.rufe(self, "Nachricht", funktion, wert, topic=topic, wert=wert, ausloeser=ausloeser)
 
     def bei(self, topic, funktion):
         """Ruft funktion(wert) bei jeder Nachricht auf."""
-        self.listen_event(topic, lambda e: self._rufe(funktion, topic, e.value), MqttValueUpdateEventFilter())
+        ausloeser = laufzeit.ausloeser(self, "Nachricht", topic, funktion)
+        self.listen_event(topic, lambda e: self._rufe(ausloeser, funktion, topic, e.value), MqttValueUpdateEventFilter())
 
     def bei_allen(self, filter_, funktion, ablauf=True, gespeichert=False):
         """Ruft funktion(topic, wert) bei jeder neuen Nachricht auf, deren Topic passt: 'tele/+/SENSOR', 'zigbee2mqtt/#'.
 
         ablauf=False: Für sehr viele Nachrichten. Das Ablaufprotokoll fasst sie je Topic zu einer Zeile zusammen.
         gespeichert=True: auch die gespeicherten Werte, die der Broker beim Verbinden schickt."""
+        ausloeser = laufzeit.ausloeser(self, "Nachricht", filter_, funktion)
+
         def rufe(topic, wert):
-            laeufe.rufe(self, "Nachricht", funktion, topic, wert, topic=topic, wert=wert, still=not ablauf)
+            laeufe.rufe(self, "Nachricht", funktion, topic, wert, topic=topic, wert=wert, still=not ablauf, ausloeser=ausloeser)
 
         _muster[filter_] = _als_ausdruck(filter_)
         self.listen_event(filter_, lambda e: rufe(e.topic, e.value) if gespeichert or not e.gespeichert else None,
@@ -237,12 +247,12 @@ class Regel(HABApp.Rule):
 
     def bei_aenderung(self, topic, funktion):
         """Ruft funktion(wert) auf, wenn sich der Wert ändert. Der erste Wert nach dem Start zählt mit."""
-        letzter = [object()]
+        letzter, ausloeser = [object()], laufzeit.ausloeser(self, "Nachricht", f"{topic}, wenn sich der Wert ändert", funktion)
 
         def pruefe(wert):
             if wert != letzter[0]:
                 letzter[0] = wert
-                self._rufe(funktion, topic, wert)
+                self._rufe(ausloeser, funktion, topic, wert)
         self.listen_event(topic, lambda e: pruefe(e.value), MqttValueUpdateEventFilter())
 
     def wenn(self, topic, funktion, feld=None, einmal=False, **vergleich):
@@ -251,7 +261,9 @@ class Regel(HABApp.Rule):
         feld: Wert aus einer JSON-Nachricht, zum Beispiel 'AM2301.Temperature'.
         einmal: nur, wenn es vorher nicht gepasst hat. Ohne Vergleich: nur, wenn sich der Wert ändert.
         Gespeicherte Nachrichten, die der Broker beim Verbinden wiederholt, lösen nicht aus."""
-        stand = [None]
+        stand, quelle = [None], f"{topic} ({feld})" if feld else topic
+        ausloeser = laufzeit.ausloeser(self, "Nachricht", f"{quelle} {_verlangt(vergleich)}" if vergleich else
+                                       f"{quelle}, wenn sich der Wert ändert" if einmal else quelle, funktion)
 
         def neu(roh):
             """(löst aus, Wert)"""
@@ -266,7 +278,7 @@ class Regel(HABApp.Rule):
         def nachricht(e):
             trifft, wert = neu(e.value)
             if trifft:
-                self._rufe(funktion, f"{topic} ({feld})" if feld else topic, wert)
+                self._rufe(ausloeser, funktion, quelle, wert)
         if (bekannt := self._letzter(topic)) is not None:
             neu(bekannt)
         self.listen_event(topic, nachricht, _NurNeue(neu))
@@ -294,9 +306,8 @@ class Regel(HABApp.Rule):
             return False
         if passt(wert, **vergleich):
             return True
-        verlangt = " und ".join(f"{VERGLEICHE[k]} {als_text(v)}" for k, v in vergleich.items() if v is not None)
         laeufe.schritt(self, "bedingung", text=f"Bedingung trifft nicht zu: {topic}{f' ({feld})' if feld else ''} ist "
-                                               f"{als_text(wert)[:100]}, verlangt ist {verlangt}")
+                                               f"{als_text(wert)[:100]}, verlangt ist {_verlangt(vergleich)}")
         return False
 
     def uhrzeit_zwischen(self, von, bis):
@@ -321,6 +332,7 @@ class Regel(HABApp.Rule):
                 schritt = rest.pop(0)
                 if not callable(schritt):
                     self._pause = self.run.once(schritt, laeufe.fortsetzung(self, weiter))
+                    laufzeit.wartet(self, "pause", "Nach der Pause in nacheinander", self._pause)
                     return
                 schritt()
         weiter()
@@ -343,6 +355,7 @@ class Regel(HABApp.Rule):
             if "ruhe" in uhren:
                 uhren.pop("ruhe").cancel()
             uhren["ruhe"] = self.run.once(sekunden, ablauf)
+            laufzeit.wartet(self, ("gebuendelt", id(uhren)), "Gebündelte Meldungen", uhren["ruhe"])
             if spaetestens is not None and "ende" not in uhren:
                 uhren["ende"] = self.run.once(spaetestens, ablauf)
         return rufe
@@ -411,20 +424,22 @@ class Regel(HABApp.Rule):
         """Timer anlegen. Er läuft erst mit starte()."""
         return Timer(self, sekunden, funktion)
 
+    def _nach_plan(self, trigger, name, funktion):
+        ausloeser = laufzeit.ausloeser(self, "Zeitplan", name, funktion)
+        ausloeser.uhren.append(self.run.at(trigger, laeufe.als_aufruf(self, name, funktion, ausloeser)))
+
     def alle(self, sekunden, funktion):
         """Ruft funktion() immer wieder in diesem Abstand auf."""
-        self.run.at(self.run.trigger.interval(sekunden, sekunden),
-                    laeufe.als_aufruf(self, f"Alle {sekunden} Sekunden", funktion))
+        self._nach_plan(self.run.trigger.interval(sekunden, sekunden), f"Alle {sekunden} Sekunden", funktion)
 
     def taeglich(self, uhrzeit, funktion):
         """Ruft funktion() jeden Tag auf, uhrzeit als '07:30'."""
-        self.run.at(self.run.trigger.time(uhrzeit + ":00" if uhrzeit.count(":") == 1 else uhrzeit),
-                    laeufe.als_aufruf(self, f"Täglich {uhrzeit}", funktion))
+        self._nach_plan(self.run.trigger.time(uhrzeit + ":00" if uhrzeit.count(":") == 1 else uhrzeit), f"Täglich {uhrzeit}", funktion)
 
     def bei_sonnenaufgang(self, funktion, versatz=0):
         """Ruft funktion() bei Sonnenaufgang auf. versatz in Sekunden, negativ heißt vorher."""
-        self.run.at(self.run.trigger.sunrise().offset(versatz), laeufe.als_aufruf(self, "Sonnenaufgang", funktion))
+        self._nach_plan(self.run.trigger.sunrise().offset(versatz), "Sonnenaufgang", funktion)
 
     def bei_sonnenuntergang(self, funktion, versatz=0):
         """Ruft funktion() bei Sonnenuntergang auf. versatz in Sekunden, negativ heißt vorher."""
-        self.run.at(self.run.trigger.sunset().offset(versatz), laeufe.als_aufruf(self, "Sonnenuntergang", funktion))
+        self._nach_plan(self.run.trigger.sunset().offset(versatz), "Sonnenuntergang", funktion)
