@@ -12,6 +12,7 @@ REPO = DATEN / "repo"
 LAUF = DATEN / "lauf"
 PORT = int(os.environ.get("ZENTRALE_PORT", "8080"))
 QUELLE = os.environ.get("RUSH_QUELLE", "https://github.com/tedeler/rush.git")   # neue Versionen von RUSH, nur lesend
+SERVER = {"github": "GitHub", "gitea": "Gitea"}
 
 
 def schreibe_json(datei, daten):
@@ -53,6 +54,10 @@ class Einstellungen:
             "neustart": {"an": False, "url": "", "container": "mosquitto", "schluessel": secrets.token_hex(16)},
             "influx": {"url": "", "org": "", "bucket": "", "token": ""},
             "influx_weitere": {},        # {Name: wie influx}
+            "benachrichtigung": {"behoben": True, "adresse": ""},      # adresse: der Oberfläche, für Links
+            "email": {"an": False, "host": "", "port": 587, "sicherheit": "starttls", "nutzer": "", "passwort": "",
+                      "absender": "", "empfaenger": []},
+            "signal": {"an": False, "url": "", "absender": "", "empfaenger": []},
             "update": {"an": True, "minuten": 5},
         }
         for name, wert in lies_json(self.DATEI).items():

@@ -149,6 +149,18 @@ def test_skripte_speichern_pruefen_und_schalten(z):
     warte_bis(lambda: z.server_stand() == z.status()["sha"])
 
 
+def test_benachrichtigung_einstellen(z):
+    assert z.status()["benachrichtigung"]["kanaele"] == [] and z.status()["probleme"] == []
+    signal = {"an": True, "url": "http://127.0.0.1:1", "absender": "+491701234567", "empfaenger": "+491711234567"}
+    # Ohne geglückte Testnachricht wird nichts gespeichert
+    assert "kein Signal-Container" in z.api("einstellungen/benachrichtigung/signal", signal)["fehler"]
+    assert z.api("einstellungen")["signal"]["url"] == "" and z.api("einstellungen/benachrichtigung/fax", {"an": True})["code"] == 404
+    assert z.api("einstellungen/benachrichtigung/signal", {"an": False})["ok"]
+    assert z.api("einstellungen/benachrichtigung", {"behoben": False})["ok"]
+    e = z.api("einstellungen")
+    assert e["benachrichtigung"]["behoben"] is False and "passwort" not in e["email"]
+
+
 def test_tabelle_behaelt_kommentare(z):
     eintrag = {"von": "alt/x", "nach": "haus/x", "typ": "zahl", "beispiele": [{"roh": "19,5 °C", "wert": 19.5}]}
     assert z.api("tabellen/werte", {"eintrag": eintrag})["ok"]

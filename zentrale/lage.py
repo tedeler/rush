@@ -1,0 +1,149 @@
+"""Der Zustand von RUSH auf einen Blick und daraus alles, was Aufmerksamkeit braucht.
+
+Übersicht und Benachrichtigungen benutzen dieselbe Liste, damit beide nie etwas anderes sagen.
+"""
+import ast
+import time
+from pathlib import Path
+
+from zentrale import tabellen
+from zentrale.ablage import SERVER, WURZEL, aktiv
+from zentrale.motor import SYSTEMREGEL
+
+_GELESEN = {}
+
+
+def beschreibung(quelltext):
+    try:
+        text = ast.get_docstring(ast.parse(quelltext)) or ""
+    except SyntaxError:
+        text = ""
+    titel, _, rest = text.partition("\n")
+    return titel.strip().rstrip("."), " ".join(rest.split())
+
+
+async def _skripte(z):
+    dateien = await z.repo.dateien("main", "skripte")
+    aus = set(tabellen.lies(await z.repo.datei("main", tabellen.AUS)) or [])
+    liste = []
+    for pfad, blob in dateien.items():
+        if not pfad.startswith("skripte/regeln/") or not pfad.endswith(".py"):
+            continue
+        name = Path(pfad).name
+        if (merker := _GELESEN.get(blob)) is None:
+            merker = _GELESEN[blob] = beschreibung(await z.repo.datei("main", pfad))
+        fehler = z.motor.fehler.get(name)
+        frisch = fehler and (name not in z.motor.geladen or time.time() - fehler["zeit"] < 3600)
+        zustand = "aus" if name in aus else "fehler" if frisch else "läuft" if name in z.motor.geladen else "wartet"
+        liste.append({"datei": name, "titel": merker[0] or name, "text": merker[1], "an": name not in aus,
+                      "zustand": zustand, "fehler": fehler, "geladen": z.motor.geladen.get(name),
+                      "zuletzt": z.laeufe.zuletzt.get(name),
+                      "getestet": f"skripte/tests/test_{name}" in dateien})
+    return sorted(liste, key=lambda s: s["titel"].lower())
+
+
+async def stand(z):
+    meldungen = z.beobachter.ueberwachung()
+    skripte = await _skripte(z)
+    topics = tabellen.lies(await z.repo.datei("main", tabellen.TOPICS))
+    dienste = tabellen.lies(await z.repo.datei("main", tabellen.DIENSTE))
+    wache, b = [], z.beobachter
+
+    def alarm(zustand, beginn, frist):
+        return beginn + frist if b.verbunden and beginn and zustand != "gestört" else None
+
+    for d in dienste.get("dienste") or []:
+        wache.append({"art": "dienst", "name": d["name"], "ziel": d.get("http") or d.get("tcp"),
+                      **(m := meldungen.get(f"dienst/{d['name']}", {"zustand": "unbekannt", "zeit": None}))})
+        p, versuche = z.motor.dienste.get(d["name"]), d.get("fehlversuche", 3)
+        if p:
+            wache[-1].update(geprueft=p["zeit"], fehler=p["fehler"], fehlversuche=versuche, grund=p["grund"],
+                             alarm_um=p["zeit"] + (versuche - p["fehler"]) * d.get("alle", 60)
+                             if p["fehler"] and m["zustand"] != "gestört" else None)
+    for g in dienste.get("gruppen") or []:
+        wache.append({"art": "gruppe", "name": g["name"], "ziel": g["topic"], "stumm_nach": g["stumm_nach"],
+                      "neustart": g.get("neustart", False),
+                      **(m := z.waechter.stand.get(g["name"], {"zustand": "unbekannt", "zeit": None})),
+                      "alarm_um": alarm(m["zustand"], max(b.gruppen.get(g["topic"]) or 0, b.verbunden_seit),
+                                        g["stumm_nach"])})
+    for e in topics.get("werte") or []:
+        if "stumm_nach" in e:
+            name = e["nach"].removeprefix("haus/")
+            wache.append({"art": "geraet", "name": name, "ziel": e["von"], "stumm_nach": e["stumm_nach"],
+                          **(m := meldungen.get(f"geraet/{name}", {"zustand": "unbekannt", "zeit": None})),
+                          "alarm_um": alarm(m["zustand"], z.motor.geraete.get(name), e["stumm_nach"])})
+    for w in wache:
+        w.update(z.alarme.stand(f"{w['art']}/{w['name']}"))
+    m = z.einstellungen["mqtt"]
+    return {
+        "version": z.nummer, "sha": aktiv()["aktiv"], "lauf": WURZEL.name, "vorgang": z.vorgang,
+        "startet_neu": z.neustart.is_set() or bool(aktiv().get("probe")),
+        "motor": {"zustand": z.motor.zustand, "seit": z.motor.seit, "neustarts": z.motor.neustarts,
+                  "systemfehler": z.motor.fehler.get(SYSTEMREGEL)},
+        "mqtt": {"eingerichtet": bool(m["host"]), "host": m["host"], "verbunden": z.beobachter.verbunden,
+                 "fehler": z.beobachter.fehler, "topics": len(z.beobachter.topics), "nur_lesen": m["nur_lesen"]},
+        "influx": {"eingerichtet": bool(z.einstellungen["influx"]["url"]), **z.motor.influx.get("", {}),
+                   "weitere": [{"name": n, **z.motor.influx.get(n, {})} for n in z.einstellungen["influx_weitere"]]},
+        "jetzt": time.time(), "wache": wache, "skripte": skripte, "uebersetzt": len(topics.get("werte") or []),
+        "server": {k: {"name": n, "eingerichtet": bool(z.einstellungen["git"][k]["url"]),
+                       **{x: y for x, y in z.server.get(k, {}).items() if x != "pruefung"}}
+                   for k, n in SERVER.items()},
+        "neustart": {"an": z.einstellungen["neustart"]["an"], "letzter": z.waechter.neustart["letzter"],
+                     "fehler": z.waechter.neustart["fehler"]},
+        "quelle": z.quelle, "update": z.einstellungen["update"], "letzter_abgleich": z.letzter_abgleich,
+        "image_neu_bauen": z.image_veraltet(), "protokoll": z.protokoll.nummer, "laeufe": z.laeufe.stand,
+        "benachrichtigung": z.benachrichtiger.stand()}
+
+
+def lage(s):
+    """{Schlüssel: Punkt} aus stand(). zustand ist schlecht, gut oder unklar, etwa solange nach einem Neustart noch nichts
+    gemeldet wurde. warte: Sekunden, die etwas anhalten muss, bevor es eine Nachricht wert ist. Vieles behebt RUSH in
+    dieser Zeit selbst."""
+    punkte = {}
+
+    def punkt(schluessel, zustand, titel, text="", seite="uebersicht", warte=0, **mehr):
+        punkte[schluessel] = {"zustand": zustand, "titel": titel, "text": text or "", "seite": seite, "warte": warte, **mehr}
+
+    m, b = s["motor"], s["mqtt"]
+    punkt("motor", {"abgestürzt": "schlecht", "läuft": "gut"}.get(m["zustand"], "unklar"), "Die Skripte laufen nicht",
+          "HABApp wurde unerwartet beendet und startet gleich neu.", "protokoll/system", 300)
+    if m["systemfehler"]:
+        punkt("system", "schlecht", "Vereinheitlichung oder Überwachung meldet einen Fehler", m["systemfehler"]["text"],
+              "protokoll/system")
+    if b["eingerichtet"]:
+        punkt("broker", "gut" if b["verbunden"] else "schlecht" if b["fehler"] else "unklar",
+              "Keine Verbindung zum Broker", b["fehler"], "einstellungen", 300)
+    ziele = [("InfluxDB", s["influx"])] if s["influx"]["eingerichtet"] else []
+    for titel, i in ziele + [(f"InfluxDB {i['name']}", i) for i in s["influx"]["weitere"]]:
+        wartend = i.get("wartend", 0)
+        punkt(f"influx/{i.get('name', '')}", "schlecht" if i.get("fehler") else "gut" if i.get("zuletzt") else "unklar",
+              f"{titel} nimmt keine Werte an", f"{i.get('fehler')}. {wartend} {'Wert wartet' if wartend == 1 else 'Werte warten'}"
+              ", bis es wieder geht.", "einstellungen", 900)
+    for k in s["skripte"]:
+        if k["zustand"] == "fehler":      # ob es behoben ist, zeigt erst der nächste Auslöser, deshalb nie „gut“
+            punkt(f"skript/{k['datei']}", "schlecht", f"{k['titel']} meldet einen Fehler", k["fehler"]["text"],
+                  f"skripte/{k['datei']}", pause=6 * 3600)
+    for w in s["wache"]:
+        # Die Liste der Alarme stimmt auch ohne Broker und bei „Nur zuhören“, die Meldungen per MQTT nicht
+        alarm = next((a for a in w["alarme"][:1] if a["ende"] is None), None)
+        dienst = w["art"] == "dienst"
+        # Ohne Broker ist jedes Gerät stumm, das ist dann nicht sein Fehler
+        zustand = "unklar" if not dienst and not b["verbunden"] else "schlecht" if alarm else "gut"
+        punkt(f"{w['art']}/{w['name']}", zustand,
+              f"{w['name']} ist nicht erreichbar" if dienst else f"{w['name']} meldet sich nicht mehr",
+              ", ".join(filter(None, (w["ziel"], alarm and alarm["grund"]))), "ueberwachung", 0 if dienst else 300,
+              zeit=alarm and alarm["beginn"])
+    for k, v in {"rush": {"name": "RUSH", "eingerichtet": True, **s["quelle"]}, **s["server"]}.items():
+        if v["eingerichtet"]:
+            zustand = v.get("zustand")
+            punkt(f"server/{k}", "unklar" if not zustand else "gut" if zustand in ("ok", "verfuegbar") else "schlecht",
+                  f"{v['name']}: {v.get('text')}", "Der bisherige Stand läuft weiter.", "versionen",
+                  3600 if zustand == "fehler" else 0)
+    for k in s["benachrichtigung"]["kanaele"]:
+        if k["fehler"]:
+            punkt(f"kanal/{k['kanal']}", "schlecht", f"Zustellung per {k['name']} gestört", k["fehler"], "einstellungen")
+    return punkte
+
+
+def probleme(s):
+    return [{k: p.get(k) for k in ("titel", "text", "seite", "zeit")} for p in lage(s).values() if p["zustand"] == "schlecht"]
