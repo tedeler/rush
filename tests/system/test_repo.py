@@ -1,4 +1,6 @@
 """Programm und Eigenes liegen lokal zusammen, haben aber getrennte Verläufe."""
+from pathlib import Path
+
 import pytest
 
 from zentrale.repo import EIGENES, HINWEIS, PROGRAMM, Repo
@@ -8,7 +10,7 @@ ZEIT = "2026-01-01T00:00:00+0000"
 
 
 @pytest.fixture
-async def repo(tmp_path):
+async def repo(tmp_path: Path) -> Repo:
     quelle = tmp_path / "quelle"
     for name, inhalt in {TOPICS: "werte: []\n", "zentrale/ablauf.py": "1\n", HINWEIS: "# Eigene Skripte\n", "README.md": "RUSH\n"}.items():
         (quelle / name).parent.mkdir(parents=True, exist_ok=True)
@@ -18,19 +20,19 @@ async def repo(tmp_path):
     return r
 
 
-async def dazu(repo, aenderungen, nachricht):
+async def dazu(repo: Repo, aenderungen: dict[str, str], nachricht: str) -> str:
     sha = await repo.aendere(await repo.kopf(), aenderungen, nachricht)
     await repo.setze_main(sha)
     return sha
 
 
-async def test_frische_installation_beginnt_ohne_programm(repo):
+async def test_frische_installation_beginnt_ohne_programm(repo: Repo) -> None:
     assert await repo.halte_eigenes_fest(ZEIT) and not await repo.halte_eigenes_fest(ZEIT)
     assert await repo.git("rev-list", "--count", EIGENES) == "1"
     assert (await repo.git("ls-tree", "-r", "--name-only", EIGENES)).split() == ["CLAUDE.md", TOPICS]
 
 
-async def test_gemeinsames_repository_wird_getrennt(repo):
+async def test_gemeinsames_repository_wird_getrennt(repo: Repo) -> None:
     await dazu(repo, {REGEL: "a = 1\n"}, "Skript")
     alt = await dazu(repo, {SZENEN: "szenen: []\n"}, "Szene")
     await repo.halte_eigenes_fest(ZEIT)
@@ -49,7 +51,7 @@ async def test_gemeinsames_repository_wird_getrennt(repo):
     assert not await repo.halte_eigenes_fest(ZEIT)
 
 
-async def test_programm_wird_am_inhalt_erkannt(repo):
+async def test_programm_wird_am_inhalt_erkannt(repo: Repo) -> None:
     assert await repo.verlauf(None) == [] and await repo.programm("main") is None
     # So sieht die Veröffentlichung aus: eigene Geschichte, leere Tabellen
     erste = await repo.git("commit-tree", "main^{tree}", "-m", "Erste")
@@ -63,7 +65,7 @@ async def test_programm_wird_am_inhalt_erkannt(repo):
     assert await repo.programm("main") == zweite and await repo.datei("main", REGEL)
 
 
-async def test_vom_server_kommt_nur_eigenes(repo):
+async def test_vom_server_kommt_nur_eigenes(repo: Repo) -> None:
     fremd = await repo.aendere("main", {REGEL: "a = 1\n", "zentrale/ablauf.py": "böse\n"}, "Von außen")
     sha = await repo.ersetze_eigenes("main", fremd, "Von außen")
     assert await repo.datei(sha, REGEL) == "a = 1\n" and await repo.datei(sha, "zentrale/ablauf.py") == "1\n"

@@ -288,7 +288,7 @@ async def test_editor_ergaenzt_typen(seite, rush):
     await seite.get_by_role("button", name="Typen im Skript ergänzen").click()
     await expect(text).to_contain_text("def neu(self, wert: Wert) -> None:")
     await expect(text).to_contain_text("from haus.regel import Regel, Wert")
-    await expect(seite.locator(".cm-lintRange-warning")).to_have_count(0)
+    await expect(seite.locator(".cm-lintRange-warning")).to_have_count(0, timeout=15000)       # erst nach der nächsten Prüfung
 
 
 async def test_ki_zeigt_vorher_was_hinausgeht(seite, rush):
