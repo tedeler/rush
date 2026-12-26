@@ -51,8 +51,9 @@ class Zentrale:
         self.beobachter = Beobachter(self.protokoll, self.einstellungen)
         self.waechter = Waechter(self.protokoll, self.einstellungen, self.beobachter,
                                  lambda: self.repo.datei("main", DIENSTE), alarme=self.alarme)
-        self.benachrichtiger = Benachrichtiger(DATEN / "benachrichtigt.json", self.einstellungen, self._lage,
+        self.benachrichtiger = Benachrichtiger(DATEN / "benachrichtigt.json", self.einstellungen, self._stand,
                                               lambda text, stufe="INFO": self.protokoll.dazu(stufe, "benachrichtigung", text))
+        self.protokoll.hoerer = self.benachrichtiger.hoere
         self.server = {}
         self.quelle = {}
         self.vorgang = None
@@ -66,8 +67,9 @@ class Zentrale:
     def melde(self, text, stufe="INFO"):
         self.protokoll.dazu(stufe, "zentrale", text)
 
-    async def _lage(self):
-        return lage.lage(await lage.stand(self))
+    async def _stand(self):
+        s = await lage.stand(self)
+        return s, lage.lage(s)
 
     # ---- Start und Ende ----
 

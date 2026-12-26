@@ -17,12 +17,15 @@ SYSTEMREGEL = "00_system.py"
 
 class Protokoll:
     def __init__(self, laenge=3000):
-        self.zeilen, self.nummer = deque(maxlen=laenge), 0
+        self.zeilen, self.nummer, self.hoerer = deque(maxlen=laenge), 0, None
 
-    def dazu(self, stufe, quelle, text, zeit=None):
+    def dazu(self, stufe, quelle, text, zeit=None, problem=None):
+        """problem: Kennung für etwas, das wieder in Ordnung kommen kann. Ein ERROR damit öffnet es, ein INFO schließt es."""
         self.nummer += 1
-        self.zeilen.append({"nr": self.nummer, "zeit": zeit or time.time(), "stufe": stufe, "quelle": quelle,
-                            "text": text})
+        eintrag = {"nr": self.nummer, "zeit": zeit or time.time(), "stufe": stufe, "quelle": quelle, "text": text}
+        self.zeilen.append(eintrag)
+        if self.hoerer:
+            self.hoerer({**eintrag, "problem": problem})
         print(f"{stufe:7} {quelle} | {text}", flush=True)
 
 
@@ -113,7 +116,7 @@ class Motor:
             versuch = 0 if time.monotonic() - begonnen > 120 else versuch + 1
             pause = PAUSEN[min(versuch, len(PAUSEN)) - 1] if versuch else 1
             self.neustarts += 1
-            self.protokoll.dazu("ERROR", "zentrale", f"HABApp wurde beendet ({code}). Neustart in {pause} s.")
+            self.protokoll.dazu("ERROR", "zentrale", f"HABApp wurde beendet ({code}). Neustart in {pause} s.", problem="motor")
             await asyncio.sleep(pause)
 
     async def _lauf(self):
@@ -180,6 +183,7 @@ class Motor:
             self.geladen[fund[1]] = zeit
             if fund[1] == SYSTEMREGEL:
                 self._setze("läuft")
+                self.protokoll.dazu("INFO", "zentrale", "Die Skripte laufen", problem="motor")
                 self.bereit.set()
         if stufe in ("ERROR", "CRITICAL"):
             if fund := re.search(re.escape(str(LAUF / "regeln")) + r"/(\w+\.py)", text):

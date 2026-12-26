@@ -97,6 +97,7 @@ class Beobachter:
         self.protokoll, self.einstellungen = protokoll, einstellungen
         self.topics, self.verbunden, self.fehler = {}, False, None
         self.verlauf, self.nummer = deque(maxlen=VERLAUF), 0
+        self.neustart_bis = 0        # solange gehört eine Trennung zum Neustart, den RUSH selbst ausgelöst hat
         self.gruppen, self.verbunden_seit = {}, 0     # {Topic-Filter: Zeit der letzten Nachricht}
         self.statistik = Statistik(DATEN / "statistik.json")
         self._klient = self._aufgabe = None
@@ -142,14 +143,17 @@ class Beobachter:
                     self._klient, self.verbunden, self.fehler, pause = k, True, None, 1
                     self.verbunden_seit = time.time()
                     self.protokoll.dazu("INFO", "mqtt", f"Verbunden mit {ziel}" + (
-                        f" nach {time.time() - getrennt:.0f} s Unterbrechung" if getrennt else ""))
+                        f" nach {time.time() - getrennt:.0f} s Unterbrechung" if getrennt else ""), problem="broker")
                     getrennt = None
                     self.statistik.verbunden(f"{self.einstellungen['mqtt']['host']}:{self.einstellungen['mqtt']['port']}")
                     async for n in k.messages:
                         self._merke(n)
             except (aiomqtt.MqttError, OSError, ValueError) as fehler:
                 if self.fehler is None:
-                    self.protokoll.dazu("ERROR", "mqtt", f"{ziel}: {_beide(fehler)}. RUSH versucht es weiter, höchstens alle 30 s")
+                    geplant = time.time() < self.neustart_bis
+                    self.protokoll.dazu("WARNING" if geplant else "ERROR", "mqtt", f"{ziel}: {_beide(fehler)}. " + (
+                        "Das gehört zum Neustart des Brokers" if geplant else "RUSH versucht es weiter, höchstens alle 30 s"),
+                        problem=None if geplant else "broker")
                 getrennt = getrennt or time.time()
                 self.fehler = klartext(fehler)
             finally:
