@@ -11,6 +11,7 @@ Python-Skripte für die Hausautomation über MQTT, mit Weboberfläche. Ersatz f�
 - **InfluxDB 2**: Skripte schreiben Messwerte mit `self.influx(...)`, auch in mehrere Datenbanken (`ziel="neu"`). Fällt die Datenbank aus, warten die Werte auf
   der Platte und werden nachgetragen.
 - **Überwachung** von Geräten und Diensten, Störungen erscheinen auch in Home Assistant.
+- **Benachrichtigung** per E-Mail oder Signal, wenn etwas Aufmerksamkeit braucht.
 - **Versionen**: Jede Änderung ist ein Git-Commit und lässt sich wiederherstellen.
 - **Autoupdate** für RUSH und eigene Skripte aus GitHub und Gitea, nur nach bestandenen Tests und mit automatischem
   Rückweg.
@@ -56,6 +57,17 @@ nach 10 Minuten, dann nach 20, 40 und so weiter, höchstens alle 6 Stunden.
 
 Dafür läuft auf dem Docker-Host des Brokers ein kleiner Helfer (`neustart.py`, gleiches Image). Er kann nur diesen einen
 Container neu starten. Den fertigen Stack mit Schlüssel zeigen die Einstellungen unter „Neustart des Brokers“.
+
+## Benachrichtigung
+
+RUSH meldet per E-Mail oder Signal, was auf der Übersicht unter „Das braucht Aufmerksamkeit“ steht: gestörte Dienste und
+Geräte, Fehler in Skripten, abgelehnte Versionen, ein fehlender Broker. Was sich oft von selbst erledigt, muss erst einige
+Minuten anhalten. Gleichzeitige Probleme kommen in einer Nachricht, dasselbe Problem höchstens einmal in der Stunde
+(Fehler in Skripten alle sechs Stunden). Geht gerade kein Weg, versucht RUSH es weiter.
+
+Für Signal läuft zusätzlich ein Container mit
+[signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api) im selben Docker-Netz. Fällt RUSH selbst aus, kann es
+nichts mehr melden. Das zeigt nur der Sensor „HABApp läuft“ in Home Assistant.
 
 ## Versionsnummer
 

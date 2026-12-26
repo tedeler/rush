@@ -46,13 +46,13 @@ main{padding:32px clamp(16px,3.5vw,48px) 64px;max-width:1280px;width:100%}
 .knopf{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--linie);background:var(--grund);color:var(--tinte);font:inherit;font-weight:600;cursor:pointer;text-decoration:none;white-space:nowrap}
 .knopf:hover{background:var(--feld)}.knopf.haupt{background:var(--akzent);border-color:var(--akzent);color:var(--akzent-tinte)}.knopf.haupt:hover{filter:brightness(1.08)}
 .knopf.gefahr{color:var(--schlecht)}.knopf.blass{border-color:transparent;background:none}.knopf:disabled{opacity:.55;cursor:default}
-label.feld{display:grid;gap:6px;font-weight:600;font-size:15px}label.feld small,.hilfe{font-weight:400;color:var(--leise);font-size:14px}
+label.feld{display:grid;align-content:start;gap:6px;font-weight:600;font-size:15px}label.feld small,.hilfe{font-weight:400;color:var(--leise);font-size:14px}
 input:not([type=checkbox]):not([type=radio]),select,textarea{font:inherit;font-weight:400;font-size:16px;color:inherit;background:var(--grund);border:1px solid light-dark(#8ea5a5,#52757b);border-radius:8px;padding:10px 12px;min-height:44px;width:100%}
 textarea{font-family:var(--mono);font-size:14px;resize:vertical}input::placeholder{color:var(--leise);opacity:.8}
 .schalter{appearance:none;width:46px;height:28px;border-radius:99px;background:light-dark(#8ea5a5,#4a666b);position:relative;cursor:pointer;margin:0;flex:none;transition:background .15s}
 .schalter::after{content:"";position:absolute;inset:4px auto 4px 4px;width:20px;border-radius:50%;background:#fff;transition:translate .15s}.schalter:checked{background:var(--gut)}.schalter:checked::after{translate:18px}.schalter:disabled{opacity:.5}
 .haken{display:flex;gap:12px;align-items:center;min-height:44px;font-weight:600;cursor:pointer}.haken small{display:block;font-weight:400;color:var(--leise);font-size:14px}
-.formular{display:grid;gap:16px;max-width:620px}.zwei{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:16px}
+.formular{display:grid;gap:16px;max-width:620px;align-content:start}.zwei{align-items:start;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:16px}
 .reiter{display:flex;gap:4px;border-bottom:1px solid var(--linie);margin-bottom:16px;overflow-x:auto}
 .reiter button{flex:none;background:none;border:0;border-bottom:3px solid transparent;font:inherit;font-weight:600;color:var(--leise);padding:0 14px;min-height:44px;cursor:pointer}.reiter button[aria-selected=true]{color:var(--tinte);border-color:var(--akzent)}
 

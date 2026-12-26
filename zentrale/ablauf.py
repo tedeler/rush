@@ -6,9 +6,10 @@ import shutil
 import time
 from pathlib import Path
 
-from zentrale import ablage
-from zentrale.ablage import DATEN, IMAGE, QUELLE, REPO, VERSIONEN, WURZEL, aktiv, setze_aktiv
+from zentrale import ablage, lage
+from zentrale.ablage import DATEN, IMAGE, QUELLE, REPO, SERVER, VERSIONEN, WURZEL, aktiv, setze_aktiv
 from zentrale.alarme import Alarme
+from zentrale.benachrichtigung import Benachrichtiger
 from zentrale.laeufe import Laeufe
 from zentrale.motor import Motor, Protokoll
 from zentrale.mqtt import Beobachter
@@ -18,7 +19,6 @@ from zentrale.tabellen import DIENSTE
 from zentrale.waechter import Waechter
 
 ERSTER_COMMIT = "2026-12-26T12:00:00+0000"
-SERVER = {"github": "GitHub", "gitea": "Gitea"}
 NEUSTART = 42
 
 
@@ -49,6 +49,7 @@ class Zentrale:
         self.beobachter = Beobachter(self.protokoll, self.einstellungen)
         self.waechter = Waechter(self.protokoll, self.einstellungen, self.beobachter,
                                  lambda: self.repo.datei("main", DIENSTE), alarme=self.alarme)
+        self.benachrichtiger = Benachrichtiger(DATEN / "benachrichtigt.json", self.einstellungen, self._lage, self.melde)
         self.server = {}
         self.quelle = {}
         self.vorgang = None
@@ -61,6 +62,9 @@ class Zentrale:
 
     def melde(self, text, stufe="INFO"):
         self.protokoll.dazu(stufe, "zentrale", text)
+
+    async def _lage(self):
+        return lage.lage(await lage.stand(self))
 
     # ---- Start und Ende ----
 
@@ -88,6 +92,7 @@ class Zentrale:
         await self.motor.starte(ordner)
         await self.beobachter.starte()
         await self.waechter.starte()
+        await self.benachrichtiger.starte()
         self._schleife = asyncio.create_task(self._pflege())
 
     async def starte_skripte(self):
@@ -99,6 +104,7 @@ class Zentrale:
         if self._schleife:
             self._schleife.cancel()
             await asyncio.gather(self._schleife, return_exceptions=True)
+        await self.benachrichtiger.beende()
         await self.waechter.beende()
         await self.beobachter.beende()
         await self.motor.beende()
