@@ -19,6 +19,24 @@ jobs:
         run: docker build --pull -t ghcr.io/${{ github.repository }}:latest .
       - name: Tests im Image
         run: docker run --rm --user 1000 -e HOME=/tmp ghcr.io/${{ github.repository }}:latest python -m pytest -n 4 -p no:cacheprovider
+      - name: Start wie in Dockge
+        run: |
+          docker network create proxy
+          mkdir stack && cp compose.yaml stack/ && cd stack
+          docker compose up -d --wait --wait-timeout 90
+          docker compose logs | grep Einrichtungscode
+          test "$(stat -c %u data/repo)" = 1000
+          docker compose restart && docker compose up -d --wait --wait-timeout 90
+          docker compose down
+      - name: Helfer startet einen Container neu
+        run: |
+          docker run -d --name broker ghcr.io/${{ github.repository }}:latest sleep 600
+          docker run -d --name helfer -p 5001:5001 -v /var/run/docker.sock:/var/run/docker.sock \
+            -e CONTAINER=broker -e SCHLUESSEL=nur-fuer-diesen-test ghcr.io/${{ github.repository }}:latest python /app/neustart.py
+          sleep 3
+          vorher=$(docker inspect -f '{{.State.StartedAt}}' broker)
+          curl -sf -X POST -H 'X-Schluessel: nur-fuer-diesen-test' http://localhost:5001/
+          test "$vorher" != "$(docker inspect -f '{{.State.StartedAt}}' broker)"
       - name: Veröffentlichen
         if: github.ref == 'refs/heads/main'
         run: |

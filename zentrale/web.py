@@ -16,6 +16,7 @@ from zentrale.ablage import QUELLE, WURZEL, aktiv
 from zentrale.ablauf import SERVER, Meldung, git_klartext
 from zentrale.motor import SYSTEMREGEL
 from zentrale.repo import GitFehler
+from zentrale.waechter import rufe
 
 STATIC = Path(__file__).with_name("static")
 VORLAGEN = Path(__file__).with_name("vorlagen")
@@ -166,6 +167,10 @@ async def status(anfrage):
     for d in dienste.get("dienste") or []:
         wache.append({"art": "dienst", "name": d["name"], "ziel": d.get("http") or d.get("tcp"),
                       **meldungen.get(f"dienst/{d['name']}", {"zustand": "unbekannt", "zeit": None})})
+    for g in dienste.get("gruppen") or []:
+        wache.append({"art": "gruppe", "name": g["name"], "ziel": g["topic"], "stumm_nach": g["stumm_nach"],
+                      "neustart": g.get("neustart", False),
+                      **z.waechter.stand.get(g["name"], {"zustand": "unbekannt", "zeit": None})})
     for e in topics.get("werte") or []:
         if "stumm_nach" in e:
             name = e["nach"].removeprefix("haus/")
@@ -183,6 +188,8 @@ async def status(anfrage):
         "server": {k: {"name": n, "eingerichtet": bool(z.einstellungen["git"][k]["url"]),
                        **{x: y for x, y in z.server.get(k, {}).items() if x != "pruefung"}}
                    for k, n in SERVER.items()},
+        "neustart": {"an": z.einstellungen["neustart"]["an"], "letzter": z.waechter.neustart["letzter"],
+                     "fehler": z.waechter.neustart["fehler"]},
         "quelle": z.quelle, "update": z.einstellungen["update"], "letzter_abgleich": z.letzter_abgleich,
         "image_neu_bauen": z.image_veraltet(), "protokoll": z.protokoll.nummer})
 
@@ -341,7 +348,7 @@ async def alle_tabellen(anfrage):
     t = tabellen.lies(await z.repo.datei("main", tabellen.TOPICS))
     d = tabellen.lies(await z.repo.datei("main", tabellen.DIENSTE))
     return web.json_response({"werte": t.get("werte") or [], "befehle": t.get("befehle") or [],
-                              "dienste": d.get("dienste") or []})
+                              "dienste": d.get("dienste") or [], "gruppen": d.get("gruppen") or []})
 
 
 @routen.post("/api/vorschau")
@@ -359,7 +366,7 @@ async def tabelle_aendern(anfrage):
     eintrag, alt = d["eintrag"], d.get("alt")
     if eintrag is None and alt is None or eintrag is not None and not isinstance(eintrag, dict):
         raise Meldung("Ungültiger Eintrag", 400)
-    pfad = tabellen.DIENSTE if liste == "dienste" else tabellen.TOPICS
+    pfad = tabellen.DIENSTE if liste in ("dienste", "gruppen") else tabellen.TOPICS
     try:
         text = tabellen.setze(await z.repo.datei("main", pfad), liste, eintrag, alt)
     except KeyError:
@@ -430,7 +437,7 @@ async def einstellungen(anfrage):
     return web.json_response({
         "mqtt": {**{k: v for k, v in e["mqtt"].items() if k != "passwort"}, "hat_passwort": bool(e["mqtt"]["passwort"])},
         "git": {k: {"url": g["url"], "hat_token": bool(g["token"])} for k, g in e["git"].items()},
-        "update": e["update"]})
+        "neustart": e["neustart"], "update": e["update"]})
 
 
 def _mqtt_eingabe(z, d):
@@ -449,7 +456,7 @@ def _mqtt_eingabe(z, d):
     if passwort is None:
         passwort = alt["passwort"] if host == alt["host"] else ""
     return {"host": host, "port": port, "nutzer": str(d.get("nutzer", "")).strip(), "passwort": str(passwort),
-            "tls": bool(d.get("tls")), "nur_lesen": bool(d.get("nur_lesen"))}
+            "tls": bool(d.get("tls")), "ungeprueft": bool(d.get("ungeprueft")), "nur_lesen": bool(d.get("nur_lesen"))}
 
 
 @routen.post("/api/einstellungen/mqtt")
@@ -497,6 +504,26 @@ async def setze_git(anfrage):
     except GitFehler:
         pass
     z.stosse_abgleich_an()
+    return web.json_response({"ok": True})
+
+
+@routen.post("/api/einstellungen/neustart")
+async def setze_neustart(anfrage):
+    z, d = anfrage.app[Z], await _daten(anfrage, "an", "url", "container")
+    alt = z.einstellungen["neustart"]
+    neu = {**alt, "an": bool(d["an"]), "url": str(d["url"]).strip().rstrip("/"),
+           "container": str(d["container"]).strip()}
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", neu["container"]):
+        raise Meldung("Bitte den Namen des Broker-Containers eintragen.", 400)
+    if neu["url"] and not re.fullmatch(r"https?://[^\s/@]+(/[^\s@]*)?", neu["url"]):
+        raise Meldung("Die Adresse hat die Form http://name:5001", 400)
+    if neu["an"]:
+        if not neu["url"]:
+            raise Meldung("Bitte die Adresse des Helfers eintragen.", 400)
+        if fehler := await rufe(neu):
+            raise Meldung(fehler, 400)
+    z.einstellungen.daten["neustart"] = neu
+    z.einstellungen.sichern()
     return web.json_response({"ok": True})
 
 

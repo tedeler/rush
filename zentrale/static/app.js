@@ -352,10 +352,19 @@ BAU.ueberwachung = async (e, s) => {
   const zeile = (w, tun) => h("li", {}, h("button", {type: "button", class: "haupt-text", onclick: tun}, h("b", {}, w.name), h("span", {}, w.ziel)), w.stumm_nach && h("span", {class: "leise klein"}, "Alarm nach " + dauer(w.stumm_nach)), w.zeit && h("span", {class: "leise klein"}, "seit " + new Date(w.zeit * 1000).toLocaleString("de-DE", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})), wacheMarke(w))
   const sortiert = art => status.wache.filter(w => w.art === art).sort((a, b) => (b.zustand === "gestört") - (a.zustand === "gestört") || a.name.localeCompare(b.name))
   const teil = [bereich(() => sortiert("dienst"), () => { const l = sortiert("dienst"); return l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => dienst(tab.dienste.find(d => d.name === w.name) || {}, danach, w.name)))) : h("div", {class: "leer"}, h("p", {}, "Noch kein Dienst eingetragen.")) }),
+    bereich(() => [sortiert("gruppe"), status.neustart, status.mqtt.nur_lesen], () => { const l = sortiert("gruppe"), n = status.neustart; return [l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => gruppe(tab.gruppen.find(g => g.name === w.name) || {}, danach, w.name)))) : h("div", {class: "leer"}, h("p", {}, "Noch keine Gruppe eingetragen.")),
+      l.some(w => w.neustart) && h("p", {class: "leise klein", style: "margin-top:10px"}, !n.an ? ["Der Neustart des Brokers ist noch nicht eingerichtet. ", h("a", {href: "#einstellungen"}, "Einrichten")] : status.mqtt.nur_lesen ? "Solange „Nur zuhören“ an ist, startet RUSH den Broker nicht neu." : n.fehler ? "Letzter Neustart des Brokers fehlgeschlagen: " + n.fehler : n.letzter ? "Broker zuletzt neu gestartet " + vor(n.letzter) : "RUSH startet den Broker bei Funkstille neu.")] }),
     bereich(() => sortiert("geraet"), () => { const l = sortiert("geraet"); return l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => { const x = tab.werte.find(y => y.nach === "haus/" + w.name); if (x) uebersetze(x, danach, x.nach) }))) : h("div", {class: "leer"}, h("p", {}, "Wähle beim Vereinheitlichen eines Topics „Bei Funkstille“ eine Zeit. Dann erscheint das Gerät hier.")) })]
-  setze(e, kopf("Überwachung", "Störungen erscheinen hier und in Home Assistant als Problem-Sensor.", knopf("Dienst hinzufügen", () => dienst({}, danach), {art: "haupt"})),
-    h("section", {}, h("h2", {style: "margin-bottom:10px"}, "Dienste"), teil[0]), h("section", {class: "abschnitt"}, h("h2", {}, "Geräte"), teil[1]))
+  setze(e, kopf("Überwachung", "Störungen erscheinen hier und in Home Assistant als Problem-Sensor.", h("div", {class: "reihe"}, knopf("Gruppe hinzufügen", () => gruppe({}, danach)), knopf("Dienst hinzufügen", () => dienst({}, danach), {art: "haupt"}))),
+    h("section", {}, h("h2", {style: "margin-bottom:10px"}, "Dienste"), teil[0]), h("section", {class: "abschnitt"}, h("h2", {}, "Topic-Gruppen"), teil[1]), h("section", {class: "abschnitt"}, h("h2", {}, "Geräte"), teil[2]))
   s.neu = () => teil.forEach(t => t.neu())
+}
+function gruppe(g, danach, alt) {
+  const name = h("input", {value: g.name || "", required: true, pattern: "[\\p{L}\\p{N}_\\-]+", title: "Buchstaben, Ziffern, - und _", placeholder: "hauptzaehler"}), topic = h("input", {value: g.topic || "", required: true, spellcheck: "false", placeholder: "shelly/status/#"})
+  const zeit = h("input", {type: "number", min: 10, max: 604800, value: g.stumm_nach ?? 600, required: true}), neu = haken("Dann den Broker neu starten", !!g.neustart, "Hilft, wenn der Broker hängt. Trennt kurz alle Geräte.")
+  dialog(alt ? "Gruppe ändern" : "Topic-Gruppe überwachen", [feld("Name", name), feld("Topics", topic, "Mit # am Ende zählt alles darunter. Es genügt, wenn eines davon sendet."), feld("Alarm nach … Sekunden ohne Nachricht", zeit), neu], {ja: "Testen und live schalten",
+    links: alt && (zu => knopf("Löschen", ev => mache(ev, async () => { if (fertig(await api("tabellen/gruppen", {eintrag: null, alt}), "Gelöscht")) { zu(); await danach() } }), {art: "blass gefahr"})),
+    tun: async () => { if (!fertig(await api("tabellen/gruppen", {eintrag: {name: name.value.trim(), topic: topic.value.trim(), stumm_nach: Number(zeit.value), ...(neu.eingabe.checked ? {neustart: true} : {})}, alt}))) return false; await danach() }})
 }
 function dienst(d, danach, alt) {
   const name = h("input", {value: d.name || "", required: true, pattern: "[\\p{L}\\p{N}_\\-]+", title: "Buchstaben, Ziffern, - und _", placeholder: "paperless"}), art = h("select", {}, h("option", {value: "http"}, "Webseite (HTTP)"), h("option", {value: "tcp", selected: !!d.tcp}, "Anderer Dienst (TCP-Port)"))
@@ -428,20 +437,41 @@ BAU.protokoll = async (e, s, suchtext = "") => {
 BAU.einstellungen = async (e, s) => {
   const d = await api("einstellungen"); if (seite !== s) return
   const m = d.mqtt, geheim = da => h("input", {type: "password", autocomplete: "off", placeholder: da ? "gespeichert, zum Ändern neu eingeben" : ""})
-  const host = h("input", {value: m.host, placeholder: "192.168.1.10", required: true, spellcheck: "false"}), port = h("input", {inputmode: "numeric", value: m.port}), nutzer = h("input", {value: m.nutzer, autocomplete: "off", spellcheck: "false"}), pw = geheim(m.hat_passwort), tls = haken("Verschlüsselt (TLS)", m.tls), lesen = haken("Nur zuhören", m.nur_lesen, "Skripte laufen mit, senden aber nichts. Gut zum Ausprobieren neben Node-RED.")
-  const mqttForm = h("form", {class: "formular", onsubmit: ev => mache(ev, async () => { await api("einstellungen/mqtt", {host: host.value, port: port.value, nutzer: nutzer.value, passwort: pw.value || (nutzer.value ? null : ""), tls: tls.eingabe.checked, nur_lesen: lesen.eingabe.checked}); hinweis("Verbunden und gespeichert"); await hole(); zeige() })},
-    h("div", {class: "zwei"}, feld("Adresse des Brokers", host), feld("Port", port)), h("div", {class: "zwei"}, feld("Benutzer", nutzer), feld("Passwort", pw)), tls, lesen, h("div", {}, h("button", {class: "knopf haupt"}, "Verbinden und speichern")))
+  const host = h("input", {value: m.host, placeholder: "192.168.1.10", required: true, spellcheck: "false"}), port = h("input", {inputmode: "numeric", value: m.port}), nutzer = h("input", {value: m.nutzer, autocomplete: "off", spellcheck: "false"}), pw = geheim(m.hat_passwort), tls = haken("Verschlüsselt (TLS)", m.tls), ungeprueft = haken("Zertifikat nicht prüfen", m.ungeprueft, "Für einen Broker mit selbst erstelltem Zertifikat."), lesen = haken("Nur zuhören", m.nur_lesen, "Skripte laufen mit, senden aber nichts. Gut zum Ausprobieren neben Node-RED.")
+  const mqttForm = h("form", {class: "formular", onsubmit: ev => mache(ev, async () => { await api("einstellungen/mqtt", {host: host.value, port: port.value, nutzer: nutzer.value, passwort: pw.value || (nutzer.value ? null : ""), tls: tls.eingabe.checked, ungeprueft: ungeprueft.eingabe.checked, nur_lesen: lesen.eingabe.checked}); hinweis("Verbunden und gespeichert"); await hole(); zeige() })},
+    h("div", {class: "zwei"}, feld("Adresse des Brokers", host), feld("Port", port)), h("div", {class: "zwei"}, feld("Benutzer", nutzer), feld("Passwort", pw)), tls, ungeprueft, lesen, h("div", {}, h("button", {class: "knopf haupt"}, "Verbinden und speichern")))
   const git = (k, name, bsp, hilfe) => {
     const g = d.git[k], url = h("input", {value: g.url.replace(/\.git$/, ""), placeholder: bsp, spellcheck: "false", type: "url"}), token = geheim(g.hat_token)
     return h("form", {class: "formular", onsubmit: ev => mache(ev, async () => { await api("einstellungen/git/" + k, {url: url.value, token: token.value || null}); hinweis(url.value ? `Mit ${name} verbunden, der Abgleich läuft` : `${name} getrennt`); await hole(); zeige() })},
       h("div", {class: "reihe"}, h("h3", {}, name), g.url ? (status.server[k].zustand === "ok" ? marke("gut", "Verbunden") : marke("achtung", status.server[k].text || "Abgleich steht aus")) : marke("ruhig", "Nicht verbunden")), feld("Adresse des Repositorys", url), feld("Zugangsschlüssel (Token)", token, hilfe),
       h("div", {class: "reihe"}, h("button", {class: "knopf haupt"}, "Verbinden und speichern"), g.url && knopf("Trennen", () => frage(`${name} trennen?`, "Hier läuft alles weiter. Das Repository dort bleibt bestehen.", "Trennen", async () => { await api("einstellungen/git/" + k, {url: ""}); await hole(); zeige() }))))
   }
+  const n = d.neustart, nAn = haken("Broker bei Störung neu starten", n.an, "Wenn eine Topic-Gruppe mit dieser Option verstummt oder der Broker eine Minute nicht erreichbar ist. Hilft es nicht, wartet RUSH jedes Mal länger."), nUrl = h("input", {value: n.url, placeholder: "http://192.168.1.10:5001", spellcheck: "false"}), nName = h("input", {value: n.container, required: true, spellcheck: "false"})
+  const helfer = () => `services:
+  rush-neustart:
+    image: ghcr.io/tedeler/rush:latest
+    container_name: rush-neustart
+    command: python /app/neustart.py
+    restart: unless-stopped
+    ports:
+      - "5001:5001"
+    environment:
+      CONTAINER: ${nName.value.trim()}
+      SCHLUESSEL: ${n.schluessel}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+`
+  const helferText = h("pre", {}, helfer()); nName.oninput = () => setze(helferText, helfer())
+  const neustartForm = h("form", {class: "formular", onsubmit: ev => mache(ev, async () => { await api("einstellungen/neustart", {an: nAn.eingabe.checked, url: nUrl.value, container: nName.value}); hinweis(nAn.eingabe.checked ? "Helfer gefunden, Neustart eingerichtet" : "Gespeichert"); await hole() })},
+    nAn, h("div", {class: "zwei"}, feld("Name des Broker-Containers", nName), feld("Adresse des Helfers", nUrl)),
+    h("details", {}, h("summary", {}, "Helfer auf dem Host des Brokers einrichten"), h("p", {class: "hilfe", style: "margin:10px 0"}, "Dort als neuen Stack starten. Der Helfer kann nur diesen einen Container neu starten und nur mit diesem Schlüssel."), h("div", {class: "kasten"}, helferText, h("div", {}, knopf("Kopieren", () => kopiere(helfer()))))),
+    h("div", {}, h("button", {class: "knopf haupt"}, "Prüfen und speichern")))
   const auto = haken("Neue Versionen automatisch übernehmen", d.update.an, "Nur nach bestandenen Tests. Startet eine neue Version nicht, läuft von selbst wieder die vorige."), minuten = h("select", {}, [1, 5, 15, 60, 360, 1440].map(n => h("option", {value: n, selected: n === d.update.minuten}, `Alle ${dauer(n * 60)}`.replace("Alle 1 Minute", "Jede Minute").replace("Alle 1 Stunde", "Jede Stunde").replace("Alle 1 Tag", "Einmal am Tag"))))
   const updateForm = h("form", {class: "formular", onsubmit: ev => mache(ev, async () => { await api("einstellungen/update", {an: auto.eingabe.checked, minuten: Number(minuten.value)}); hinweis("Gespeichert") })}, auto, feld("Nach Neuem sehen", minuten), h("div", {}, h("button", {class: "knopf haupt"}, "Speichern")))
   const alt = h("input", {type: "password", autocomplete: "current-password", required: true}), neu = h("input", {type: "password", autocomplete: "new-password", required: true, minlength: 8})
   const pwForm = h("form", {class: "formular", onsubmit: ev => mache(ev, async () => { await api("einstellungen/passwort", {alt: alt.value, neu: neu.value}); alt.value = neu.value = ""; hinweis("Passwort geändert, andere Geräte sind abgemeldet") })}, h("div", {class: "zwei"}, feld("Bisheriges Passwort", alt), feld("Neues Passwort", neu, "Mindestens 8 Zeichen")), h("div", {}, h("button", {class: "knopf"}, "Passwort ändern")))
   setze(e, kopf("Einstellungen"), h("section", {}, h("h2", {style: "margin-bottom:14px"}, "MQTT-Broker"), mqttForm),
+    h("section", {class: "abschnitt"}, h("h2", {}, "Neustart des Brokers"), neustartForm),
     h("section", {class: "abschnitt"}, h("h2", {}, "GitHub und Gitea"), h("p", {class: "leise", style: "max-width:65ch;margin-bottom:18px"}, "Hier werden deine Skripte gesichert. Lege dort ein leeres, privates Repository an und trage es hier ein. Du kannst eines oder beide verbinden, beide bleiben auf gleichem Stand."),
       h("div", {class: "nebeneinander"}, git("github", "GitHub", "https://github.com/name/skripte", h("span", {}, "In GitHub unter Settings, Developer settings, Fine-grained tokens. Nur dieses Repository auswählen und bei Contents „Read and write“ erlauben.")), git("gitea", "Gitea", "https://gitea.example.org/name/skripte", "In Gitea unter Einstellungen, Anwendungen. Bei repository „Lesen und Schreiben“ erlauben."))),
     h("section", {class: "abschnitt"}, h("h2", {}, "Autoupdate"), updateForm), h("section", {class: "abschnitt"}, h("h2", {}, "Passwort"), pwForm))

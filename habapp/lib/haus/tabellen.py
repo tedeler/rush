@@ -91,18 +91,38 @@ def topics(datei=ORDNER / "topics.yml"):
     return werte, befehle
 
 
+def _pruefe_name(name, namen, wo):
+    if not isinstance(name, str) or not name.replace("_", "").replace("-", "").isalnum():
+        raise TabellenFehler(f"{wo}: Name nur aus Buchstaben, Ziffern, - und _")
+    if name in namen:
+        raise TabellenFehler(f"{wo}: Name kommt doppelt vor")
+    namen.add(name)
+
+
+def _pruefe_gruppen(liste):
+    """Gruppen überwacht zentrale/waechter.py, denn das muss auch ohne Broker laufen."""
+    namen = set()
+    for g in liste:
+        wo = f"gruppen → {g.get('name') if isinstance(g, dict) else g}"
+        _pruefe_felder(g, {"name", "topic", "stumm_nach"}, {"neustart"}, wo)
+        _pruefe_name(g["name"], namen, wo)
+        teile = g["topic"].split("/") if isinstance(g["topic"], str) and g["topic"] else ["##"]
+        if any("#" in t and (t != "#" or i < len(teile) - 1) or "+" in t and t != "+" for i, t in enumerate(teile)):
+            raise TabellenFehler(f"{wo}: '{g['topic']}' ist kein gültiges Topic. # steht nur am Ende")
+        _pruefe_dauer(g["stumm_nach"], wo)
+        if not isinstance(g.get("neustart", False), bool):
+            raise TabellenFehler(f"{wo}: neustart ist true oder false")
+
+
 def dienste(datei=ORDNER / "dienste.yml"):
     daten = _lesen(datei)
-    _pruefe_felder(daten, set(), {"dienste"}, "dienste.yml")
+    _pruefe_felder(daten, set(), {"dienste", "gruppen"}, "dienste.yml")
+    _pruefe_gruppen(_liste(daten, "gruppen"))
     liste, namen = _liste(daten, "dienste"), set()
     for d in liste:
         wo = f"dienste → {d.get('name') if isinstance(d, dict) else d}"
         _pruefe_felder(d, {"name"}, {"http", "tcp", "alle", "fehlversuche"}, wo)
-        if not isinstance(d["name"], str) or not d["name"].replace("_", "").replace("-", "").isalnum():
-            raise TabellenFehler(f"{wo}: Name nur aus Buchstaben, Ziffern, - und _")
-        if d["name"] in namen:
-            raise TabellenFehler(f"{wo}: Name kommt doppelt vor")
-        namen.add(d["name"])
+        _pruefe_name(d["name"], namen, wo)
         if ("http" in d) == ("tcp" in d):
             raise TabellenFehler(f"{wo}: entweder http oder tcp angeben")
         if "tcp" in d and not str(d["tcp"]).rpartition(":")[2].isdecimal():

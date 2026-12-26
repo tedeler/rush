@@ -12,6 +12,8 @@ from zentrale.motor import Motor, Protokoll
 from zentrale.mqtt import Beobachter
 from zentrale.pruefung import pruefe
 from zentrale.repo import GitFehler, Repo
+from zentrale.tabellen import DIENSTE
+from zentrale.waechter import Waechter
 
 ERSTER_COMMIT = "2026-12-26T12:00:00+0000"
 SERVER = {"github": "GitHub", "gitea": "Gitea"}
@@ -41,6 +43,8 @@ class Zentrale:
         self.repo = Repo(REPO)
         self.motor = Motor(self.protokoll, self.einstellungen)
         self.beobachter = Beobachter(self.protokoll, self.einstellungen)
+        self.waechter = Waechter(self.protokoll, self.einstellungen, self.beobachter,
+                                 lambda: self.repo.datei("main", DIENSTE))
         self.server = {}
         self.quelle = {}
         self.vorgang = None
@@ -79,12 +83,14 @@ class Zentrale:
         self.melde(f"RUSH {self.nummer} startet")
         await self.motor.starte(ordner)
         await self.beobachter.starte()
+        await self.waechter.starte()
         self._schleife = asyncio.create_task(self._pflege())
 
     async def beende(self):
         if self._schleife:
             self._schleife.cancel()
             await asyncio.gather(self._schleife, return_exceptions=True)
+        await self.waechter.beende()
         await self.beobachter.beende()
         await self.motor.beende()
 

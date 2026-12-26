@@ -42,6 +42,15 @@ auf gleichem Stand. Der Ablauf bei jedem Abgleich:
 3. Live schalten. Nur die geänderten Skripte laden neu, Timer anderer Skripte laufen weiter.
 4. Den geprüften Stand an die Server übertragen.
 
+## Überwachung und Neustart des Brokers
+
+Eine Topic-Gruppe wie `shelly/status/#` gilt als gestört, wenn darunter zu lange nichts ankommt. Auf Wunsch startet RUSH
+dann den Broker neu, ebenso wenn er eine Minute lang nicht erreichbar ist. Hilft das nicht, folgt der nächste Versuch
+nach 10 Minuten, dann nach 20, 40 und so weiter, höchstens alle 6 Stunden.
+
+Dafür läuft auf dem Docker-Host des Brokers ein kleiner Helfer (`neustart.py`, gleiches Image). Er kann nur diesen einen
+Container neu starten. Den fertigen Stack mit Schlüssel zeigen die Einstellungen unter „Neustart des Brokers“.
+
 ## Versionsnummer
 
 Version 0.01 ist der erste Commit, jeder weitere zählt 0.01 hoch. Übersprungene Nummern gehören zu zusammengeführten
@@ -64,6 +73,7 @@ starten. Im Protokoll steht dann ein neuer Einrichtungscode.
 | `zentrale/` | Weboberfläche, Versionen, Autoupdate |
 | `habapp/` | Konfiguration und gemeinsamer Code der Skripte |
 | `tests/` | Tests für Tabellen, System und Vorlagen |
+| `neustart.py` | Helfer, der auf einem anderen Host den Broker neu startet |
 | `start.py` | startet alles und holt bei Problemen die vorige Version zurück |
 
 Alle Tests von Hand: `python -m pytest -n 4`

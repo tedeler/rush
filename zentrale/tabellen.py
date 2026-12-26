@@ -8,7 +8,7 @@ from ruamel.yaml import YAML
 
 TOPICS, DIENSTE = "skripte/tabellen/topics.yml", "skripte/tabellen/dienste.yml"
 AUS = "skripte/tabellen/ausgeschaltet.yml"
-SCHLUESSEL = {"werte": "nach", "befehle": "von", "dienste": "name"}
+SCHLUESSEL = {"werte": "nach", "befehle": "von", "dienste": "name", "gruppen": "name"}
 
 
 def _yaml():

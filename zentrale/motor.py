@@ -119,13 +119,14 @@ class Motor:
         mqtt = self.einstellungen["mqtt"]
         (DATEN / "log").mkdir(exist_ok=True)
         self.prozess = await asyncio.create_subprocess_exec(
-            sys.executable, "-m", "HABApp", "--config", str(self.ordner / "habapp"), cwd=self.ordner, env={
+            sys.executable, "-m", "haus.start", "--config", str(self.ordner / "habapp"), cwd=self.ordner, env={
                 "PATH": os.environ["PATH"], "HOME": str(DATEN), "TZ": os.environ.get("TZ", "Europe/Berlin"),
                 "LANG": "C.UTF-8", "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1",
                 "PYTHONPATH": str(self.ordner / "habapp/lib"), "HAUS_TABELLEN": str(LAUF / "tabellen"),
                 "HAUS_REGELN": str(LAUF / "regeln"), "HAUS_LOG": str(DATEN / "log"),
                 "MQTT_HOST": mqtt["host"], "MQTT_PORT": str(mqtt["port"]), "MQTT_USER": mqtt["nutzer"],
                 "MQTT_PASS": mqtt["passwort"], "MQTT_TLS": str(bool(mqtt["tls"])).lower(),
+                "MQTT_UNGEPRUEFT": str(bool(mqtt["tls"] and mqtt["ungeprueft"])).lower(),
                 "NUR_LESEN": str(bool(mqtt["nur_lesen"])).lower()},
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
             limit=1 << 20)

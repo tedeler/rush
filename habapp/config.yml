@@ -16,6 +16,7 @@ mqtt:
     password: ${MQTT_PASS}
     tls:
       enabled: ${MQTT_TLS}
+      insecure: ${MQTT_UNGEPRUEFT}
   subscribe:
     topics: ['#']
   general:

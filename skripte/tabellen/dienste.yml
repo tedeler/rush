@@ -2,3 +2,8 @@
 #   - {name: gitea, http: 'https://gitea.example.org/'}
 #   - {name: mosquitto, tcp: '192.168.1.10:1883'}
 dienste: []
+
+# Topics, unter denen regelmäßig etwas ankommen muss. stumm_nach: Sekunden.
+# neustart: true startet bei Funkstille den Broker neu, wenn das in den Einstellungen eingerichtet ist.
+#   - {name: shelly, topic: 'shelly/status/#', stumm_nach: 60, neustart: true}
+gruppen: []

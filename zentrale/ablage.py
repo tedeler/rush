@@ -48,8 +48,9 @@ class Einstellungen:
             "geheim": secrets.token_hex(32),
             "mqtt": {"host": umgebung.get("MQTT_HOST", ""), "port": int(umgebung.get("MQTT_PORT") or 1883),
                      "nutzer": umgebung.get("MQTT_USER", ""), "passwort": umgebung.get("MQTT_PASS", ""),
-                     "tls": umgebung.get("MQTT_TLS") == "true", "nur_lesen": False},
+                     "tls": umgebung.get("MQTT_TLS") == "true", "ungeprueft": False, "nur_lesen": False},
             "git": {"github": {"url": "", "token": ""}, "gitea": {"url": "", "token": ""}},
+            "neustart": {"an": False, "url": "", "container": "mosquitto", "schluessel": secrets.token_hex(16)},
             "update": {"an": True, "minuten": 5},
         }
         for name, wert in lies_json(self.DATEI).items():
