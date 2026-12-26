@@ -155,6 +155,8 @@ class Motor:
             self.geraete[daten["name"]] = daten["zeit"]
         elif art == "lauf":
             self.laeufe.dazu(daten)
+        elif art == "viele":
+            self.laeufe.dazu_viele(daten)
 
     def _zeile(self, zeile):
         try:

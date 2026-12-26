@@ -22,6 +22,7 @@ CREATE INDEX IF NOT EXISTS nach_lauf ON schritte (lauf);
 class Laeufe:
     def __init__(self, datei, melde):
         self.datei, self._melde, self._timer, self._defekt = datei, melde, None, False
+        self.viele = {}      # {Skript: Anzahl und eine Zeile je Topic}, wenn es nicht einzeln mitschreibt
         self.stand = time.time_ns()        # ändert sich mit jedem Eintrag, auch über Neustarts hinweg
         try:
             self._oeffne()
@@ -53,11 +54,31 @@ class Laeufe:
         if not self._timer:
             self._timer = asyncio.get_running_loop().call_later(1, self.sichern)
 
+    def dazu_viele(self, d):
+        self.stand += 1
+        v, g = self.viele.setdefault(d["skript"], {"skript": d["skript"], "gruppen": {}}), d["gruppe"]
+        v.update(seit=d["seit"], anzahl=d["anzahl"])
+        v["gruppen"][g["topic"]] = {**g, "skript": d["skript"]}
+        self.zuletzt[d["skript"]] = v["zuletzt"] = max(v.get("zuletzt", 0), g["zeit"])
+
+    def zusammengefasst(self, skript="", suche=""):
+        """Je Skript die Zeilen nach Topic sortiert. Ohne Skript nur die Zahlen, es können sehr viele sein."""
+        wort, aus = suche.lower(), []
+        for v in self.viele.values():
+            if skript in ("", v["skript"]):
+                gruppen = [g for g in v["gruppen"].values() if wort in json.dumps(g, ensure_ascii=False).lower()]
+                gruppen.sort(key=lambda g: g["topic"] or "\uffff")
+                if gruppen or not wort:
+                    aus.append({**v, "topics": len(v["gruppen"]), "gruppen": gruppen if skript or wort else []})
+        return aus
+
     def _schreibe(self, d):
         self.stand += 1
         if d["art"] == "aufruf":
             self._lege_an(d, d["anlass"])
-            if d["anlass"] != "Start":
+            if d["anlass"] == "Start":
+                self.viele.pop(d["skript"], None)
+            else:
                 self.zuletzt[d["skript"]] = d["zeit"]
             return
         zeile = self.db.execute("SELECT id FROM laeufe WHERE kennung = ?", (d["lauf"],)).fetchone()
@@ -136,7 +157,9 @@ def als_text(laeufe):
     aus = ["# Ablaufprotokoll der Skripte", ""]
     for l in reversed(laeufe):
         zeit = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(l["zeit"]))
-        aus.append(f"{zeit} {l['skript']}: " + (f"{l['topic']} = {_wert(l['wert'])}" if l["topic"] else l["anlass"]))
+        aus.append(f"{zeit} {l['skript']}: " + (
+            f"{l['topic']} = {_wert(l['wert'])}" if l["topic"] else l["anlass"]) + (
+            f" ({l['anzahl']} Aufrufe, der letzte)" if l.get("anzahl", 1) > 1 else ""))
         for s in l["schritte"]:
             uhr = time.strftime("%H:%M:%S", time.localtime(s["zeit"]))
             if s["art"] == "sendet":

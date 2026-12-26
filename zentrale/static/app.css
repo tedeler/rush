@@ -107,7 +107,7 @@ pre{font-family:var(--mono);font-size:13px;line-height:1.55;overflow:auto;margin
 .ablage{position:fixed;inset:12px;z-index:50;display:grid;place-items:center;border:3px dashed var(--akzent);border-radius:14px;background:color-mix(in srgb,var(--grund) 88%,transparent);font-size:22px;font-weight:650;pointer-events:none}.ablage[hidden]{display:none}
 
 /* Ablauf der Skripte */
-.laeufe{border-top:1px solid var(--linie);margin-bottom:16px;overflow-wrap:anywhere}.laeufe h3{margin:18px 0 6px}.lauf{display:grid;grid-template-columns:76px minmax(0,1fr);gap:4px 12px;border-bottom:1px solid var(--linie);padding:10px 6px;font-size:15px}.lauf time{color:var(--leise);font-variant-numeric:tabular-nums}.lauf a{font-weight:600}.lauf .mono{font-size:13px}
+.laeufe{border-top:1px solid var(--linie);margin-bottom:16px;overflow-wrap:anywhere}.laeufe h3{margin:18px 0 6px}.lauf{display:grid;grid-template-columns:76px minmax(0,1fr);gap:4px 12px;border-bottom:1px solid var(--linie);padding:10px 6px;font-size:15px}.lauf time{color:var(--leise);font-variant-numeric:tabular-nums}.lauf a{font-weight:600}.lauf .mono{font-size:13px}.viele{padding-bottom:14px}.viele p{margin:0 0 8px}.viele .lauf:first-of-type{border-top:1px solid var(--linie)}.lauf summary{cursor:pointer;color:var(--leise);font-size:14px;margin-top:4px}
 .lauf ul{list-style:none;margin:6px 0 0;padding:0 0 0 14px;border-left:2px solid var(--linie);display:grid;gap:4px}.lauf li.falsch{color:var(--schlecht)}
 
 /* Statistik */

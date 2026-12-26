@@ -222,12 +222,19 @@ def _laeufe(anfrage, grenze):
 
 @routen.get("/api/laeufe")
 async def zeige_laeufe(anfrage):
-    return web.json_response(_laeufe(anfrage, 100))
+    q = anfrage.query
+    return web.json_response({**_laeufe(anfrage, 100), "viele": [] if q.get("art") else
+                              anfrage.app[Z].laeufe.zusammengefasst(q.get("skript", ""), q.get("suche", "").strip())})
 
 
 @routen.get("/api/laeufe/text")
 async def laeufe_als_text(anfrage):
-    return web.json_response({"text": laeufe.als_text(_laeufe(anfrage, 300)["laeufe"])})
+    q, alle = anfrage.query, _laeufe(anfrage, 300)["laeufe"]
+    if not q.get("art"):
+        alle += [g for v in anfrage.app[Z].laeufe.zusammengefasst(q.get("skript", ""), q.get("suche", "").strip())
+                 for g in v["gruppen"]]
+        alle.sort(key=lambda l: -l["zeit"])
+    return web.json_response({"text": laeufe.als_text(alle)})
 
 
 @routen.post("/api/motor/neustart")

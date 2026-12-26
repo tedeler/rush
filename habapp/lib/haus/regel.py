@@ -129,7 +129,7 @@ class Regel(HABApp.Rule):
     def bei_allen(self, filter_, funktion, ablauf=True, gespeichert=False):
         """Ruft funktion(topic, wert) bei jeder neuen Nachricht auf, deren Topic passt: 'tele/+/SENSOR', 'zigbee2mqtt/#'.
 
-        ablauf=False: Bei sehr vielen Nachrichten stehen nur Fehler im Ablaufprotokoll.
+        ablauf=False: Für sehr viele Nachrichten. Das Ablaufprotokoll fasst sie je Topic zu einer Zeile zusammen.
         gespeichert=True: auch die gespeicherten Werte, die der Broker beim Verbinden schickt."""
         def rufe(topic, wert):
             laeufe.rufe(self, "Nachricht", funktion, topic, wert, topic=topic, wert=wert, still=not ablauf)

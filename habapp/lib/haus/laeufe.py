@@ -6,14 +6,61 @@ import itertools
 import json
 import os
 import sys
+import threading
 import time
+from collections import deque
 from pathlib import Path
 
 EIGENE = Path(__file__).parent
-STILL = object()
 GRENZE = 500      # Zeichen je Wert
 _lauf = contextvars.ContextVar("lauf", default=None)
 _nummer = itertools.count(1)
+DAVOR = 10        # frühere Werte je Topic
+TOPICS = 1000     # je Skript
+_viele = {}       # {Skript: Zähler und eine Gruppe je Topic}
+_schloss = threading.Lock()
+
+
+class Still:
+    """Einer von vielen gleichen Aufrufen. Sie werden je Topic zusammengefasst, statt einzeln im Protokoll zu stehen."""
+
+    def __init__(self, regel, anlass, topic, wert):
+        jetzt, wert, self.schritte = time.time(), als_text(wert)[:GRENZE], []
+        with _schloss:
+            v = _viele.setdefault(regel.datei, {"seit": jetzt, "anzahl": 0, "gruppen": {}, "neu": set(), "wartet": False})
+            if topic not in v["gruppen"] and len(v["gruppen"]) >= TOPICS:
+                topic, anlass = None, "Weitere Topics"
+            g = v["gruppen"].setdefault(topic, {"anlass": anlass, "topic": topic, "anzahl": 0, "davor": deque(maxlen=DAVOR)})
+            if g["anzahl"]:
+                g["davor"].appendleft({"zeit": g["zeit"], "wert": g["wert"]})
+            g.update(anzahl=g["anzahl"] + 1, zeit=jetzt, wert=wert, schritte=self.schritte)
+            v["anzahl"] += 1
+            v["neu"].add(topic)
+            if v["wartet"] or os.environ.get("RUSH_MELDUNGEN") != "true":
+                return
+            v["wartet"] = True
+        uhr = threading.Timer(2, melde_viele, [regel.datei])      # gesammelt, sonst wäre es wieder zu viel
+        uhr.daemon = True
+        uhr.start()
+
+    def schritt(self, art, daten):
+        if len(self.schritte) < 20:
+            self.schritte.append({
+                "zeit": time.time(), "art": art, "topic": daten.get("topic"),
+                "wert": als_text(daten.get("wert"))[:GRENZE], "text": als_text(daten.get("text"))[:GRENZE],
+                "gesendet": daten.get("gesendet", True)})
+
+
+def melde_viele(skript):
+    """Schickt die Gruppen, in denen sich seit dem letzten Mal etwas getan hat."""
+    with _schloss:
+        if not (v := _viele.get(skript)):
+            return
+        gruppen = [{**(g := v["gruppen"][t]), "davor": list(g["davor"]), "schritte": list(g["schritte"])} for t in v["neu"]]
+        v["neu"], v["wartet"] = set(), False
+        kopf = {"skript": skript, "seit": v["seit"], "anzahl": v["anzahl"]}
+    for g in gruppen:
+        melde("viele", {**kopf, "gruppe": g})
 
 
 def als_text(wert):
@@ -55,9 +102,10 @@ def _beginne(regel, anlass, topic=None, wert=None):
 
 def schritt(regel, art, **daten):
     """Was ein Skript tut. Gehört zum laufenden Aufruf."""
-    if _lauf.get() is STILL:
+    if isinstance(lauf := _lauf.get(), Still):
+        lauf.schritt(art, daten)
         return
-    _melde_lauf(regel, art, _lauf.get() or _beginne(regel, "Ohne erkannten Auslöser"), **daten)
+    _melde_lauf(regel, art, lauf or _beginne(regel, "Ohne erkannten Auslöser"), **daten)
 
 
 def _fehler(regel, fehler):
@@ -65,8 +113,11 @@ def _fehler(regel, fehler):
 
 
 def rufe(regel, anlass, funktion, *werte, topic=None, wert=None, still=False):
-    """Führt funktion(*werte) als neuen Aufruf aus. still: nur Fehler melden"""
-    marke = _lauf.set(STILL if still else _beginne(regel, anlass, topic, wert))
+    """Führt funktion(*werte) als neuen Aufruf aus. still: je Topic zusammenfassen, einzeln nur Fehler"""
+    if anlass == "Start":
+        with _schloss:
+            _viele.pop(regel.datei, None)
+    marke = _lauf.set(Still(regel, anlass, topic, wert) if still else _beginne(regel, anlass, topic, wert))
     try:
         return funktion(*werte)
     except Exception as fehler:

@@ -117,3 +117,33 @@ async def test_beschaedigte_datei(tmp_path):
     p.dazu(_aufruf(1))
     assert p.liste()["laeufe"] and p.zuletzt["s.py"] and meldungen
     p.ende()
+
+
+async def test_viele_gleiche_schreibzugriffe_stehen_in_einer_zeile(broker, gemeldet, protokoll, influx):
+    class R(Regel):
+        def start(self):
+            self.bei_allen("akku/+", self.neu, ablauf=False)
+
+        def neu(self, topic, wert):
+            self.influx("akku", {"topic": topic}, {"value": wert})
+    R()
+    for wert in range(15):
+        await broker.empfange("akku/soc", str(wert))
+    await broker.empfange("akku/volt", "52")
+    laeufe.melde_viele("test_laeufe.py")
+    await broker.empfange("akku/volt", "53")
+    laeufe.melde_viele("test_laeufe.py")
+    assert len(gemeldet) == 1 + 2 + 1             # Start, zwei Topics, danach nur das geänderte
+    for d in gemeldet:
+        protokoll.dazu_viele(d) if "gruppe" in d else protokoll.dazu(d)
+    [v] = protokoll.zusammengefasst("test_laeufe.py")
+    soc, volt = v["gruppen"]
+    assert (v["anzahl"], v["topics"], soc["anzahl"], soc["wert"], volt["wert"]) == (17, 2, 15, "14", "53")
+    assert [d["wert"] for d in soc["davor"]] == [str(w) for w in range(13, 3, -1)]
+    assert soc["schritte"][0]["text"] == "akku akku/soc: value 14"
+    assert protokoll.zusammengefasst()[0]["gruppen"] == []
+    assert [g["topic"] for g in protokoll.zusammengefasst(suche="VOLT")[0]["gruppen"]] == ["akku/volt"]
+    assert "akku/soc = 14 (15 Aufrufe, der letzte)" in als_text(v["gruppen"])
+    assert protokoll.zuletzt["test_laeufe.py"] == volt["zeit"]
+    protokoll.dazu({**gemeldet[0], "lauf": "neu"})    # Neustart: die Zählung beginnt von vorn
+    assert protokoll.viele == {}
