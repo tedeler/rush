@@ -1,7 +1,10 @@
 """Bedient die Weboberfläche in einem echten Browser. Braucht requirements-dev.txt, im Betrieb wird das übersprungen."""
 import asyncio
+import json
 import os
 import re
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
@@ -13,11 +16,44 @@ expect = playwright.expect
 SEITEN = ["Übersicht", "Live", "Skripte", "Topics", "Überwachung", "Versionen", "Protokoll", "Einstellungen"]
 
 
+class KiErsatz(BaseHTTPRequestHandler):
+    """Antwortet wie Anthropic und ergänzt im Skript eine Zeile"""
+
+    def _antworte(self, art, inhalt):
+        self.send_response(200)
+        self.send_header("Content-Type", art)
+        self.end_headers()
+        self.wfile.write(inhalt.encode())
+
+    def do_GET(self):
+        self._antworte("application/json", '{"id": "x", "type": "model", "display_name": "x", "created_at": "2026-01-01T00:00:00Z"}')
+
+    def do_POST(self):
+        gefragt = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["messages"][0]["content"]
+        neu = gefragt.split("<skript>\n")[1].split("</skript>")[0].replace("pass", "self.log.info('geht')")
+        text = json.dumps({"erklaerung": "Schreibt jetzt ins Protokoll.", "skript": neu, "test": None})
+        nachricht = {"id": "m", "type": "message", "role": "assistant", "model": "x", "content": [], "stop_reason": None,
+                     "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}}
+        self._antworte("text/event-stream", "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in (
+            {"type": "message_start", "message": nachricht},
+            {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+            {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}},
+            {"type": "content_block_stop", "index": 0},
+            {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None}, "usage": {"output_tokens": 5}},
+            {"type": "message_stop"})))
+
+    def log_message(self, *_):
+        pass
+
+
 @pytest.fixture(scope="module")
 def rush(tmp_path_factory):
-    umgebung = Umgebung(tmp_path_factory.mktemp("rush"))
+    ki = ThreadingHTTPServer(("127.0.0.1", 0), KiErsatz)
+    threading.Thread(target=ki.serve_forever, daemon=True).start()
+    umgebung = Umgebung(tmp_path_factory.mktemp("rush"), RUSH_KI_URL=f"http://127.0.0.1:{ki.server_port}")
     yield umgebung
     umgebung.ende()
+    ki.shutdown()
 
 
 @pytest.fixture
@@ -123,7 +159,7 @@ async def oeffne_einstellung(seite, name):
 
 
 async def test_jede_einstellung_hat_eine_seite(seite):
-    for name in ("MQTT-Broker", "InfluxDB", "GitHub", "Gitea", "Was gemeldet wird", "E-Mail", "Signal", "Neustart des Brokers",
+    for name in ("MQTT-Broker", "InfluxDB", "GitHub", "Gitea", "KI-Hilfe", "Was gemeldet wird", "E-Mail", "Signal", "Neustart des Brokers",
                  "Autoupdate", "Passwort"):
         await oeffne_einstellung(seite, name)
         await expect(seite.locator("main form").get_by_role("button").first).to_be_visible()
@@ -172,6 +208,29 @@ async def test_editor_hilft_beim_schreiben(seite, rush):
     await seite.wait_for_timeout(1500)       # die Prüfung nach der letzten Eingabe schließt offene Hinweise
     await seite.locator(".cm-lintRange-error").hover()
     await expect(seite.locator(".cm-tooltip .cm-diagnostic")).to_have_text("Bei sende fehlt wert")
+
+
+async def test_ki_zeigt_vorher_was_hinausgeht(seite, rush):
+    await oeffne_einstellung(seite, "KI-Hilfe")
+    await seite.get_by_label("Schlüssel").fill("sk-ant-probe")
+    await seite.get_by_role("button", name="Prüfen und speichern").click()
+    await expect(seite.get_by_text("KI-Hilfe eingerichtet", exact=True)).to_be_visible()
+    assert "sk-ant-probe" not in json.dumps(rush.api("einstellungen")) + json.dumps(rush.api("protokoll"))
+
+    assert rush.speichere("ki.py", SKRIPT.format(titel="Lampe bei Erika").replace("    pass", "    def start(self):\n        pass"))["ok"]
+    await seite.goto(f"http://127.0.0.1:{rush.port}/#skripte/ki.py")
+    await seite.get_by_role("button", name="KI fragen").click()
+    await seite.get_by_label("Was soll sich ändern").fill("Schreib ins Protokoll")
+    await seite.get_by_role("button", name="Vorschau ansehen").click()
+    gesendet = seite.locator(".ki-gesendet")
+    await expect(gesendet).to_contain_text("Schreib ins Protokoll")
+    await expect(gesendet).not_to_contain_text("Erika")
+    await seite.get_by_role("button", name="Senden", exact=True).click()
+    await expect(seite.locator("dialog .plus")).to_have_text("+         self.log.info('geht')\n")
+    await seite.get_by_role("button", name="In den Editor übernehmen").click()
+    await expect(seite.locator(".cm-content").first).to_contain_text("Lampe bei Erika")
+    await expect(seite.locator(".cm-content").first).to_contain_text("self.log.info('geht')")
+    await expect(seite.get_by_text("Entwurf, noch nicht live")).to_be_visible()
 
 
 async def test_vereinheitlichen_liegt_im_menue(seite):

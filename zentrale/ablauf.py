@@ -11,6 +11,7 @@ from zentrale.ablage import DATEN, IMAGE, QUELLE, REPO, SERVER, VERSIONEN, WURZE
 from zentrale.alarme import Alarme
 from zentrale.benachrichtigung import Benachrichtiger
 from zentrale.codehilfe import Codehilfe
+from zentrale.ki import Ki
 from zentrale.laeufe import Laeufe
 from zentrale.meldung import Meldung
 from zentrale.motor import Motor, Protokoll
@@ -55,6 +56,7 @@ class Zentrale:
         self.motor = Motor(self.protokoll, self.einstellungen, self.laeufe, self.alarme)
         self.beobachter = Beobachter(self.protokoll, self.einstellungen)
         self.codehilfe = Codehilfe(self.melde)
+        self.ki = Ki(self.einstellungen)
         self.waechter = Waechter(self.protokoll, self.einstellungen, self.beobachter,
                                  lambda: self.repo.datei("main", DIENSTE), alarme=self.alarme)
         self.benachrichtiger = Benachrichtiger(DATEN / "benachrichtigt.json", self.einstellungen, self._stand,

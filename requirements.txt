@@ -5,3 +5,4 @@ time-machine==3.6.0
 pytest-xdist==3.9.0
 jedi==0.20.2
 pyflakes==4.1.0
+anthropic==2.25.0
