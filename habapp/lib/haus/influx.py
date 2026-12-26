@@ -66,6 +66,36 @@ def zeile(messung, tags, felder, zeit_ms):
     return f"{kopf} {','.join(werte)} {zeit_ms}"
 
 
+def zahlen(wert, name="value"):
+    """Alle Zahlen einer Nachricht als Felder, so wie Telegraf es macht: {"a": {"b": 1}} wird {"a_b": 1.0}, Texte und
+    Schalter in JSON fallen weg. Eine einzelne Zahl kommt unter name, true und false zählen nicht."""
+    if isinstance(wert, (dict, list)):
+        felder = {}
+
+        def geh(w, pfad):
+            if isinstance(w, dict):
+                for k, v in w.items():
+                    geh(v, [*pfad, str(k)])
+            elif isinstance(w, list):
+                for i, v in enumerate(w):
+                    geh(v, [*pfad, str(i)])
+            elif isinstance(w, (int, float)) and not isinstance(w, bool):
+                felder["_".join(pfad)] = float(w)
+        geh(wert, [])
+        return felder
+    if isinstance(wert, bool):
+        return {}
+    try:
+        return {name: float(wert)}
+    except (TypeError, ValueError):
+        return {}
+
+
+def topic_tags(topic, muster):
+    """Tags aus den Teilen eines Topics: topic_tags("a/bad/temp", "_/raum/name") ist {"raum": "bad", "name": "temp"}"""
+    return {name: teil for name, teil in zip(muster.split("/"), topic.split("/"), strict=True) if name not in ("", "_")}
+
+
 def sende(ziel, text, zeitlimit=10):
     """Schickt Zeilen an InfluxDB. Fehler, die an den Werten liegen, kommen als Abgewiesen."""
     adresse = f"{ziel['url']}/api/v2/write?" + urllib.parse.urlencode(

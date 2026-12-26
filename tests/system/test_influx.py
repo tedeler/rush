@@ -62,6 +62,14 @@ def test_zeile():
     assert influx.zeile("m", {}, {"a": None, "b": float("nan")}, 1) is None
 
 
+def test_zahlen_und_tags():
+    assert influx.zahlen({"id": 0, "a": {"b": 1.5}, "l": [3, "x"], "an": True, "t": "5", "n": None}) == \
+        {"id": 0.0, "a_b": 1.5, "l_0": 3.0}
+    assert influx.zahlen("12.5") == {"value": 12.5} == influx.zahlen(12.5)
+    assert influx.zahlen("12 kWh") == influx.zahlen(None) == influx.zahlen(True) == {}
+    assert influx.topic_tags("/a/bad/temp", "/_/raum/name") == {"raum": "bad", "name": "temp"}
+
+
 def test_pruefung_schreibt_nichts(datenbank):
     assert influx.teste(datenbank.ziel) is None
     assert datenbank.zeilen == []

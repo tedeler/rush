@@ -164,14 +164,27 @@ const bild_z = art => h("span", {class: "z " + art}, bild(art))
 
 // ---------- Skripte ----------
 const schalte = (k, an) => mache(null, async () => { const a = await api("skripte/schalten", {datei: k.datei, an}); fertig(a, `${k.titel} ${an ? "eingeschaltet" : "ausgeschaltet"}`); await hole(); seite.neu?.() })
+/** Übernimmt fertige Skripte und ihre Tests vom Rechner, alle zusammen in einer Version. */
+async function fuegeHinzu(dateien) {
+  const aenderungen = [], ersetzt = []
+  for (const d of dateien) {
+    if (!/^[a-z][a-z0-9_]*\.py$/.test(d.name)) throw new Error(`${d.name}: Erlaubt sind Dateien mit der Endung .py, der Name aus Kleinbuchstaben, Ziffern und _`)
+    const pfad = `skripte/${d.name.startsWith("test_") ? "tests" : "regeln"}/${d.name}`, alt = await api("datei?pfad=" + pfad), inhalt = await d.text()
+    if (alt.inhalt != null && alt.inhalt !== inhalt) ersetzt.push(d.name)
+    aenderungen.push({pfad, inhalt, blob: alt.blob})
+  }
+  const los = async () => { hinweis("Tests laufen"); fertig(await api("speichern", {aenderungen}), mehrzahl(aenderungen.length, "Datei", "Dateien") + " übernommen"); await hole() }
+  return ersetzt.length ? void frage("Vorhandene Dateien ersetzen?", `${ersetzt.join(", ")} gibt es schon mit anderem Inhalt. Der bisherige Stand bleibt unter Versionen erhalten.`, "Ersetzen", los) : los()
+}
 BAU.skripte = async (e, s, datei) => {
   if (datei) return editorSeite(e, s, datei)
+  const dateien = h("input", {type: "file", multiple: true, accept: ".py", hidden: true, "aria-label": "Skripte und Tests auswählen", onchange: ev => { const gewaehlt = [...dateien.files]; dateien.value = ""; if (gewaehlt.length) mache(ev, () => fuegeHinzu(gewaehlt)) }})
   const liste = bereich(() => status.skripte, () => status.skripte.length ? h("ul", {class: "liste"}, status.skripte.map(k => h("li", {},
     h("input", {type: "checkbox", role: "switch", class: "schalter", checked: k.an, "aria-label": `${k.titel} einschalten`, onchange: ev => { ev.target.disabled = true; schalte(k, ev.target.checked).then(() => { ev.target.disabled = false; ev.target.checked = status.skripte.find(x => x.datei === k.datei)?.an }) }}),
     h("a", {class: "haupt-text", href: "#skripte/" + k.datei}, h("b", {}, k.titel), h("span", {}, k.zustand === "fehler" ? k.fehler.text : k.text || k.datei)),
     !k.getestet && h("span", {class: "leise klein"}, "Ohne eigenen Test"), h("a", {class: "klein", href: "#protokoll/" + k.datei, title: "Ablauf ansehen"}, k.zuletzt ? "Zuletzt " + vor(k.zuletzt) : "Ablauf"), skriptMarke(k))))
     : h("div", {class: "leer"}, h("h2", {}, "Noch keine Skripte"), h("p", {}, "Stelle eines aus echten Nachrichten zusammen, wähle eine Vorlage oder lass Claude ein Skript in dein Repository legen."), h("a", {class: "knopf haupt", href: "#live"}, "Zusammenstellen")))
-  setze(e, kopf("Skripte", "Jedes Skript wird vor dem Einschalten getestet.", h("a", {class: "knopf haupt", href: "#live"}, "Zusammenstellen"), knopf("Aus Vorlage", neuesSkript)), liste)
+  setze(e, kopf("Skripte", "Jedes Skript wird vor dem Einschalten getestet.", h("a", {class: "knopf haupt", href: "#live"}, "Zusammenstellen"), knopf("Aus Vorlage", neuesSkript), knopf("Dateien hinzufügen", () => dateien.click())), dateien, liste)
   s.neu = () => liste.neu()
 }
 async function neuesSkript() {
