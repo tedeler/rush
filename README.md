@@ -6,7 +6,7 @@ Python-Skripte für die Hausautomation über MQTT, mit Weboberfläche. Ersatz f�
 - **Befehle mit Bestätigung**: `self.befehl(...)` prüft, ob das Gerät reagiert hat, und versucht es sonst noch einmal.
 - **Ablaufprotokoll**: Wann welches Skript mit welchem Wert ausgelöst wurde und was es wohin gesendet hat, 30 Tage zurück.
 - **Szenen** speichern, wie mehrere Geräte stehen, und stellen es auf Knopfdruck, per MQTT oder aus einem Skript wieder her.
-- **Topics** ansehen und uneinheitliche Topics und Formate nach `haus/...` übersetzen.
+- **Topics** ansehen und uneinheitliche Topics und Formate nach `haus/...` übersetzen (im Menü „⋯“).
 - **Live-Ansicht** aller Nachrichten. Das Kontextmenü einer Nachricht macht sie zum Auslöser, zur Bedingung oder zur Aktion,
   der Baukasten daneben setzt daraus ein Skript mit Test zusammen.
 - **Statistik** über Topics, Formate und uneinheitliche Schreibweisen, auch zum Herunterladen oder als Text für einen KI-Agenten.
