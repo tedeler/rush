@@ -1,4 +1,5 @@
 """Bedient die Weboberfläche in einem echten Browser. Braucht requirements-dev.txt, im Betrieb wird das übersprungen."""
+import asyncio
 import os
 import re
 
@@ -87,14 +88,15 @@ async def test_tagesbericht_einstellen(seite, rush):
 
 
 async def test_ungespeichertes_geht_nicht_unbemerkt_verloren(seite):
-    fragen = []
+    gefragt = asyncio.Event()
 
     async def bleibe(dialog):
-        fragen.append(dialog.message)
         await dialog.dismiss()
+        gefragt.set()
     seite.on("dialog", bleibe)
     await oeffne_einstellung(seite, "MQTT-Broker")
     await seite.get_by_label("Adresse des Brokers").fill("broker.example.org")
     await seite.get_by_role("link", name="Alle Einstellungen").click()
+    await asyncio.wait_for(gefragt.wait(), 10)
+    await expect(seite).to_have_url(re.compile("#einstellungen/mqtt$"))
     await expect(seite.get_by_label("Adresse des Brokers")).to_have_value("broker.example.org")
-    assert len(fragen) == 1
