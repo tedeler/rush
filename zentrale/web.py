@@ -11,7 +11,7 @@ from pathlib import Path
 from aiohttp import web
 from haus.tabellen import TabellenFehler
 
-from zentrale import mqtt, tabellen
+from zentrale import baukasten, mqtt, tabellen
 from zentrale.ablage import QUELLE, WURZEL, aktiv
 from zentrale.ablauf import SERVER, Meldung, git_klartext
 from zentrale.motor import SYSTEMREGEL
@@ -251,8 +251,9 @@ def _pfad(text):
 async def datei(anfrage):
     z, pfad = anfrage.app[Z], _pfad(anfrage.query.get("pfad"))
     dateien = await z.repo.dateien("main", "skripte")
-    return web.json_response({"pfad": pfad, "blob": dateien.get(pfad),
-                              "inhalt": await z.repo.datei("main", pfad) if pfad in dateien else None})
+    inhalt = await z.repo.datei("main", pfad) if pfad in dateien else None
+    plan = baukasten.lies_plan(inhalt, Path(pfad).name) if inhalt and "/regeln/" in pfad else None
+    return web.json_response({"pfad": pfad, "blob": dateien.get(pfad), "inhalt": inhalt, "plan": plan})
 
 
 def _aenderungen(d):
@@ -301,6 +302,16 @@ async def schalten(anfrage):
         {tabellen.AUS: text}, f"{d['datei']} {'ein' if d['an'] else 'aus'}geschaltet"))
 
 
+@routen.post("/api/baukasten")
+async def baue(anfrage):
+    """Macht aus einem Bauplan Skript und Test. Gespeichert wird erst über /api/speichern."""
+    d = await _daten(anfrage, "plan")
+    name = str(d.get("datei") or "").removesuffix(".py") or None
+    if name:
+        _pfad(f"skripte/regeln/{name}.py")
+    return web.json_response(baukasten.erzeuge(d["plan"], name))
+
+
 @routen.get("/api/vorlagen")
 async def vorlagen(_anfrage):
     liste = []
@@ -319,6 +330,13 @@ async def vorlagen(_anfrage):
 @routen.get("/api/topics")
 async def topics(anfrage):
     return web.json_response(anfrage.app[Z].beobachter.liste(anfrage.query.get("suche", "")))
+
+
+@routen.get("/api/nachrichten")
+async def nachrichten(anfrage):
+    ab = anfrage.query.get("ab", "0")
+    return web.json_response(anfrage.app[Z].beobachter.nachrichten(
+        int(ab) if ab.isdecimal() else 0, anfrage.query.get("suche", "")))
 
 
 @routen.get("/api/topic")

@@ -2,6 +2,7 @@
 import asyncio
 import ssl
 import time
+from collections import deque
 
 import aiomqtt
 
@@ -9,6 +10,7 @@ from zentrale.ablage import DATEN
 from zentrale.statistik import Statistik
 
 MAX_TOPICS, MAX_LAENGE = 10000, 20000
+VERLAUF = 5000       # so viele Nachrichten hält die Live-Ansicht vor
 BASIS = "haus/ueberwachung/"
 
 
@@ -51,10 +53,20 @@ async def teste(m):
         return klartext(fehler)
 
 
+def lesbar(roh, laenge):
+    """(Text, ob es Binärdaten sind)"""
+    try:
+        wert = roh.decode("utf-8", "strict" if laenge <= MAX_LAENGE else "ignore")
+    except UnicodeDecodeError:
+        wert = "\x00"
+    return (f"Binärdaten, {laenge} Bytes", True) if "\x00" in wert else (wert, False)
+
+
 class Beobachter:
     def __init__(self, protokoll, einstellungen):
         self.protokoll, self.einstellungen = protokoll, einstellungen
         self.topics, self.verbunden, self.fehler = {}, False, None
+        self.verlauf, self.nummer = deque(maxlen=VERLAUF), 0
         self.gruppen, self.verbunden_seit = {}, 0     # {Topic-Filter: Zeit der letzten Nachricht}
         self.statistik = Statistik(DATEN / "statistik.json")
         self._klient = self._aufgabe = None
@@ -112,6 +124,8 @@ class Beobachter:
 
     def _merke(self, n):
         name, roh = n.topic.value, n.payload if isinstance(n.payload, bytes) else b""
+        self.nummer += 1
+        self.verlauf.append((self.nummer, time.time(), name, roh[:MAX_LAENGE], len(roh), bool(n.retain)))
         self.statistik.merke(name, roh, bool(n.retain))
         if not n.retain:         # Gespeichertes schickt der Broker auch für ein totes Gerät
             for f in self.gruppen:
@@ -140,15 +154,22 @@ class Beobachter:
         t = self.topics.get(name)
         if not t:
             return None
-        try:
-            wert = t["roh"].decode("utf-8", "strict" if t["laenge"] <= MAX_LAENGE else "ignore")
-            binaer = "\x00" in wert
-        except UnicodeDecodeError:
-            binaer = True
-        if binaer:
-            wert = f"Binärdaten, {t['laenge']} Bytes"
+        wert, binaer = lesbar(t["roh"], t["laenge"])
         return {"topic": name, "wert": wert[:160] if kurz else wert, "binaer": binaer, "zeit": t["zeit"],
                 "retained": t["retained"], "anzahl": t["anzahl"]}
+
+    def nachrichten(self, ab, suche="", grenze=300):
+        """Die neuesten Nachrichten nach der Nummer ab, älteste zuerst."""
+        worte, gefunden = suche.lower().split(), []
+        for nr, zeit, topic, roh, laenge, gespeichert in reversed(self.verlauf):
+            if nr <= ab or len(gefunden) >= grenze:
+                break
+            wert, binaer = lesbar(roh, laenge)
+            text = f"{topic} {wert}".lower() if worte else ""
+            if all(w in text for w in worte):
+                gefunden.append({"nr": nr, "zeit": zeit, "topic": topic, "wert": wert, "binaer": binaer,
+                                 "retained": gespeichert})
+        return {"nummer": self.nummer, "nachrichten": gefunden[::-1]}
 
     def ueberwachung(self):
         """{'geraet/bad/temperatur': 'ok', ...} aus den Meldungen von HABApp."""

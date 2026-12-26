@@ -1,8 +1,9 @@
 import {h, setze, bild, marke, knopf, api, hinweis, mache, dialog, frage, feld, haken, vor, uhr, datum, mehrzahl, pruefung, fertig} from "./basis.js"
+import {flach, live, oeffne} from "./live.js"
 
 const app = document.getElementById("app")
 let status = null, getrennt = false, seite = null, verlassen = null
-const SEITEN = [["uebersicht", "Übersicht"], ["skripte", "Skripte"], ["topics", "Topics"], ["ueberwachung", "Überwachung"], ["versionen", "Versionen"], ["protokoll", "Protokoll"], ["einstellungen", "Einstellungen"]]
+const SEITEN = [["uebersicht", "Übersicht"], ["live", "Live"], ["skripte", "Skripte"], ["topics", "Topics"], ["ueberwachung", "Überwachung"], ["versionen", "Versionen"], ["protokoll", "Protokoll"], ["einstellungen", "Einstellungen"]]
 
 // ---------- Anmeldung ----------
 function tor(titel, text, felder, ja, tun) {
@@ -166,8 +167,8 @@ BAU.skripte = async (e, s, datei) => {
     h("input", {type: "checkbox", role: "switch", class: "schalter", checked: k.an, "aria-label": `${k.titel} einschalten`, onchange: ev => { ev.target.disabled = true; schalte(k, ev.target.checked).then(() => { ev.target.disabled = false; ev.target.checked = status.skripte.find(x => x.datei === k.datei)?.an }) }}),
     h("a", {class: "haupt-text", href: "#skripte/" + k.datei}, h("b", {}, k.titel), h("span", {}, k.zustand === "fehler" ? k.fehler.text : k.text || k.datei)),
     !k.getestet && h("span", {class: "leise klein"}, "Ohne eigenen Test"), skriptMarke(k))))
-    : h("div", {class: "leer"}, h("h2", {}, "Noch keine Skripte"), h("p", {}, "Wähle eine Vorlage oder lass Claude ein Skript in dein Repository legen. Es erscheint nach bestandenen Tests von selbst hier."), knopf("Skript anlegen", neuesSkript, {art: "haupt"})))
-  setze(e, kopf("Skripte", "Jedes Skript wird vor dem Einschalten getestet.", knopf("Skript anlegen", neuesSkript, {art: "haupt"})), liste)
+    : h("div", {class: "leer"}, h("h2", {}, "Noch keine Skripte"), h("p", {}, "Stelle eines aus echten Nachrichten zusammen, wähle eine Vorlage oder lass Claude ein Skript in dein Repository legen."), h("a", {class: "knopf haupt", href: "#live"}, "Zusammenstellen")))
+  setze(e, kopf("Skripte", "Jedes Skript wird vor dem Einschalten getestet.", h("a", {class: "knopf haupt", href: "#live"}, "Zusammenstellen"), knopf("Aus Vorlage", neuesSkript)), liste)
   s.neu = () => liste.neu()
 }
 async function neuesSkript() {
@@ -230,13 +231,16 @@ async function editorSeite(e, s, datei) {
   loeschen.hidden = blob.skript == null
   const kopfzeile = bereich(() => status.skripte.find(k => k.datei === datei), () => { const k = status.skripte.find(x => x.datei === datei); return k ? [h("div", {class: "reihe"}, skriptMarke(k), h("span", {class: "leise klein"}, k.geladen ? "geladen " + uhr(k.geladen) : "")), k.fehler && h("div", {class: "kasten schlecht", style: "margin-top:12px"}, h("b", {}, "Letzter Fehler im Betrieb, " + uhr(k.fehler.zeit)), h("pre", {}, k.fehler.text), h("a", {href: "#protokoll/" + datei}, "Im Protokoll ansehen"))] : marke("ruhig", "Neu") })
   setze(e, h("p", {class: "klein", style: "margin-bottom:8px"}, h("a", {href: "#skripte"}, "Alle Skripte")),
-    h("div", {class: "seitenkopf"}, h("div", {}, h("h1", {}, datei), h("div", {style: "margin-top:8px"}, kopfzeile)), h("div", {class: "reihe"}, zustand, verwerfen, loeschen, knopf("Nur testen", pruefe), knopf("Testen und live schalten", speichere, {art: "haupt", titel: "Strg+S"}))),
+    h("div", {class: "seitenkopf"}, h("div", {}, h("h1", {}, datei), h("div", {style: "margin-top:8px"}, kopfzeile)), h("div", {class: "reihe"}, zustand, verwerfen, loeschen, a.plan && knopf("Im Baukasten öffnen", () => oeffne(a.plan, datei, {skript: a.blob, test: b.blob})), knopf("Nur testen", pruefe), knopf("Testen und live schalten", speichere, {art: "haupt", titel: "Strg+S"}))),
     h("div", {class: "reiter", role: "tablist"}, ["skript", "test"].map(k => reiter[k] = h("button", {type: "button", role: "tab", onclick: () => zu(k)}, k === "skript" ? "Skript" : "Test dazu"))),
     ["skript", "test"].map(k => felder[k] = h("div", {class: "editor", role: "tabpanel"})), h("div", {style: "margin-top:16px"}, ergebnis))
   for (const k of ["skript", "test"]) eds[k] = editor({eltern: felder[k], inhalt: text[k], sprache: "python", beiSpeichern: () => speichere(), beiAenderung: t => { text[k] = t; setze(ergebnis); merke() }})
   zu("skript"); merke()
   s.neu = () => kopfzeile.neu(); s.ende = () => { for (const k in eds) eds[k].weg() }
 }
+
+// ---------- Live ----------
+BAU.live = (e, s) => live(e, s, {kopf, status: () => status, hole, uebersetze, sende, kopiere})
 
 // ---------- Topics ----------
 BAU.topics = async (e, s, teil, wort) => {
@@ -333,11 +337,6 @@ function sende(topic, wert) {
   const t = h("input", {value: topic, required: true}), w = h("textarea", {rows: 4}), b = haken("Am Broker speichern", false, "Neue Empfänger bekommen den Wert dann sofort (retained)")
   w.value = wert
   dialog("Nachricht senden", [feld("Topic", t), feld("Nachricht", w), b], {ja: "Senden", tun: async () => { await api("senden", {topic: t.value, wert: w.value, behalten: b.eingabe.checked}); hinweis("Gesendet") }})
-}
-function flach(roh) {
-  const aus = []; const geh = (w, p) => { if (w && typeof w === "object") Object.entries(w).forEach(([k, v]) => geh(v, [...p, k])); else if (p.length) aus.push({feld: p.join("."), wert: w}) }
-  try { geh(JSON.parse(roh), []) } catch { /* kein JSON */ }
-  return aus.slice(0, 200)
 }
 const SCHALT = /^(on|off|true|false|an|aus|ein|open|closed|offen|zu|online|offline|yes|no|ja|nein)$/i
 function uebersetze(w, danach, alt) {

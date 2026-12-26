@@ -15,6 +15,8 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0      # aus einem flachen Klon lässt sich keine Quelle fürs Autoupdate bauen
       - name: Image bauen
         run: docker build --pull -t ghcr.io/${{ github.repository }}:latest .
       - name: Tests im Image

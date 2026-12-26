@@ -90,6 +90,19 @@ button.haupt-text{background:none;border:0;font:inherit;text-align:left;padding:
 pre{font-family:var(--mono);font-size:13px;line-height:1.55;overflow:auto;margin:0;max-height:50vh;white-space:pre-wrap;overflow-wrap:anywhere}
 .nachricht{background:var(--grund);border-radius:8px;padding:12px}
 
+/* Live und Baukasten */
+.live{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,420px);gap:28px;align-items:start}.live-kopf{display:flex;gap:8px;margin-bottom:8px}.live-kopf .knopf{flex:none}
+.strom{margin-top:8px;border-top:1px solid var(--linie);height:max(420px,calc(100dvh - 290px));overflow:auto;overflow-anchor:none}
+.live>div{position:sticky;top:64px}.baukasten .zwei{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}.baukasten .zwei:has(>:only-child){grid-template-columns:1fr}
+.strom-zeile{display:grid;grid-template-columns:70px minmax(0,3fr) minmax(0,3fr) 40px;gap:2px 12px;align-items:center;border-bottom:1px solid var(--linie);padding:4px 0 4px 6px;font-size:14px;cursor:pointer;min-height:40px}
+.strom-zeile:hover{background:var(--feld)}.strom-zeile time{color:var(--leise);font-variant-numeric:tabular-nums}.strom-zeile .n{font-family:var(--mono);font-size:13px;overflow-wrap:anywhere}.strom-zeile .w{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.strom-zeile small{color:var(--leise)}
+.mehr,.knoepfe button{background:none;border:0;border-radius:6px;color:inherit;font:inherit;font-size:18px;min-width:36px;min-height:36px;cursor:pointer;padding:0}.mehr:hover,.knoepfe button:hover{background:var(--feld2)}.knoepfe button:disabled{opacity:.35;cursor:default}
+.menue{position:fixed;inset:auto;margin:0;width:min(300px,calc(100vw - 16px));border:1px solid var(--linie);border-radius:12px;background:var(--grund);color:inherit;padding:6px;box-shadow:0 12px 40px #0005}
+.menue button{display:block;width:100%;text-align:left;background:none;border:0;border-radius:7px;color:inherit;font:inherit;font-weight:550;padding:0 12px;min-height:40px;cursor:pointer}.menue button:hover,.menue button:focus-visible{background:var(--feld);outline-offset:-3px}
+.menue-kopf{padding:8px 12px 10px;border-bottom:1px solid var(--linie);margin-bottom:6px;display:grid;gap:6px}.menue-kopf pre{max-height:110px;color:var(--leise)}
+.baukasten{background:var(--feld);border-radius:12px;padding:20px;display:grid;gap:18px}.baukasten>.reihe:first-child{justify-content:space-between}.baukasten section{display:grid;gap:8px}.baukasten .kasten{background:var(--grund)}
+.karten{list-style:none;margin:0;padding:0;display:grid;gap:10px}.karte{background:var(--grund);border:1px solid var(--linie);border-radius:10px;padding:10px 14px 14px;display:grid;gap:12px}.karte>.reihe{justify-content:space-between}.knoepfe{display:flex}.dazu .knopf{padding:0 10px}
+
 /* Statistik */
 .tabelle{overflow-x:auto}.tabelle table{border-collapse:collapse;width:100%;font-size:15px}.tabelle th{text-align:left;font-weight:600;color:var(--leise);font-size:14px;padding:0 16px 8px 4px;white-space:nowrap}
 .tabelle td{border-top:1px solid var(--linie);padding:10px 16px 10px 4px;vertical-align:top;min-width:88px}.tabelle .zahl{text-align:right;font-variant-numeric:tabular-nums}.tabelle td.zahl{white-space:nowrap}
@@ -123,7 +136,7 @@ dialog form{padding:24px;display:grid;gap:18px}dialog .fuss{display:flex;flex-wr
 .tor form{align-self:center;padding:32px clamp(20px,6vw,80px);display:grid;gap:18px;max-width:560px;width:100%}
 .getrennt{background:var(--achtung-feld);color:var(--achtung);font-weight:600;padding:10px 20px;position:sticky;top:0;z-index:20}
 
-@media(max-width:1080px){.topics{grid-template-columns:minmax(0,1fr)}.detail{position:static;order:-1}}
+@media(max-width:1080px){.live{grid-template-columns:minmax(0,1fr)}.live>div{position:static}.strom{height:55dvh}.topics{grid-template-columns:minmax(0,1fr)}.detail{position:static;order:-1}}
 @media(max-width:800px){
   .geruest{display:block}.kopfzeile{display:flex;align-items:center;justify-content:space-between;background:var(--leiste);color:#fff;padding:8px 16px;position:sticky;top:0;z-index:25}.kopfzeile .marke{padding:0}
   .kopfzeile button{background:none;border:0;color:#fff;font:inherit;font-weight:600;min-height:44px;padding:0 4px;cursor:pointer}
@@ -131,6 +144,7 @@ dialog form{padding:24px;display:grid;gap:18px}dialog .fuss{display:flex;flex-wr
   .oben{top:60px}.statusleiste .z.gut .sagt,.statusleiste .z.ruhig .sagt{display:none}
   main{padding-top:22px}.kette{grid-template-columns:1fr}.kette li{border-top:0;border-left:3px solid #ffffff52;padding:0 0 18px 20px}.kette li::before{top:4px;left:-9px}.kette li:last-child{padding-bottom:0}
   .tor{grid-template-columns:1fr;grid-template-rows:130px 1fr}.tor .bild img{width:72px}.tor form{align-self:start}
+  .strom-zeile{grid-template-columns:62px minmax(0,1fr) 40px}.strom-zeile .w{grid-column:2;grid-row:2}.strom-zeile .mehr{grid-column:3;grid-row:1/3}
   .topic{grid-template-columns:minmax(0,1fr) auto}.topic .w{grid-row:2}.version{grid-template-columns:54px minmax(0,1fr)}.version>.reihe{grid-column:2}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}.dreher{animation-duration:3s}}

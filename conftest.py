@@ -1,10 +1,13 @@
 import runpy
 from pathlib import Path
 
+import eascheduler
 import pytest
 from aiomqtt import Message
 from HABApp.mqtt.mqtt_payload import get_msg_payload
 from HABApp.testing.conftest import *  # noqa: F403  (Fixtures von HABApp: simulierte Zeit und MQTT)
+
+from haus.regel import Regel
 
 
 REGELN = Path(__file__).parent / "skripte/regeln"
@@ -13,6 +16,12 @@ REGELN = Path(__file__).parent / "skripte/regeln"
 def wie_vom_broker(payload):
     """Wandelt Text so um, wie HABApp es bei einer echten Nachricht tut (JSON, Zahl, Text)."""
     return get_msg_payload(Message("t", str(payload).encode(), 0, False, 0, None))[1]
+
+
+@pytest.fixture(scope="session", autouse=True)
+def ort(set_scheduler_config):
+    """Für Sonnenauf- und -untergang, wie in habapp/config.yml"""
+    eascheduler.set_location(51.0, 10.0, 200.0)
 
 
 class Broker:
@@ -25,8 +34,8 @@ class Broker:
             original(topic, payload, retain)
         handler.msg_to_event = mitschreiben
 
-    async def empfange(self, topic, payload):
-        self._handler.msg_to_event(topic, wie_vom_broker(payload), False)
+    async def empfange(self, topic, payload, gespeichert=False):
+        self._handler.msg_to_event(topic, wie_vom_broker(payload), gespeichert)
         await self._zeit.sleep()
 
     async def warte(self, sekunden):
@@ -45,3 +54,12 @@ def broker(rule_testing, mqtt_msg_handler, time_control):
 def skript(rule_testing):
     """Lädt ein Skript aus skripte/regeln genau so, wie HABApp es tut."""
     return lambda name: runpy.run_path(str(REGELN / name))
+
+
+@pytest.fixture
+def ohne(monkeypatch):
+    """Schaltet Befehle von Regel ab, damit ein Test nicht von der Uhrzeit abhängt: ohne("taeglich", "alle")"""
+    def schalte_ab(*befehle):
+        for b in befehle:
+            monkeypatch.setattr(Regel, b, lambda *_, **__: True)
+    return schalte_ab

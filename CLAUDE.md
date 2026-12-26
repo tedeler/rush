@@ -14,9 +14,12 @@ Commits auf `main` gehen über das Autoupdate nach bestandenen Tests von selbst 
 - Erste Zeile des Docstrings ist der Titel in der Oberfläche, der Rest die Beschreibung.
 - Dazu gehört immer ein Test `skripte/tests/test_<name>.py` mit den Fixtures `broker` und `skript`. Die Zeit ist
   simuliert: `await broker.warte(300)`, nie `sleep`.
-- Muster stehen in `zentrale/vorlagen/`, die Befehle (`bei`, `sende`, `timer`, `taeglich` ...) in
+- Skripte mit der letzten Zeile `# Baukasten: {...}` stammen aus der Oberfläche. Wer sie von Hand ändert, entfernt diese
+  Zeile, denn der Baukasten würde die Änderung sonst überschreiben.
+- Muster stehen in `zentrale/vorlagen/`, die Befehle (`bei`, `wenn`, `gilt`, `nacheinander`, `sende`, `timer`, `taeglich` ...) in
   `habapp/lib/haus/regel.py`.
-- Skripte nutzen nur `haus/...`-Topics. Fehlt eines, zuerst `skripte/tabellen/topics.yml` ergänzen.
+- Skripte nutzen nur `haus/...`-Topics. Fehlt eines, zuerst `skripte/tabellen/topics.yml` ergänzen. Ausnahme sind Skripte
+  aus dem Baukasten.
 
 ## Topics
 
