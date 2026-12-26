@@ -1,7 +1,10 @@
 """Der Ablauf beim Testen einer Verbindung, wie ihn Oberfläche und Protokoll zeigen."""
 import asyncio
 import json
+from collections.abc import AsyncIterator, Callable
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -13,9 +16,9 @@ VERBINDUNG = {"host": "127.0.0.1", "nutzer": "rush", "passwort": "geheim", "tls"
 
 
 @pytest.fixture
-async def broker():
+async def broker() -> AsyncIterator[SimpleNamespace]:
     """Spricht gerade genug MQTT 3.1.1: Anmelden, abonnieren, eine Nachricht"""
-    async def bediene(r, w):
+    async def bediene(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
         try:
             while kopf := await r.read(1):
                 laenge = (await r.readexactly(1))[0]
@@ -39,13 +42,13 @@ async def broker():
     server.close()
 
 
-async def pruefe(m):
+async def pruefe(m: dict[str, Any]) -> tuple[str | None, list[str]]:
     schritte = []
     grund = await mqtt.teste(m, lambda text, ok=True: schritte.append(text))
     return grund, schritte
 
 
-async def test_mqtt_schritt_fuer_schritt(broker):
+async def test_mqtt_schritt_fuer_schritt(broker: SimpleNamespace) -> None:
     grund, schritte = await pruefe(broker.m)
     assert grund is None and schritte[0].startswith("Ziel 127.0.0.1, Port ")
     assert schritte[1:] == ["Verbunden, unverschlüsselt", "Angemeldet als rush", "Alle Topics abonniert",
@@ -57,16 +60,16 @@ async def test_mqtt_schritt_fuer_schritt(broker):
     assert grund.startswith("Benutzer oder Passwort stimmt nicht (") and schritte[-1] == "Verbunden, unverschlüsselt"
 
 
-async def test_mqtt_ohne_broker():
+async def test_mqtt_ohne_broker() -> None:
     grund, schritte = await pruefe({**VERBINDUNG, "port": 1})
     assert grund.startswith("Unter dieser Adresse antwortet kein Broker") and len(schritte) == 1
 
 
-async def test_ergebnis_ohne_zugangsdaten(tmp_path):
+async def test_ergebnis_ohne_zugangsdaten(tmp_path: Path) -> None:
     zeilen = []
     protokoll = SimpleNamespace(dazu=lambda stufe, quelle, text: zeilen.append((stufe, quelle, text)))
 
-    async def pruefung(schritt):
+    async def pruefung(schritt: Callable[..., Any]) -> str:
         schritt("Antwort: geheim-123 passt nicht")
         return "geheim-123 abgelehnt"
     r = await Verbindungstests(tmp_path / "t.json", protokoll).laufe("influx/", "InfluxDB", pruefung, "geheim-123", "")
@@ -79,5 +82,5 @@ async def test_ergebnis_ohne_zugangsdaten(tmp_path):
     assert Verbindungstests(tmp_path / "t.json", protokoll).letzte == {}
 
 
-def test_influx_ohne_auskunft():
+def test_influx_ohne_auskunft() -> None:
     assert influx.fassung("http://127.0.0.1:9") is None

@@ -4,10 +4,16 @@ Läuft in der Zentrale statt in HABApp, weil es auch ohne Broker arbeiten muss.
 """
 import asyncio
 import time
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 import aiohttp
 
 from zentrale import tabellen
+from zentrale.ablage import Einstellbar, Uhr
+from zentrale.alarme import Alarme
+from zentrale.motor import Protokoll
+from zentrale.mqtt import Beobachter
 from zentrale.sensoren import Sensoren
 
 TAKT = 5
@@ -16,7 +22,7 @@ NACH_NEUSTART = 300                   # so lange dürfen Topics nach einem Neust
 PAUSE, PAUSE_MAX = 600, 6 * 3600      # Abstand zwischen zwei Neustarts, verdoppelt sich, solange es nicht hilft
 
 
-async def rufe(n, methode="GET"):
+async def rufe(n: dict[str, Any], methode: str = "GET") -> str | None:
     """Fragt den Helfer (neustart.py). Gibt None zurück, wenn alles gut ging, sonst den Grund."""
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=75 if methode == "POST" else 8)) as s, \
@@ -32,24 +38,27 @@ async def rufe(n, methode="GET"):
 
 
 class Waechter:
-    def __init__(self, protokoll, einstellungen, beobachter, lies_tabelle, uhr=time.time, alarme=None):
+    def __init__(self, protokoll: Protokoll, einstellungen: Einstellbar, beobachter: Beobachter,
+                 lies_tabelle: Callable[[], Awaitable[str | None]], uhr: Uhr = time.time, alarme: Alarme | None = None) -> None:
         self.protokoll, self.einstellungen, self.beobachter = protokoll, einstellungen, beobachter
         self.lies_tabelle, self.uhr, self.alarme = lies_tabelle, uhr, alarme
-        self.gruppen, self.stand = [], {}
-        self.getrennt_seit = None
-        self.neustart = {"letzter": None, "naechster": 0, "pause": PAUSE, "fehler": None}
-        self._vergeblich = set()              # Neustart hat nicht geholfen, schon gemeldet
-        self.sensoren, self._aufgabe = Sensoren(beobachter, einstellungen), None
+        self.gruppen: list[dict[str, Any]] = []
+        self.stand: dict[str, dict[str, Any]] = {}
+        self.getrennt_seit: float | None = None
+        self.neustart: dict[str, Any] = {"letzter": None, "naechster": 0, "pause": PAUSE, "fehler": None}
+        self._vergeblich: set[str] = set()              # Neustart hat nicht geholfen, schon gemeldet
+        self.sensoren = Sensoren(beobachter, einstellungen)
+        self._aufgabe: asyncio.Task[None] | None = None
 
-    async def starte(self):
+    async def starte(self) -> None:
         self._aufgabe = asyncio.create_task(self._laufe())
 
-    async def beende(self):
+    async def beende(self) -> None:
         if self._aufgabe:
             self._aufgabe.cancel()
             await asyncio.gather(self._aufgabe, return_exceptions=True)
 
-    async def _laufe(self):
+    async def _laufe(self) -> None:
         while True:
             try:
                 await self.runde()
@@ -57,7 +66,7 @@ class Waechter:
                 self.protokoll.dazu("ERROR", "waechter", f"{type(fehler).__name__}: {fehler}")
             await asyncio.sleep(TAKT)
 
-    async def runde(self):
+    async def runde(self) -> None:
         self.gruppen = tabellen.lies(await self.lies_tabelle()).get("gruppen") or []
         b, jetzt = self.beobachter, self.uhr()
         b.beobachte({g["topic"] for g in self.gruppen})
@@ -73,7 +82,7 @@ class Waechter:
             self.getrennt_seit = self.getrennt_seit or jetzt
         await self._neustart(jetzt)
 
-    def _pruefe_gruppen(self, jetzt):
+    def _pruefe_gruppen(self, jetzt: float) -> None:
         neu = {}
         for g in self.gruppen:
             # Nach einem Verbindungsaufbau bekommt jede Gruppe erst wieder ihre volle Zeit
@@ -102,14 +111,14 @@ class Waechter:
 
     # ---- Broker neu starten ----
 
-    def grund(self, jetzt):
+    def grund(self, jetzt: float) -> str | None:
         if self.getrennt_seit is not None:
             return "keine Verbindung zum Broker" if jetzt - self.getrennt_seit >= OHNE_BROKER else None
         stumm = [g["name"] for g in self.gruppen
                  if g.get("neustart") and self.stand.get(g["name"], {}).get("zustand") == "gestört"]
         return f"keine Nachrichten von {', '.join(stumm)}" if stumm else None
 
-    async def _neustart(self, jetzt):
+    async def _neustart(self, jetzt: float) -> None:
         e, n = self.einstellungen["neustart"], self.neustart
         grund = self.grund(jetzt)
         if grund is None:

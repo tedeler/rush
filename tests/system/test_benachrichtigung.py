@@ -2,7 +2,10 @@
 import asyncio
 import datetime
 import zoneinfo
+from collections.abc import AsyncIterator, Callable
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from aiohttp import web
@@ -15,10 +18,12 @@ from zentrale.motor import Protokoll
 
 
 class Attrappe:
-    def __init__(self, name):
-        self.name, self.fehler, self.hinweis, self.nachrichten = name, None, None, []
+    def __init__(self, name: str) -> None:
+        self.name, self.nachrichten = name, []
+        self.fehler: str | None = None
+        self.hinweis: str | None = None
 
-    async def sende(self, e, betreff, text, schritt):
+    async def sende(self, e: dict[str, Any], betreff: str, text: str, schritt: Callable[..., Any]) -> str | None:
         schritt("los")
         if self.fehler:
             raise KanalFehler(self.fehler)
@@ -27,27 +32,28 @@ class Attrappe:
 
 
 @pytest.fixture
-def b(tmp_path, monkeypatch):
+def b(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    b: SimpleNamespace
     monkeypatch.setenv("TZ", "Europe/Berlin")
 
-    def neu():
+    def neu() -> Benachrichtiger:
         b.x = Benachrichtiger(tmp_path / "b.json", b.e, lies, protokoll.dazu_eigenes, lambda: b.jetzt, b.kanaele)
         protokoll.hoerer = b.x.hoere
         return b.x
 
-    async def lies():
+    async def lies() -> tuple[dict[str, Any], dict[str, Any]]:
         return b.stand, lage(b.stand)
 
-    async def warte(sekunden):
+    async def warte(sekunden: float) -> None:
         for _ in range(int(sekunden // 5)):
             b.jetzt += 5
             await b.x.runde()
 
-    def log(stufe, text, quelle="zentrale", problem=None):
+    def log(stufe: str, text: str, quelle: str = "zentrale", problem: str | None = None) -> None:
         b.jetzt += 0.001
         for zeile in text.splitlines():
             protokoll.dazu(stufe, quelle, zeile, b.jetzt, problem)
-    protokoll = Protokoll()
+    protokoll: Any = Protokoll()
     protokoll.dazu_eigenes = lambda text, stufe="INFO": protokoll.dazu(stufe, "benachrichtigung", text, b.jetzt)
     beginn = datetime.datetime(2026, 1, 5, 12, tzinfo=zoneinfo.ZoneInfo("Europe/Berlin")).timestamp()
     b = SimpleNamespace(jetzt=beginn, stand=zustand(), protokoll=protokoll, neu=neu, warte=warte, log=log,
@@ -67,7 +73,7 @@ Traceback (most recent call last):
 ZeroDivisionError: division by zero"""
 
 
-async def test_fehler_kommt_sofort(b):
+async def test_fehler_kommt_sofort(b: SimpleNamespace) -> None:
     b.log("ERROR", TRACEBACK, "HABApp.Rule")
     await b.warte(15)
     betreff, text = b.mails[0]
@@ -76,14 +82,14 @@ async def test_fehler_kommt_sofort(b):
     assert "line 12" in text and "https://rush.example.org/#protokoll/system" in text
 
 
-async def test_warnung_und_info_kommen_nicht_sofort(b):
+async def test_warnung_und_info_kommen_nicht_sofort(b: SimpleNamespace) -> None:
     b.log("WARNING", "Zähler: gestört")
     b.log("INFO", "RUSH startet")
     await b.warte(3600)
     assert b.mails == []
 
 
-async def test_derselbe_fehler_wird_zusammengefasst(b):
+async def test_derselbe_fehler_wird_zusammengefasst(b: SimpleNamespace) -> None:
     for n in range(60):                    # alle zwei Minuten, mit wechselnden Zahlen
         b.log("ERROR", f"Abgleich: Zeitlimit nach {n} s")
         await b.warte(120)
@@ -94,7 +100,7 @@ async def test_derselbe_fehler_wird_zusammengefasst(b):
     assert len(b.mails) == 2 and "Schon 59-mal seit der letzten Nachricht" in b.mails[1][1]
 
 
-async def test_verschiedene_fehler_zugleich_in_einer_nachricht(b):
+async def test_verschiedene_fehler_zugleich_in_einer_nachricht(b: SimpleNamespace) -> None:
     b.log("ERROR", "Erster Fehler")
     await b.warte(5)
     b.log("ERROR", "Zweiter Fehler", "mqtt")
@@ -102,14 +108,14 @@ async def test_verschiedene_fehler_zugleich_in_einer_nachricht(b):
     assert [m[0] for m in b.mails] == ["RUSH: 2 Fehler"] and "Erster Fehler" in b.mails[0][1] and "Zweiter Fehler" in b.mails[0][1]
 
 
-async def test_fehlerflut_wird_gebremst(b):
+async def test_fehlerflut_wird_gebremst(b: SimpleNamespace) -> None:
     for n in range(120):                   # jede halbe Minute ein anderer Fehler, eine Stunde lang
         b.log("ERROR", "Fehler " + "x" * n)
         await b.warte(30)
     assert len(b.mails) <= 12
 
 
-async def test_wieder_in_ordnung(b):
+async def test_wieder_in_ordnung(b: SimpleNamespace) -> None:
     b.log("INFO", "Verbunden mit broker", "mqtt", "broker")      # war nie gestört
     b.log("ERROR", "Broker weg", "mqtt", "broker")
     await b.warte(20)
@@ -125,7 +131,7 @@ async def test_wieder_in_ordnung(b):
     assert len(b.mails) == 3
 
 
-async def test_versand_meldet_sich_nie_selbst(b):
+async def test_versand_meldet_sich_nie_selbst(b: SimpleNamespace) -> None:
     b.kanaele["email"].fehler = "Der Postausgangsserver antwortet nicht"
     b.log("ERROR", "Erster Fehler")
     await b.warte(600)
@@ -141,14 +147,14 @@ async def test_versand_meldet_sich_nie_selbst(b):
     assert neueste["ging"] and not davor["ging"] and [s["ok"] for s in davor["ablauf"]] == [True, False]
 
 
-async def test_ein_kanal_genuegt(b):
+async def test_ein_kanal_genuegt(b: SimpleNamespace) -> None:
     b.e["signal"]["an"], b.kanaele["email"].fehler = True, "kaputt"
     b.log("ERROR", "x")
     await b.warte(900)
     assert len(b.signale) == 1 and b.mails == []
 
 
-async def test_ausgeschaltet(b):
+async def test_ausgeschaltet(b: SimpleNamespace) -> None:
     b.e["email"]["an"] = False
     b.log("ERROR", "alt")
     await b.warte(900)
@@ -158,14 +164,14 @@ async def test_ausgeschaltet(b):
 
 
 @pytest.mark.parametrize("praefix,betreff", [("[Haus]", "[Haus] Fehler"), ("", "Fehler")])
-async def test_eigenes_praefix(b, praefix, betreff):
+async def test_eigenes_praefix(b: SimpleNamespace, praefix: str, betreff: str) -> None:
     b.e["benachrichtigung"]["praefix"] = praefix
     b.log("ERROR", "Fehler")
     await b.warte(30)
     assert b.mails[0][0] == betreff
 
 
-async def test_alte_datei_stoert_nicht(b, tmp_path):
+async def test_alte_datei_stoert_nicht(b: SimpleNamespace, tmp_path: Path) -> None:
     (tmp_path / "b.json").write_text('{"broker": {"titel": "x", "zeit": 1, "stand": "offen"}}')
     b.neu()
     b.log("ERROR", "x")
@@ -175,7 +181,7 @@ async def test_alte_datei_stoert_nicht(b, tmp_path):
 
 # ---- Tagesbericht ----
 
-async def test_bericht_einmal_am_tag(b):
+async def test_bericht_einmal_am_tag(b: SimpleNamespace) -> None:
     for _ in range(3):
         b.log("WARNING", "Zähler: gestört", "waechter")
     b.stand["wache"] = [{"art": "dienst", "name": "wiki", "ziel": "http://wiki/", "alarme": [
@@ -195,7 +201,7 @@ async def test_bericht_einmal_am_tag(b):
     assert b.mails[1][0] == "RUSH: Tagesbericht: alles in Ordnung" and "Keine Warnungen" in b.mails[1][1]
 
 
-async def test_bericht_ausgeschaltet_oder_von_hand(b):
+async def test_bericht_ausgeschaltet_oder_von_hand(b: SimpleNamespace) -> None:
     b.e["benachrichtigung"]["bericht"] = False
     b.log("WARNING", "gestern")
     await b.warte(24 * 3600)
@@ -206,7 +212,7 @@ async def test_bericht_ausgeschaltet_oder_von_hand(b):
     assert "heute" in b.mails[0][1] and "gestern" not in b.mails[0][1]
 
 
-async def test_bericht_wird_nachgeholt(b):
+async def test_bericht_wird_nachgeholt(b: SimpleNamespace) -> None:
     b.kanaele["email"].fehler = "kaputt"
     b.log("WARNING", "wichtig")
     await b.warte(20.5 * 3600)
@@ -217,14 +223,14 @@ async def test_bericht_wird_nachgeholt(b):
 
 # ---- Was als Problem gilt ----
 
-def zustand(**mehr):
+def zustand(**mehr: Any) -> dict[str, Any]:
     return {"version": "0.42", "motor": {"zustand": "läuft", "seit": 0, "systemfehler": None},
             "influx": {"eingerichtet": False, "weitere": []},
             "mqtt": {"eingerichtet": True, "verbunden": True, "fehler": None, "topics": 5}, "skripte": [], "wache": [], "server": {},
             "quelle": {"zustand": "ok", "text": ""}, "benachrichtigung": {"kanaele": []}, **mehr}
 
 
-def test_lage():
+def test_lage() -> None:
     assert probleme(zustand()) == []
     wache = [{"art": "dienst", "name": "wiki", "ziel": "http://wiki/", "alarme": [{"beginn": 5, "ende": None, "grund": "HTTP 502"}]},
              {"art": "geraet", "name": "bad/temperatur", "ziel": "a/b", "alarme": [{"beginn": 1, "ende": 2, "grund": ""}]}]
@@ -237,14 +243,14 @@ def test_lage():
     assert lage(s)["geraet/bad/temperatur"]["zustand"] == "gut" and lage(s)["server/gitea"]["zustand"] == "unklar"
 
 
-def test_ohne_broker_gilt_kein_geraet_als_kaputt():
+def test_ohne_broker_gilt_kein_geraet_als_kaputt() -> None:
     offen = [{"beginn": 5, "ende": None, "grund": ""}]
     s = zustand(mqtt={"eingerichtet": True, "verbunden": False, "fehler": "weg"},
                 wache=[{"art": a, "name": a, "ziel": "", "alarme": offen} for a in ("dienst", "geraet", "gruppe")])
     assert [p["titel"] for p in probleme(s)] == ["Keine Verbindung zum Broker", "dienst ist nicht erreichbar"]
 
 
-def test_stoerung_fuehrt_zur_passenden_einstellung():
+def test_stoerung_fuehrt_zur_passenden_einstellung() -> None:
     s = zustand(mqtt={"eingerichtet": True, "verbunden": False, "fehler": "weg"},
                 influx={"eingerichtet": True, "fehler": "weg", "weitere": [{"name": "neu", "fehler": "weg"}]},
                 benachrichtigung={"kanaele": [{"kanal": "email", "name": "E-Mail", "fehler": "weg"}]})
@@ -254,7 +260,7 @@ def test_stoerung_fuehrt_zur_passenden_einstellung():
 
 # ---- Kanäle ----
 
-async def stelle_zu(*was):
+async def stelle_zu(*was: Any) -> dict[str, Any]:
     return (await stelle_zu_mit_text(*was))[0]
 
 
@@ -262,7 +268,7 @@ MAIL = {"host": "smtp.example.org", "nutzer": "rush@example.org", "passwort": "g
 LEER = {"host": "", "passwort": ""}
 
 
-def test_email_eingaben():
+def test_email_eingaben() -> None:
     e = Email.pruefe(MAIL, LEER)
     assert (e["port"], e["absender"], e["empfaenger"]) == (587, "rush@example.org", ["a@example.org", "b@example.org"])
     assert Email.pruefe({**MAIL, "passwort": None}, e)["passwort"] == "geheim"
@@ -274,7 +280,7 @@ def test_email_eingaben():
             Email.pruefe({**MAIL, **falsch}, LEER)
 
 
-def test_signal_eingaben():
+def test_signal_eingaben() -> None:
     s = Signal.pruefe({"url": "http://signal-api:8080/", "absender": "+49 170 1234567", "empfaenger": "+49-171-1234567, group.QWJj="}, {})
     assert s == {"url": "http://signal-api:8080", "absender": "+491701234567", "empfaenger": ["+491711234567", "group.QWJj="]}
     for falsch in ({"absender": "0170123456"}, {"absender": "group.QWJj="}, {"url": "signal-api"}, {"empfaenger": ""}):
@@ -283,9 +289,9 @@ def test_signal_eingaben():
 
 
 @pytest.fixture
-async def signal_api():
+async def signal_api() -> AsyncIterator[SimpleNamespace]:
     """Antwortet wie POST /v2/send von signal-cli-rest-api"""
-    async def sende(anfrage):
+    async def sende(anfrage: web.Request) -> web.Response:
         api.anfragen.append(await anfrage.json())
         return web.json_response(api.antwort[0], status=api.antwort[1])
     api = SimpleNamespace(anfragen=[], antwort=({"timestamp": "1"}, 201))
@@ -300,7 +306,7 @@ async def signal_api():
     await laeufer.cleanup()
 
 
-async def test_signal_senden(signal_api):
+async def test_signal_senden(signal_api: SimpleNamespace) -> None:
     r = await stelle_zu(Signal, signal_api.ziel, "RUSH: Test", "Hallo")
     assert r["ging"] and r["grund"] is None and "201" in r["ablauf"][-1]["text"]
     assert signal_api.anfragen == [{"message": "RUSH: Test\n\nHallo", "number": "+491701234567", "recipients": ["+491711234567"]}]
@@ -310,9 +316,9 @@ async def test_signal_senden(signal_api):
 
 
 @pytest.fixture
-async def postamt():
+async def postamt() -> AsyncIterator[SimpleNamespace]:
     """Ein kleiner SMTP-Server ohne Verschlüsselung"""
-    async def bediene(r, w):
+    async def bediene(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
         w.write(b"220 test\r\n")
         while zeile := await r.readline():
             befehl = zeile.split()[0].upper().decode()
@@ -340,8 +346,8 @@ async def postamt():
     server.close()
 
 
-async def test_email_senden(postamt):
-    async def sende(**anders):
+async def test_email_senden(postamt: SimpleNamespace) -> None:
+    async def sende(**anders: Any) -> dict[str, Any]:
         return await stelle_zu(Email, {**postamt.ziel, **anders}, "RUSH: Zähler\ngestört", "Größe\n.\nEnde")
     r = await sende()
     texte = [s["text"] for s in r["ablauf"]]
@@ -361,6 +367,6 @@ async def test_email_senden(postamt):
     assert "kein Postausgangsserver" in (await sende(port=1))["grund"]
 
 
-async def test_passwort_steht_nie_im_ablauf(postamt):
+async def test_passwort_steht_nie_im_ablauf(postamt: SimpleNamespace) -> None:
     r = await stelle_zu(Email, {**postamt.ziel, "nutzer": "rush", "passwort": "geheim"}, "x", "y")
     assert not r["ging"] and "535 falsch: ***" in r["grund"] and "geheim" not in str(r)

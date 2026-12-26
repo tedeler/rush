@@ -1,10 +1,11 @@
 """Prüft die echten Tabellen und jede Regeldatei. Neue Zeilen in topics.yml sind damit automatisch getestet."""
 import runpy
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from conftest import wie_vom_broker
+from conftest import Broker, wie_vom_broker
 from haus import tabellen
 
 WERTE, _ = tabellen.topics()
@@ -14,19 +15,19 @@ REGELN = [WURZEL / "habapp/rules/system.py", *sorted((WURZEL / "skripte/regeln")
 
 
 @pytest.mark.parametrize("eintrag,beispiel", FAELLE, ids=[e["nach"] for e, _ in FAELLE])
-def test_beispiel(eintrag, beispiel):
+def test_beispiel(eintrag: dict[str, Any], beispiel: dict[str, Any]) -> None:
     assert tabellen.wandle(eintrag, wie_vom_broker(beispiel["roh"])) == beispiel["wert"]
 
 
-def test_dienste():
+def test_dienste() -> None:
     tabellen.dienste()
 
 
-def test_datenpunkte_und_szenen():
+def test_datenpunkte_und_szenen() -> None:
     tabellen.szenen(tabellen.datenpunkte())
 
 
-def test_dateinamen_nur_einmal_vergeben():
+def test_dateinamen_nur_einmal_vergeben() -> None:
     """Ein Skript heißt überall nach seiner Datei, auch wenn es in einem Ordner liegt."""
     orte = {}
     for datei in REGELN[1:]:
@@ -36,5 +37,5 @@ def test_dateinamen_nur_einmal_vergeben():
 
 
 @pytest.mark.parametrize("datei", REGELN, ids=lambda d: d.name)
-async def test_laedt(datei, broker):
+async def test_laedt(datei: Path, broker: Broker) -> None:
     runpy.run_path(str(datei))

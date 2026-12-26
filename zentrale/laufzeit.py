@@ -4,7 +4,11 @@ import os
 import sqlite3
 import time
 from collections import deque
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
+
+from zentrale.ablage import Melder
 
 TAKT = 5                    # Sekunden zwischen zwei Messungen
 FACH = 300                  # Sekunden, für die Aufrufe zusammengezählt werden
@@ -17,7 +21,7 @@ CREATE TABLE IF NOT EXISTS aufrufe (zeit INTEGER, skript TEXT, aufrufe INTEGER, 
 """
 
 
-def prozess(pid):
+def prozess(pid: int) -> tuple[int, float] | None:
     """(Speicher in Bytes, verbrauchte Rechenzeit in Sekunden), oder None, wenn es ihn nicht gibt"""
     try:
         felder = Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()
@@ -28,12 +32,16 @@ def prozess(pid):
 
 
 class Laufzeit:
-    def __init__(self, datei, melde):
-        self.datei, self._melde, self._defekt, self._aufgabe = datei, melde, False, None
-        self.skripte = {}           # {Skript: seine Auslöser, seit es geladen ist}
+    def __init__(self, datei: Path, melde: Melder) -> None:
+        self.datei, self._melde, self._defekt = datei, melde, False
+        self._aufgabe: asyncio.Task[None] | None = None
+        self.skripte: dict[str, Any] = {}           # {Skript: seine Auslöser, seit es geladen ist}
         self.jetzt = dict.fromkeys(WERTE)
-        self._minute, self._werte, self._cpu, self._verzug = None, {}, {}, None
-        self._zaehler = deque(maxlen=60 // TAKT + 1)
+        self._minute: int | None = None
+        self._werte: dict[str, Any] = {}
+        self._cpu: dict[str, Any] = {}
+        self._verzug: float | None = None
+        self._zaehler: deque[Any] = deque(maxlen=60 // TAKT + 1)
         try:
             self._oeffne()
         except sqlite3.DatabaseError:
@@ -42,13 +50,13 @@ class Laufzeit:
             self._oeffne()
             melde("Der Verlauf der Laufzeit war beschädigt und beginnt neu", "WARNING")
 
-    def _oeffne(self):
+    def _oeffne(self) -> None:
         self.db = sqlite3.connect(self.datei)
         for befehl in ("journal_mode=WAL", "synchronous=NORMAL"):
             self.db.execute("PRAGMA " + befehl)
         self.db.executescript(SCHEMA)
 
-    def _versuche(self, tun):
+    def _versuche(self, tun: Callable[[], object]) -> None:
         """Eine volle Platte darf weder Skripte noch Oberfläche aufhalten."""
         try:
             tun()
@@ -60,22 +68,22 @@ class Laufzeit:
 
     # ---- Messen ----
 
-    def starte(self, pid, nachrichten):
+    def starte(self, pid: Callable[[], int | None], nachrichten: Callable[[], int]) -> None:
         """pid() ist der Prozess der Skripte oder None, nachrichten() die Zahl der bisher empfangenen Nachrichten."""
-        async def laufe():
+        async def laufe() -> None:
             while True:
                 self.miss(time.time(), pid(), nachrichten())
                 await asyncio.sleep(TAKT)
         self._aufgabe = asyncio.create_task(laufe())
 
-    async def beende(self):
+    async def beende(self) -> None:
         if self._aufgabe:
             self._aufgabe.cancel()
             await asyncio.gather(self._aufgabe, return_exceptions=True)
         self._versuche(self._schreibe)
         self.db.close()
 
-    def miss(self, zeit, pid, nachrichten):
+    def miss(self, zeit: float, pid: int | None, nachrichten: int) -> None:
         minute = int(zeit // 60 * 60)
         if minute != self._minute:
             self._versuche(self._schreibe)
@@ -99,7 +107,7 @@ class Laufzeit:
                 self._werte.setdefault(name, []).append(self.jetzt[name])
         self._werte["nachrichten"] = self._werte.get("nachrichten", 0) + neue
 
-    def _schreibe(self):
+    def _schreibe(self) -> None:
         """Eine Zeile je Minute: CPU im Mittel, Speicher und Verzögerung mit dem höchsten Wert"""
         if self._minute is None:
             return
@@ -113,10 +121,10 @@ class Laufzeit:
 
     # ---- Meldungen aus haus.laufzeit ----
 
-    def neustart(self):
+    def neustart(self) -> None:
         self.skripte.clear()
 
-    def dazu(self, d):
+    def dazu(self, d: dict[str, Any]) -> None:
         if "verzug" in d:
             self._verzug = max(self._verzug or 0, d["verzug"])
             return
@@ -132,18 +140,18 @@ class Laufzeit:
 
     # ---- Anzeigen ----
 
-    def _balken(self, ab, breite, skript=None):
+    def _balken(self, ab: int, breite: int, skript: str | None = None) -> list[Any]:
         wo, werte = ("AND skript = ?", (skript,)) if skript else ("", ())
         return self.db.execute(f"""SELECT zeit / {breite} * {breite}, sum(aufrufe), sum(fehler), sum(dauer) FROM aufrufe
             WHERE zeit >= ? {wo} GROUP BY 1 ORDER BY 1""", (ab, *werte)).fetchall()
 
-    def _zeitraum(self, stunden):
+    def _zeitraum(self, stunden: int) -> dict[str, int]:
         """Beginnt an einer Grenze der Balken, damit der erste vollständig ist"""
         punkt, balken = STUNDEN[stunden]
         bis = int(time.time())
         return {"ab": (bis - stunden * 3600) // balken * balken, "bis": bis, "punkt": punkt, "balken": balken}
 
-    def auswertung(self, stunden):
+    def auswertung(self, stunden: int) -> dict[str, Any]:
         z = self._zeitraum(stunden)
         mittel = ", ".join(f"{'avg' if w == 'nachrichten' else 'max'}({w})" for w in WERTE)
         punkte = self.db.execute(f"""SELECT zeit / {z['punkt']} * {z['punkt']}, {mittel} FROM minuten WHERE zeit >= ?
@@ -153,6 +161,6 @@ class Laufzeit:
         return {**z, "jetzt": self.jetzt, "kerne": os.cpu_count(), "werte": WERTE, "punkte": punkte,
                 "aufrufe": self._balken(z["ab"], z["balken"]), "summen": summen, "skripte": self.skripte}
 
-    def skript(self, name, stunden):
+    def skript(self, name: str, stunden: int) -> dict[str, Any]:
         z = self._zeitraum(stunden)
         return {**z, "aufrufe": self._balken(z["ab"], z["balken"], name), "stand": self.skripte.get(name)}

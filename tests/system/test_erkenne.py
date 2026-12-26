@@ -1,19 +1,25 @@
 """Gerätegruppen in Python: self.erkenne()"""
-from haus import regel
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+
+from conftest import Broker
+from haus import laeufe, regel
 from haus.regel import Geraet, Regel
 
 
-def gruppe(funktion):
+def gruppe(funktion: Callable[..., Any]) -> Regel:
     class Gruppe(Regel):
-        def start(self):
+        def start(self) -> None:
             self.erkenne(funktion)
     return Gruppe()
 
 
-async def test_alte_und_neue_topics(broker, geraete):
+async def test_alte_und_neue_topics(broker: Broker, geraete: Callable[[], dict[str, dict[str, Any]]]) -> None:
     gefragt = []
 
-    def finde(topic, wert):
+    def finde(topic: str, wert: dict[str, int]) -> Geraet | None:
         gefragt.append((topic, wert))
         return Geraet(topic, topic, f"{topic}/set") if topic.startswith("a/") and "v" in wert else None
     await broker.empfange("a/1", '{"v": 1}')
@@ -27,9 +33,9 @@ async def test_alte_und_neue_topics(broker, geraete):
     assert len([t for t, _ in gefragt if t == "b/1"]) == regel.VERSUCHE and len([t for t, _ in gefragt if t == "a/1"]) == 1
 
 
-async def test_meldet_gesammelt(broker, geraete, monkeypatch):
+async def test_meldet_gesammelt(broker: Broker, geraete: Callable[[], dict[str, dict[str, Any]]], monkeypatch: pytest.MonkeyPatch) -> None:
     gemeldet = []
-    monkeypatch.setattr(regel.laeufe, "melde", lambda art, daten: gemeldet.append(daten) if art == "erkannt" else None)
+    monkeypatch.setattr(laeufe, "melde", lambda art, daten: gemeldet.append(daten) if art == "erkannt" else None)
     gruppe(lambda topic, wert: [Geraet(topic, topic), Geraet(f"{topic} hell", topic, feld="hell")])
     await broker.empfange("a", "1")
     await broker.empfange("b", "1")
@@ -37,7 +43,8 @@ async def test_meldet_gesammelt(broker, geraete, monkeypatch):
     assert [len(d["geraete"]) for d in gemeldet] == [4] and gemeldet[0]["skript"] == "test_erkenne.py"
 
 
-async def test_fehler_kommt_nur_einmal(broker, geraete, caplog):
+async def test_fehler_kommt_nur_einmal(broker: Broker, geraete: Callable[[], dict[str, dict[str, Any]]],
+                                      caplog: pytest.LogCaptureFixture) -> None:
     gruppe(lambda topic, wert: "kein Gerät")
     for n in range(5):
         await broker.empfange(f"a/{n}", "1")

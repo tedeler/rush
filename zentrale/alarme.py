@@ -1,14 +1,16 @@
 """Merkt sich, wann die Überwachung Alarm geschlagen hat und wann alles wieder in Ordnung war."""
 import time
+from pathlib import Path
+from typing import Any
 
-from zentrale.ablage import lies_json, schreibe_json
+from zentrale.ablage import Melder, Uhr, lies_json, schreibe_json
 
 TAGE = 365
 JE_EINTRAG = 200
 
 
 class Alarme:
-    def __init__(self, datei, melde, uhr=time.time):
+    def __init__(self, datei: Path, melde: Melder, uhr: Uhr = time.time) -> None:
         self.datei, self._melde, self.uhr = datei, melde, uhr
         try:
             self.daten = lies_json(datei)        # {"dienst/gitea": [{"beginn", "ende", "grund"}]}, älteste zuerst
@@ -21,7 +23,7 @@ class Alarme:
         except ValueError:
             self.zurueckgesetzt = None
 
-    def setze(self, pfad, gestoert, grund=""):
+    def setze(self, pfad: str, gestoert: bool, grund: str = "") -> None:
         """Nur ein Wechsel zählt. Wer nach einem Neustart noch gestört ist, bekommt keinen zweiten Alarm."""
         liste = self.daten.get(pfad, [])
         offen = bool(liste) and liste[-1]["ende"] is None
@@ -38,13 +40,13 @@ class Alarme:
         except OSError as fehler:                # die Überwachung selbst muss weiterlaufen
             self._melde(f"Alarme lassen sich nicht speichern: {fehler}", "WARNING")
 
-    def setze_zurueck(self):
+    def setze_zurueck(self) -> None:
         """Blendet alles aus, was schon vorbei ist. Gelöscht wird nichts, denn der Tagesbericht zählt weiter alle Alarme."""
         jetzt = self.uhr()
         schreibe_json(self.datei_zurueckgesetzt, {"zeit": jetzt})
         self.zurueckgesetzt = jetzt
 
-    def stand(self, pfad, letzte=20):
+    def stand(self, pfad: str, letzte: int = 20) -> dict[str, Any]:
         """Anzahl der Alarme im letzten Jahr und die neuesten zuerst, ohne zurückgesetzte. beginne: die neuesten mit ihnen"""
         alle = [a for a in self.daten.get(pfad, []) if a["beginn"] > self.uhr() - TAGE * 86400]
         liste = [a for a in alle if a["ende"] is None or a["ende"] > (self.zurueckgesetzt or 0)]

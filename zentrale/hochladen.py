@@ -2,7 +2,9 @@
 import io
 import re
 import zipfile
+from collections.abc import Sequence
 from pathlib import PurePosixPath
+from typing import Any
 
 from zentrale import ordner as skriptordner
 from zentrale.meldung import Meldung
@@ -13,7 +15,7 @@ NAME = re.compile(r"[a-z][a-z0-9_]{0,60}\.py")
 TABELLEN = {"topics.yml", "dienste.yml", "datenpunkte.yml", "szenen.yml"}
 
 
-def ordne_zu(pfad):
+def ordne_zu(pfad: str) -> tuple[str | None, str | None]:
     """(Ziel, None) oder (None, Grund). Der Name entscheidet, denn nur test_*.py wird als Test ausgeführt."""
     teile = PurePosixPath(pfad.replace("\\", "/")).parts
     name, ordner = teile[-1], teile[-2] if len(teile) > 1 else ""
@@ -30,7 +32,7 @@ def ordne_zu(pfad):
     return f"skripte/regeln/{_ordner(teile[:-1])}{name}", None
 
 
-def _ordner(teile):
+def _ordner(teile: Sequence[str]) -> str:
     """Was im Archiv unter skripte/regeln liegt, behält seinen Ordner. Andere Ordner sagen nichts über Skripte."""
     for i in range(len(teile) - 1):
         if teile[i:i + 2] == ("skripte", "regeln") and teile[i + 2:]:
@@ -41,7 +43,7 @@ def _ordner(teile):
     return ""
 
 
-def _entpacke(name, roh):
+def _entpacke(name: str, roh: bytes) -> list[tuple[str, bytes]]:
     """[(Pfad, Bytes)], auch für eine einzelne Datei"""
     if not name.lower().endswith(".zip"):
         return [(name, roh)]
@@ -61,7 +63,7 @@ def _entpacke(name, roh):
         raise Meldung(f"{name} {grund}.", 400) from None
 
 
-def lies(name, roh):
+def lies(name: str, roh: bytes) -> dict[str, Any]:
     """{"dateien": {Ziel: Text}, "uebergangen": [{name, grund}]}"""
     dateien, uebergangen, namen = {}, [], set()
     for pfad, inhalt in _entpacke(name, roh):

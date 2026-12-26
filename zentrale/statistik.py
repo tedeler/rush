@@ -4,6 +4,8 @@ import os
 import re
 import time
 from collections import Counter
+from pathlib import Path
+from typing import Any
 
 from haus.wandeln import ZAHL as MIT_EINHEIT
 from zentrale.tabellen import flach
@@ -18,7 +20,7 @@ GEHEIM = re.compile(r"pass|token|secret|psk|api_?key|network_?key|credential|aut
                     r"|^gps", re.I)
 
 
-def format_von(text):
+def format_von(text: str) -> str:
     """Benennt die Schreibweise eines einzelnen Werts."""
     text = text.strip()
     if not text:
@@ -36,7 +38,7 @@ def format_von(text):
     return "Text"
 
 
-def format_von_wert(wert):
+def format_von_wert(wert: Any) -> str:
     if wert is None:
         return "Leer"
     if isinstance(wert, bool):
@@ -44,7 +46,7 @@ def format_von_wert(wert):
     return "Zahl" if isinstance(wert, (int, float)) else format_von(str(wert))
 
 
-def schwaerze(wert, name=""):
+def schwaerze(wert: Any, name: str = "") -> Any:
     """Entfernt Zugangsdaten und Orte aus Beispielen, denn die Statistik lässt sich weitergeben."""
     if GEHEIM.search(name) and not isinstance(wert, (dict, list)):
         return "***"
@@ -55,7 +57,7 @@ def schwaerze(wert, name=""):
     return wert
 
 
-def untersuche(topic, roh):
+def untersuche(topic: str, roh: bytes) -> tuple[str, str, dict[str, Any] | None]:
     """(Format, Beispiel, geparstes JSON oder None)"""
     try:
         text = roh.decode("utf-8")
@@ -74,12 +76,12 @@ def untersuche(topic, roh):
     return format_von(text), str(schwaerze(text, topic.rpartition("/")[2]))[:MAX_BEISPIEL], None
 
 
-def bereich(topic):
+def bereich(topic: str) -> str:
     """Der erste Teil des Pfads, bei '/fhem/x' also '/fhem'."""
     return ("/" if topic.startswith("/") else "") + topic.strip("/").partition("/")[0]
 
 
-def takttext(takt):
+def takttext(takt: float | None) -> str:
     if takt is None:
         return ""
     for grenze, teiler, einheit in ((90, 1, "s"), (5400, 60, "min"), (172800, 3600, "h")):
@@ -89,8 +91,9 @@ def takttext(takt):
 
 
 class Statistik:
-    def __init__(self, datei):
+    def __init__(self, datei: Path) -> None:
         self.datei, self.geaendert = datei, False
+        self.topics: dict[str, dict[str, Any]] = {}
         self.leere()
         try:
             daten = json.loads(datei.read_text("utf-8"))
@@ -99,17 +102,18 @@ class Statistik:
         except (OSError, ValueError, KeyError, TypeError):
             self.leere()
 
-    def leere(self, broker=None):
-        self.broker, self.seit, self.topics, self.uebergangen = broker, time.time(), {}, 0
-        self._verbunden_seit, self.geaendert = 0, True
+    def leere(self, broker: str | None = None) -> None:
+        self.broker, self.seit, self.uebergangen = broker, time.time(), 0
+        self.topics = {}
+        self._verbunden_seit, self.geaendert = 0.0, True
 
-    def verbunden(self, broker):
+    def verbunden(self, broker: str) -> None:
         """Bei einem anderen Broker beginnt die Zählung neu."""
         if broker != self.broker:
             self.leere(broker)
         self._verbunden_seit = time.time()
 
-    def merke(self, topic, roh, gespeichert):
+    def merke(self, topic: str, roh: bytes, gespeichert: bool) -> None:
         t = self.topics.get(topic)
         if t is None:
             if len(self.topics) >= MAX_TOPICS:
@@ -143,7 +147,7 @@ class Statistik:
         t["anzahl"] += 1
         t["zuletzt"] = jetzt
 
-    def sichere(self):
+    def sichere(self) -> None:
         if not self.geaendert:
             return
         self.geaendert = False
@@ -151,11 +155,13 @@ class Statistik:
         neu.write_text(json.dumps(self.alles(), ensure_ascii=False), "utf-8")
         os.replace(neu, self.datei)
 
-    def alles(self):
+    def alles(self) -> dict[str, Any]:
         return {"broker": self.broker, "seit": self.seit, "uebergangen": self.uebergangen, "topics": self.topics}
 
-    def auswertung(self):
-        jetzt, formate, bereiche = time.time(), {}, {}
+    def auswertung(self) -> dict[str, Any]:
+        jetzt = time.time()
+        formate: dict[str, dict[str, Any]] = {}
+        bereiche: dict[str, Any] = {}
         for name, t in self.topics.items():
             for fmt in t["formate"]:
                 f = formate.setdefault(fmt, {"name": fmt, "topics": 0, "felder": 0, "beispiele": []})
@@ -188,9 +194,10 @@ class Statistik:
                             for n in haeufig],
                 "auffaellig": self._auffaellig(formate)}
 
-    def als_text(self):
+    def als_text(self) -> str:
         """Kompakter Markdown-Text für einen KI-Agenten. Gleichartige Nachbarn stehen in einer Zeile."""
-        a, gruppen = self.auswertung(), {}
+        a = self.auswertung()
+        gruppen: dict[Any, list[Any]] = {}
         for name, t in sorted(self.topics.items()):
             formate = sorted(t["formate"], key=t["formate"].get, reverse=True)
             felder = ", ".join(f"{f}: {fmt}" for f, fmt in sorted(t["felder"].items()))
@@ -226,8 +233,8 @@ class Statistik:
             text.append(f"- … und {len(zeilen) - MAX_ZEILEN} weitere Zeilen, vollständig im Download")
         return "\n".join(text) + "\n"
 
-    def _auffaellig(self, formate):
-        def fund(titel, text, topics):
+    def _auffaellig(self, formate: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        def fund(titel: str, text: str, topics: list[str]) -> list[dict[str, Any]]:
             return [{"titel": titel, "text": text, "anzahl": len(topics), "topics": sorted(topics)[:50]}] \
                 if topics else []
 
@@ -235,7 +242,7 @@ class Statistik:
         schreibweisen = [f for f in formate if f.startswith("Schalter ")]
         komma = [n for n, t in self.topics.items()
                  if {"Zahl mit Komma", "Zahl mit Einheit"} & {*t["formate"], *t["felder"].values()}]
-        klein = {}
+        klein: dict[str, list[str]] = {}
         for n in self.topics:
             klein.setdefault(n.strip("/").lower(), []).append(n)
         return [

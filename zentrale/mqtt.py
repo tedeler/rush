@@ -3,20 +3,23 @@ import asyncio
 import ssl
 import time
 from collections import deque
+from collections.abc import Callable, Iterable
+from typing import Any
 
 import aiomqtt
 
-from zentrale.ablage import DATEN
+from zentrale.ablage import DATEN, Einstellbar
+from zentrale.motor import Protokoll
 from zentrale.statistik import Statistik
 from zentrale.tabellen import Punktwerte
-from zentrale.verbindung import loese_auf
+from zentrale.verbindung import Schritt, loese_auf
 
 MAX_TOPICS, MAX_LAENGE = 10000, 20000
 VERLAUF = 5000       # so viele Nachrichten hält die Live-Ansicht vor
 BASIS = "haus/ueberwachung/"
 
 
-def _tls(m):
+def _tls(m: dict[str, Any]) -> ssl.SSLContext | None:
     if not m["tls"]:
         return None
     kontext = ssl.create_default_context()
@@ -25,12 +28,12 @@ def _tls(m):
     return kontext
 
 
-def klient(m, **mehr):
+def klient(m: dict[str, Any], **mehr: Any) -> aiomqtt.Client:
     return aiomqtt.Client(m["host"], int(m["port"]), username=m["nutzer"] or None, password=m["passwort"] or None,
                           tls_context=_tls(m), timeout=8, **mehr)
 
 
-def klartext(fehler):
+def klartext(fehler: Exception) -> str:
     text = str(fehler) or type(fehler).__name__
     for muster, meldung in (
             ("disconnected", "Die Verbindung zum Broker ist abgerissen"),
@@ -49,13 +52,13 @@ def klartext(fehler):
     return text
 
 
-def _beide(fehler):
+def _beide(fehler: Exception) -> str:
     """Verständlich und dazu, was wirklich gemeldet wurde"""
     roh = str(fehler) or type(fehler).__name__
     return klartext(fehler) if klartext(fehler) == roh else f"{klartext(fehler)} ({roh})"
 
 
-async def teste(m, schritt=lambda *_: None):
+async def teste(m: dict[str, Any], schritt: Schritt = lambda *_: None) -> str | None:
     """None, wenn die Verbindung steht, sonst der Grund."""
     host, port = m["host"], int(m["port"])
     await loese_auf(host, port, schritt)
@@ -84,7 +87,7 @@ async def teste(m, schritt=lambda *_: None):
         return _beide(fehler)
 
 
-def lesbar(roh, laenge):
+def lesbar(roh: bytes, laenge: int) -> tuple[str, bool]:
     """(Text, ob es Binärdaten sind)"""
     try:
         wert = roh.decode("utf-8", "strict" if laenge <= MAX_LAENGE else "ignore")
@@ -94,18 +97,23 @@ def lesbar(roh, laenge):
 
 
 class Beobachter:
-    def __init__(self, protokoll, einstellungen):
+    def __init__(self, protokoll: Protokoll, einstellungen: Einstellbar) -> None:
         self.protokoll, self.einstellungen = protokoll, einstellungen
-        self.topics, self.verbunden, self.fehler = {}, False, None
-        self.verlauf, self.nummer = deque(maxlen=VERLAUF), 0
-        self.hoerer = None           # bekommt jede Nachricht
-        self.neustart_bis = 0        # solange gehört eine Trennung zum Neustart, den RUSH selbst ausgelöst hat
-        self.gruppen, self.verbunden_seit = {}, 0     # {Topic-Filter: Zeit der letzten Nachricht}
+        self.topics: dict[str, dict[str, Any]] = {}
+        self.verbunden = False
+        self.fehler: str | None = None
+        self.verlauf: deque[tuple[int, float, str, bytes, int, bool]] = deque(maxlen=VERLAUF)
+        self.nummer = 0
+        self.hoerer: Callable[[aiomqtt.Message], None] | None = None       # bekommt jede Nachricht
+        self.neustart_bis = 0.0      # solange gehört eine Trennung zum Neustart, den RUSH selbst ausgelöst hat
+        self.gruppen: dict[str, float | None] = {}    # {Topic-Filter: Zeit der letzten Nachricht}
+        self.verbunden_seit = 0.0
         self.statistik = Statistik(DATEN / "statistik.json")
         self.punktwerte = Punktwerte()
-        self._klient = self._aufgabe = None
+        self._klient: aiomqtt.Client | None = None
+        self._aufgabe: asyncio.Future[Any] | None = None
 
-    async def starte(self):
+    async def starte(self) -> None:
         await self.beende()
         self.topics.clear()
         self.punktwerte.werte.clear()
@@ -114,7 +122,7 @@ class Beobachter:
         if self.einstellungen["mqtt"]["host"]:
             self._aufgabe = asyncio.gather(self._laufe(), self._sichere())
 
-    async def beende(self):
+    async def beende(self) -> None:
         if self._aufgabe:
             self._aufgabe.cancel()
             await asyncio.gather(self._aufgabe, return_exceptions=True)
@@ -122,25 +130,25 @@ class Beobachter:
         self.verbunden = False
         self._speichere()
 
-    async def _sichere(self):
+    async def _sichere(self) -> None:
         while True:
             await asyncio.sleep(300)
             self._speichere()
 
-    def _speichere(self):
+    def _speichere(self) -> None:
         try:
             self.statistik.sichere()
         except OSError as fehler:
             self.protokoll.dazu("ERROR", "zentrale", f"Statistik lässt sich nicht speichern: {fehler}")
 
-    def beobachte(self, filter_):
+    def beobachte(self, filter_: Iterable[str]) -> None:
         if filter_ != self.gruppen.keys():
             self.gruppen = {f: self.gruppen.get(f) for f in filter_}
 
-    def setze_punkte(self, punkte):
+    def setze_punkte(self, punkte: dict[str, dict[str, Any]]) -> None:
         self.punktwerte.setze(punkte, [(t["zeit"], n, t["roh"]) for n, t in self.topics.items()])
 
-    async def _laufe(self):
+    async def _laufe(self) -> None:
         pause, getrennt, m = 1, None, self.einstellungen["mqtt"]
         ziel = f"{m['host']}:{m['port']}"
         while True:
@@ -168,7 +176,7 @@ class Beobachter:
             await asyncio.sleep(pause)
             pause = min(pause * 2, 30)
 
-    def _merke(self, n):
+    def _merke(self, n: aiomqtt.Message) -> None:
         name, roh = n.topic.value, n.payload if isinstance(n.payload, bytes) else b""
         self.nummer += 1
         self.verlauf.append((self.nummer, time.time(), name, roh[:MAX_LAENGE], len(roh), bool(n.retain)))
@@ -188,18 +196,18 @@ class Beobachter:
         t.update(roh=roh[:MAX_LAENGE], laenge=len(roh), zeit=time.time(), retained=bool(n.retain),
                  anzahl=t["anzahl"] + 1)
 
-    async def sende(self, topic, text, behalten=False):
+    async def sende(self, topic: str, text: str, behalten: bool = False) -> None:
         if not self._klient:
             raise ConnectionError("Keine Verbindung zum Broker")
         await self._klient.publish(topic, text, retain=behalten)
 
-    def liste(self, suche="", grenze=400):
+    def liste(self, suche: str = "", grenze: int = 400) -> dict[str, Any]:
         worte = suche.lower().split()
         treffer = sorted(n for n in self.topics if all(w in n.lower() for w in worte))
         return {"gesamt": len(self.topics), "treffer": len(treffer),
                 "topics": [self.eintrag(n, kurz=True) for n in treffer[:grenze]]}
 
-    def eintrag(self, name, kurz=False):
+    def eintrag(self, name: str, kurz: bool = False) -> dict[str, Any] | None:
         t = self.topics.get(name)
         if not t:
             return None
@@ -207,13 +215,14 @@ class Beobachter:
         return {"topic": name, "wert": wert[:160] if kurz else wert, "binaer": binaer, "zeit": t["zeit"],
                 "retained": t["retained"], "anzahl": t["anzahl"]}
 
-    def nachrichten(self, ab, suche="", grenze=300):
+    def nachrichten(self, ab: int, suche: str = "", grenze: int = 300) -> dict[str, Any]:
         """Die neuesten Nachrichten nach der Nummer ab, älteste zuerst.
 
         suche: Wörter aus Topic oder Inhalt, oder ein Topic-Filter wie shelly/# oder tele/+/SENSOR"""
         suche = suche.strip()
         filter_ = suche if {"+", "#"} & set(suche.split("/")) and "#" not in suche[:-1] else None
-        worte, gefunden = [] if filter_ else suche.lower().split(), []
+        worte = [] if filter_ else suche.lower().split()
+        gefunden: list[dict[str, Any]] = []
         for nr, zeit, topic, roh, laenge, gespeichert in reversed(self.verlauf):
             if nr <= ab or len(gefunden) >= grenze:
                 break
@@ -226,7 +235,7 @@ class Beobachter:
                                  "retained": gespeichert})
         return {"nummer": self.nummer, "nachrichten": gefunden[::-1]}
 
-    def ueberwachung(self):
+    def ueberwachung(self) -> dict[str, Any]:
         """{'geraet/bad/temperatur': 'ok', ...} aus den Meldungen am Broker, auch von vor einem Neustart."""
         return {n.removeprefix(BASIS): {"zustand": t["roh"].decode("utf-8", "replace"), "zeit": t["zeit"]}
                 for n, t in self.topics.items() if n.startswith(BASIS)}

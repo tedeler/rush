@@ -10,13 +10,14 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import Any
 
 from zentrale.ablage import DATEN, IMAGE
 
 PYTHON = os.environ.get("ZENTRALE_PYTHON", sys.executable)   # das Python des Images
 
 
-async def _starte(*befehl, cwd, zeitlimit, **umgebung):
+async def _starte(*befehl: str, cwd: Path, zeitlimit: int, **umgebung: str) -> tuple[int | None, str]:
     prozess = await asyncio.create_subprocess_exec(
         *befehl, cwd=cwd, start_new_session=True, stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
@@ -35,7 +36,7 @@ async def _starte(*befehl, cwd, zeitlimit, **umgebung):
         await prozess.wait()
 
 
-async def python_fuer(ordner):
+async def python_fuer(ordner: Path) -> str:
     """Python mit den Paketen dieser Version. Legt bei Bedarf eine eigene Umgebung an."""
     pakete = (Path(ordner) / "requirements.txt").read_bytes()
     if pakete == (IMAGE / "requirements.txt").read_bytes():
@@ -55,7 +56,7 @@ async def python_fuer(ordner):
     return str(umgebung / "bin/python")
 
 
-async def pruefe(ordner, alles=False):
+async def pruefe(ordner: Path, alles: bool = False) -> dict[str, Any]:
     """alles: auch die Tests des Systems. Sonst nur die der Skripte, das dauert ein bis zwei Sekunden."""
     begonnen = time.monotonic()
     if os.environ.get("ZENTRALE_IM_TEST"):   # der Systemtest testet sich nicht selbst noch einmal
@@ -75,7 +76,7 @@ async def pruefe(ordner, alles=False):
             "ausgabe": re.sub(r"\x1b\[[0-9;]*m", "", text)[-12000:]}
 
 
-def lies_bericht(datei):
+def lies_bericht(datei: Path) -> list[dict[str, Any]]:
     tests = []
     for fall in ET.parse(datei).iter("testcase"):
         problem = next((k for k in fall if k.tag in ("failure", "error")), None)

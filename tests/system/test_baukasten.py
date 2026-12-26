@@ -1,20 +1,24 @@
 """Jeder Bauplan muss ein Skript ergeben, dessen erzeugter Test besteht."""
 import inspect
 import re
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 import pytest
 
 import conftest
+from conftest import Broker
 from haus.regel import Regel, passt
-from zentrale.ablauf import Meldung
 from zentrale.baukasten import dateiname, erzeuge, lies_plan
+from zentrale.meldung import Meldung
 
 
-def nachricht(topic="sensor/a", **mehr):
+def nachricht(topic: str = "sensor/a", **mehr: Any) -> dict[str, Any]:
     return {"art": "nachricht", "topic": topic, "beispiel": "ON", **mehr}
 
 
-def senden(topic="licht/set", wert="ON", **mehr):
+def senden(topic: str = "licht/set", wert: str = "ON", **mehr: bool) -> dict[str, Any]:
     return {"art": "senden", "topic": topic, "wert": wert, **mehr}
 
 
@@ -47,7 +51,7 @@ PLAENE = {
 }
 
 
-def plan(name):
+def plan(name: str) -> dict[str, Any]:
     a, b, c = PLAENE[name]
     return {"titel": name.replace("_", " "), "ausloeser": a, "bedingungen": b, "aktionen": c}
 
@@ -56,7 +60,9 @@ FAELLE = [(n, i) for n, (a, *_) in PLAENE.items() for i in range(1, len(a) + 1)]
 
 
 @pytest.mark.parametrize("name,nr", FAELLE)
-async def test_erzeugter_test_besteht(name, nr, tmp_path, broker, skript, ohne, monkeypatch):
+async def test_erzeugter_test_besteht(name: str, nr: int, tmp_path: Path, broker: Broker,
+                                       skript: Callable[[str], dict[str, Any]], ohne: Callable[..., None],
+                                       monkeypatch: pytest.MonkeyPatch) -> None:
     x = erzeuge(plan(name))
     (tmp_path / x["datei"]).write_text(x["skript"], "utf-8")
     monkeypatch.setattr(conftest, "REGELN", tmp_path)
@@ -86,7 +92,7 @@ Einfach()
 '''
 
 
-def test_skript_ohne_typen_oeffnet_weiter_im_baukasten():
+def test_skript_ohne_typen_oeffnet_weiter_im_baukasten() -> None:
     """So hat der Baukasten geschrieben, bevor es Typen gab."""
     x = erzeuge(plan("einfach"))
     assert "def ausfuehren(self, wert: Wert = None) -> None:" in x["skript"]
@@ -94,7 +100,7 @@ def test_skript_ohne_typen_oeffnet_weiter_im_baukasten():
     assert lies_plan(alt, "einfach.py")["titel"] == "einfach"
 
 
-def test_von_hand_geaendert_oeffnet_nicht_im_baukasten():
+def test_von_hand_geaendert_oeffnet_nicht_im_baukasten() -> None:
     x = erzeuge(plan("einfach"))
     assert lies_plan(x["skript"], x["datei"])
     assert lies_plan(x["skript"].replace("licht/set\", \"ON", "licht/set\", \"OFF"), x["datei"]) is None
@@ -111,26 +117,26 @@ def test_von_hand_geaendert_oeffnet_nicht_im_baukasten():
     ({"bedingungen": [nachricht("x", vergleich="groesser", wert="5"), nachricht("x", vergleich="kleiner", wert="3")]},
      "widersprechen"),
 ])
-def test_unvollstaendige_plaene(aenderung, meldung):
+def test_unvollstaendige_plaene(aenderung: dict[str, Any], meldung: str) -> None:
     with pytest.raises(Meldung, match=re.escape(meldung)):
         erzeuge({**plan("einfach"), **aenderung})
 
 
-def test_dateiname():
+def test_dateiname() -> None:
     assert dateiname("Flur: Licht für Gäste!") == "flur_licht_fuer_gaeste"
     assert dateiname("3 Uhr") == "skript_3_uhr"
 
 
-def test_passt():
+def test_passt() -> None:
     assert passt("on", gleich="ON") and passt(True, gleich="true") and passt("21,5 °C", groesser=21)
     assert passt(1, gleich="1.0") and not passt("Text", groesser=0) and not passt("ON", ungleich="on")
 
 
-async def test_gespeicherte_nachrichten_loesen_nicht_aus(broker):
+async def test_gespeicherte_nachrichten_loesen_nicht_aus(broker: Broker) -> None:
     rufe = []
 
     class R(Regel):
-        def start(self):
+        def start(self) -> None:
             self.wenn("t", rufe.append, groesser=20, einmal=True)
             self.wenn("t", lambda w: rufe.append("jede"))
     R()
@@ -142,12 +148,12 @@ async def test_gespeicherte_nachrichten_loesen_nicht_aus(broker):
     assert sorted(map(str, rufe)) == ["30", "jede", "jede", "jede"]
 
 
-async def test_neuer_ausloeser_beginnt_von_vorn(broker):
+async def test_neuer_ausloeser_beginnt_von_vorn(broker: Broker) -> None:
     class R(Regel):
-        def start(self):
+        def start(self) -> None:
             self.wenn("t", self.los)
 
-        def los(self, wert):
+        def los(self, wert: int) -> None:
             self.nacheinander(lambda: self.sende("x", "ON"), 60, lambda: self.sende("x", "OFF"))
     R()
     await broker.empfange("t", "1")
@@ -159,7 +165,7 @@ async def test_neuer_ausloeser_beginnt_von_vorn(broker):
     assert broker.werte("x") == ["ON", "ON", "OFF"]
 
 
-async def test_bedingung_ohne_bekannten_wert(broker):
+async def test_bedingung_ohne_bekannten_wert(broker: Broker) -> None:
     r = Regel()
     assert not r.gilt("lampe", ungleich="ON")
     await broker.empfange("lampe", "OFF")

@@ -1,12 +1,14 @@
 """Ändert die YAML-Tabellen so, dass Kommentare und Reihenfolge erhalten bleiben."""
 import io
 import json
+from collections.abc import Collection
+from typing import Any
 
 from ruamel.yaml import YAML
 
 from haus import datenpunkte as dp
 from haus.tabellen import wandle
-from haus.wandeln import FeldFehlt
+from haus.wandeln import FeldFehlt, Wert
 
 TOPICS, DIENSTE = "skripte/tabellen/topics.yml", "skripte/tabellen/dienste.yml"
 DATENPUNKTE, SZENEN = "skripte/tabellen/datenpunkte.yml", "skripte/tabellen/szenen.yml"
@@ -20,18 +22,18 @@ LEER = {DATENPUNKTE: "# Was sich im Haus lesen und setzen lässt. Pflegen lässt
         SZENEN: "# Gespeicherte Szenen. Pflegen lassen sie sich unter Szenen.\nszenen: []\n"}
 
 
-def _yaml():
+def _yaml() -> YAML:
     y = YAML()
     y.preserve_quotes, y.width = True, 110
     y.indent(mapping=2, sequence=4, offset=2)
     return y
 
 
-def lies(text):
+def lies(text: str | None) -> Any:
     return YAML(typ="safe").load(text or "") or {}
 
 
-def setze(text, liste, eintrag, alt=None):
+def setze(text: str | None, liste: str, eintrag: dict[str, Any] | None, alt: Any = None) -> str:
     """Fügt einen Eintrag hinzu, ersetzt den mit dem Schlüssel alt oder löscht ihn (eintrag=None)."""
     y, schluessel = _yaml(), SCHLUESSEL[liste]
     daten = y.load(text or "") or y.load("{}")
@@ -56,26 +58,29 @@ def setze(text, liste, eintrag, alt=None):
     return _text(y, daten)
 
 
-def _text(y, daten):
+def _text(y: YAML, daten: Any) -> str:
     aus = io.StringIO()
     y.dump(daten, aus)
     return aus.getvalue()
 
 
-def wie_habapp(roh):
+def wie_habapp(roh: Any) -> Wert:
     """Dieselbe Umwandlung wie in den Skripten: JSON, Zahl oder Text"""
     from aiomqtt import Message
     from HABApp.mqtt.mqtt_payload import get_msg_payload
-    return get_msg_payload(Message("t", roh if isinstance(roh, bytes) else str(roh).encode(), 0, False, 0, None))[1]
+    wert: Wert = get_msg_payload(Message("t", roh if isinstance(roh, bytes) else str(roh).encode(), 0, False, 0, None))[1]
+    return wert
 
 
 class Punktwerte:
     """Behält zu jedem Datenpunkt den letzten guten Wert, denn nicht jede Nachricht enthält jedes Feld."""
 
-    def __init__(self):
-        self.punkte, self.werte, self._nach_topic = {}, {}, {}
+    def __init__(self) -> None:
+        self.punkte: dp.Punkte = {}
+        self.werte: dict[str, tuple[Any, float]] = {}      # {Name: (Wert, Zeit)}
+        self._nach_topic: dict[str, list[dp.Eintrag]] = {}
 
-    def setze(self, punkte, bisher):
+    def setze(self, punkte: dict[str, dict[str, Any]], bisher: list[tuple[float, str, bytes]]) -> None:
         """punkte: {Name: Eintrag}, bisher: [(Zeit, Topic, Bytes)] für neue Datenpunkte"""
         neu = {n for n, e in punkte.items() if self.punkte.get(n) != e}
         self.werte = {n: w for n, w in self.werte.items() if n in punkte and n not in neu}
@@ -86,7 +91,7 @@ class Punktwerte:
         for zeit, topic, roh in sorted(b for b in bisher if b[1] in self._nach_topic):
             self.nimm(topic, roh, zeit, neu)
 
-    def nimm(self, topic, roh, zeit, nur=None):
+    def nimm(self, topic: str, roh: bytes, zeit: float, nur: Collection[str] | None = None) -> None:
         if not (betroffen := [e for e in self._nach_topic.get(topic, ()) if nur is None or e["name"] in nur]):
             return
         try:
@@ -98,7 +103,7 @@ class Punktwerte:
                 self.werte[e["name"]] = gelesen, zeit
 
 
-def vorschau(eintrag, roh):
+def vorschau(eintrag: dict[str, Any], roh: Any) -> dict[str, Any]:
     """Was macht dieser Eintrag aus der Nachricht?"""
     wert = wie_habapp(roh)
     try:
@@ -109,7 +114,7 @@ def vorschau(eintrag, roh):
         return {"ok": False, "fehler": str(fehler)}
 
 
-def felder(roh):
+def felder(roh: str | bytes) -> list[dict[str, Any]]:
     """Alle Einzelwerte einer JSON-Nachricht: [{'feld': 'AM2301.Temperature', 'wert': 21.5}, ...]"""
     try:
         return flach(json.loads(roh))
@@ -117,10 +122,10 @@ def felder(roh):
         return []
 
 
-def flach(daten):
-    gefunden = []
+def flach(daten: Any) -> list[dict[str, Any]]:
+    gefunden: list[dict[str, Any]] = []
 
-    def geh(wert, pfad):
+    def geh(wert: Any, pfad: list[str]) -> None:
         if isinstance(wert, dict):
             for name, w in wert.items():
                 geh(w, [*pfad, str(name)])

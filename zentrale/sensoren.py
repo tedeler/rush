@@ -2,15 +2,17 @@
 import json
 import re
 
-from zentrale.mqtt import BASIS
+from zentrale.ablage import Einstellbar
+from zentrale.mqtt import BASIS, Beobachter
 
 
 class Sensoren:
-    def __init__(self, beobachter, einstellungen):
+    def __init__(self, beobachter: Beobachter, einstellungen: Einstellbar) -> None:
         self.beobachter, self.einstellungen = beobachter, einstellungen
-        self._gemeldet, self._verbindung = {}, None
+        self._gemeldet: dict[str, str | None] = {}
+        self._verbindung: float | None = None
 
-    async def zeige(self, staende):
+    async def zeige(self, staende: dict[str, tuple[str, str]]) -> None:
         """staende: {Pfad: (Name, Zustand)}. Geschickt wird nur, was sich geändert hat, nach einer Trennung alles."""
         b = self.beobachter
         if not b.verbunden or self.einstellungen["mqtt"]["nur_lesen"]:

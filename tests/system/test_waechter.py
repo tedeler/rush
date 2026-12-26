@@ -4,9 +4,11 @@ import json
 import os
 import socket
 import sys
+from collections.abc import Sequence
 from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -24,18 +26,19 @@ TABELLE = """gruppen:
 
 
 @pytest.fixture
-def w(monkeypatch):
+def w(monkeypatch: pytest.MonkeyPatch) -> Any:       # Waechter mit Zusätzen: warte, zeilen, gesendet ...
+    w: Any
     zeit = SimpleNamespace(jetzt=1000.0)
     gesendet, rufe_ = [], []
 
-    async def sende(topic, text, behalten=False):
+    async def sende(topic: str, text: str, behalten: bool = False) -> None:
         gesendet.append((topic, text))
 
-    async def ruf(n, methode="GET"):
+    async def ruf(n: dict[str, bool], methode: str = "GET") -> str | None:
         rufe_.append(zeit.jetzt)
         return w.antwort
 
-    async def lies():
+    async def lies() -> str:
         return TABELLE
     monkeypatch.setattr(waechter, "rufe", ruf)
     b = SimpleNamespace(gruppen={}, verbunden=True, verbunden_seit=1000.0, sende=sende, beobachte=lambda f: None)
@@ -44,7 +47,7 @@ def w(monkeypatch):
     w.zeilen = []
     w.gesendet, w.rufe, w.antwort, w.b, w.e = gesendet, rufe_, None, b, e
 
-    async def warte(sekunden, lebt=()):
+    async def warte(sekunden: int, lebt: Sequence[str] = ()) -> None:
         for _ in range(int(sekunden // 5)):
             zeit.jetzt += 5
             for topic in lebt:
@@ -54,11 +57,11 @@ def w(monkeypatch):
     return w
 
 
-def werte(w, name):
+def werte(w: Any, name: str) -> list[str]:
     return [t for topic, t in w.gesendet if topic == f"haus/ueberwachung/gruppe/{name}"]
 
 
-async def test_funkstille_startet_den_broker_neu(w):
+async def test_funkstille_startet_den_broker_neu(w: Any) -> None:
     await w.warte(120, ["shelly/#", "zaehler/#"])
     assert werte(w, "shelly") == ["ok"] and w.rufe == []
     await w.warte(60)
@@ -72,12 +75,12 @@ async def test_funkstille_startet_den_broker_neu(w):
     assert werte(w, "shelly") == ["ok", "gestört", "ok"] and w.neustart["pause"] == PAUSE
 
 
-async def test_gruppe_ohne_neustart_meldet_nur(w):
+async def test_gruppe_ohne_neustart_meldet_nur(w: Any) -> None:
     await w.warte(3700, ["shelly/#"])
     assert werte(w, "zaehler") == ["gestört"] and w.rufe == []
 
 
-async def test_broker_weg(w):
+async def test_broker_weg(w: Any) -> None:
     w.b.verbunden = False
     await w.warte(60)
     assert w.rufe == []
@@ -85,7 +88,7 @@ async def test_broker_weg(w):
     assert len(w.rufe) == 1
 
 
-async def test_nach_dem_neustart_zaehlt_die_zeit_neu(w):
+async def test_nach_dem_neustart_zaehlt_die_zeit_neu(w: Any) -> None:
     await w.warte(65)
     assert len(w.rufe) == 1
     w.b.verbunden_seit = 1065.0
@@ -95,8 +98,8 @@ async def test_nach_dem_neustart_zaehlt_die_zeit_neu(w):
     assert w.grund(1125.0) is None
 
 
-async def test_topic_bleibt_trotz_neustart_aus(w):
-    def fehler():
+async def test_topic_bleibt_trotz_neustart_aus(w: Any) -> None:
+    def fehler() -> list[tuple[str, str]]:
         return [(text, problem) for stufe, _, text, problem in w.zeilen if stufe == "ERROR"]
     await w.warte(65, ["zaehler/#"])
     assert len(w.rufe) == 1
@@ -110,7 +113,7 @@ async def test_topic_bleibt_trotz_neustart_aus(w):
     assert w.zeilen[-1][0] == "INFO" and w.zeilen[-1][-1] == "gruppe/shelly"
 
 
-async def test_broker_bleibt_trotz_neustart_weg(w):
+async def test_broker_bleibt_trotz_neustart_weg(w: Any) -> None:
     w.b.verbunden = False
     await w.warte(150)
     assert len(w.rufe) == 1 and not [x for x in w.zeilen if x[0] == "ERROR"]
@@ -118,7 +121,7 @@ async def test_broker_bleibt_trotz_neustart_weg(w):
     assert [x[2:] for x in w.zeilen if x[0] == "ERROR"] == [("Auch nach dem Neustart keine Verbindung zum Broker", "broker")]
 
 
-async def test_nur_zuhoeren_und_abgeschaltet(w):
+async def test_nur_zuhoeren_und_abgeschaltet(w: Any) -> None:
     w.e["mqtt"]["nur_lesen"] = True
     await w.warte(200)
     w.e["mqtt"]["nur_lesen"], w.e["neustart"]["an"] = False, False
@@ -126,7 +129,7 @@ async def test_nur_zuhoeren_und_abgeschaltet(w):
     assert w.rufe == [] and w.stand["shelly"]["zustand"] == "gestört"
 
 
-async def test_fehlgeschlagener_neustart_wird_wiederholt(w):
+async def test_fehlgeschlagener_neustart_wird_wiederholt(w: Any) -> None:
     w.antwort = "Der Helfer antwortet nicht"
     await w.warte(130)
     assert len(w.rufe) == 2 and w.neustart["letzter"] is None
@@ -138,17 +141,17 @@ async def test_fehlgeschlagener_neustart_wird_wiederholt(w):
     ("{name: a b, topic: 'a', stumm_nach: 5}", "Name nur"),
     ("{name: a, topic: 'a', stumm_nach: 5, neustart: ja}", "true oder false"),
 ])
-def test_tabelle(tmp_path, gruppe, meldung):
+def test_tabelle(tmp_path: Path, gruppe: str, meldung: str) -> None:
     (tmp_path / "d.yml").write_text(f"gruppen: [{gruppe}]", "utf-8")
     with pytest.raises(tabellen.TabellenFehler, match=meldung):
         tabellen.dienste(tmp_path / "d.yml")
 
 
-async def test_helfer(tmp_path):
+async def test_helfer(tmp_path: Path) -> None:
     """Echter Helfer, nachgestellte Docker-Schnittstelle."""
     anfragen = []
 
-    async def docker(leser, schreiber):
+    async def docker(leser: asyncio.StreamReader, schreiber: asyncio.StreamWriter) -> None:
         anfragen.append((await leser.readuntil(b"\r\n\r\n")).split(b"\r\n")[0].decode())
         text = json.dumps({"State": {"Running": True}}).encode() if anfragen[-1].startswith("GET") else b""
         code = "200 OK" if text else "204 No Content"
@@ -164,6 +167,7 @@ async def test_helfer(tmp_path):
             "DOCKER_SOCKET": str(tmp_path / "d.sock")})
         try:
             n = {"url": f"http://127.0.0.1:{port}", "schluessel": "k" * 32}
+            grund: str | None = "noch nicht gefragt"
             for _ in range(50):
                 if (grund := await rufe(n)) is None:
                     break
@@ -182,7 +186,7 @@ async def test_helfer(tmp_path):
 @pytest.mark.parametrize("suche, treffer", [
     ("shelly/status/#", ["shelly/status/a"]), ("+/status/a", ["shelly/status/a"]), ("#", None),
     ("status 21", ["shelly/status/a"]), ("tele/bad", ["tele/bad/SENSOR"]), ("tele/#/x", [])])
-async def test_live_filter(suche, treffer):
+async def test_live_filter(suche: str, treffer: list[str] | None) -> None:
     e = {"mqtt": {"host": "", "nur_lesen": False}}
     b = Beobachter(SimpleNamespace(dazu=lambda *a, **k: None), e)
     for nr, (topic, roh) in enumerate([("shelly/status/a", b"21"), ("tele/bad/SENSOR", b"5")], 1):
@@ -191,10 +195,10 @@ async def test_live_filter(suche, treffer):
     assert gefunden == (["shelly/status/a", "tele/bad/SENSOR"] if treffer is None else treffer)
 
 
-def test_alarme_zaehlen_nur_wechsel(tmp_path):
+def test_alarme_zaehlen_nur_wechsel(tmp_path: Path) -> None:
     zeit = SimpleNamespace(jetzt=1e9)
 
-    def neu():
+    def neu() -> Alarme:
         return Alarme(tmp_path / "alarme.json", lambda *a: pytest.fail(str(a)), lambda: zeit.jetzt)
 
     a = neu()
@@ -218,10 +222,10 @@ def test_alarme_zaehlen_nur_wechsel(tmp_path):
     assert a.stand("dienst/gitea")["anzahl"] == 0
 
 
-def test_alarme_zuruecksetzen(tmp_path):
+def test_alarme_zuruecksetzen(tmp_path: Path) -> None:
     zeit = SimpleNamespace(jetzt=1e9)
 
-    def neu():
+    def neu() -> Alarme:
         return Alarme(tmp_path / "alarme.json", lambda *a: pytest.fail(str(a)), lambda: zeit.jetzt)
     a = neu()
     assert a.zurueckgesetzt is None
@@ -240,7 +244,7 @@ def test_alarme_zuruecksetzen(tmp_path):
     assert a.stand("dienst/dauert")["anzahl"] == 1 and a.stand("dienst/vorbei")["anzahl"] == 1
 
 
-async def test_gruppen_melden_alarme(w, tmp_path):
+async def test_gruppen_melden_alarme(w: Any, tmp_path: Path) -> None:
     w.alarme = Alarme(tmp_path / "alarme.json", lambda *a: None)
     await w.warte(70)
     await w.warte(10, ["shelly/#"])

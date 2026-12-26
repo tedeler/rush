@@ -5,10 +5,12 @@ dazu jedes Topic, zu dem es auch eines mit /set am Ende gibt, und die Paare stat
 """
 import json
 import re
+from collections.abc import Collection, Iterable, Sequence
+from typing import Any
 
 from haus import datenpunkte as dp
 from haus.tabellen import EIGENE, MUSTERFELDER, NUR_LESEN
-from haus.wandeln import AN, AUS, FeldFehlt, feld_lesen
+from haus.wandeln import AN, AUS, FeldFehlt, feld_lesen, zahl
 
 KURZ = {
     "stat_t": "state_topic", "cmd_t": "command_topic", "val_tpl": "value_template", "stat_val_tpl": "state_value_template",
@@ -30,13 +32,13 @@ GARAGE = {"garage", "gate", "door"}
 KEIN_SCHLOSS = "Hier lässt sich nicht erkennen, ob es ein Schloss oder eine Alarmanlage ist. Ist es harmlos, „Heikel“ ausschalten."
 
 
-def kennung(text):
+def kennung(text: str) -> str:
     text = text.lower().translate(str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"}))
     text = re.sub(r"[^a-z0-9]+", "_", text).strip("_")
     return (text if text[:1].isalpha() else f"punkt_{text}")[:56].strip("_")
 
 
-def _json(roh):
+def _json(roh: str) -> dict[str, Any] | None:
     try:
         daten = json.loads(roh)
     except (ValueError, TypeError, RecursionError):
@@ -44,7 +46,7 @@ def _json(roh):
     return daten if isinstance(daten, dict) else None
 
 
-def _feld(vorlage):
+def _feld(vorlage: str | None) -> tuple[bool, str | None]:
     """(geht, Feld) aus einer Vorlage von Home Assistant. Was sich nicht sicher deuten lässt, wird kein Vorschlag."""
     if not vorlage or not isinstance(vorlage, str) or WERT.fullmatch(vorlage.strip()):
         return not vorlage or isinstance(vorlage, str), None
@@ -53,7 +55,7 @@ def _feld(vorlage):
     return True, ".".join(a or b or c or d for a, b, c, d in re.findall(r"\.(\w+)|\['([^']+)'\]|\[\"([^\"]+)\"\]|\[(\d+)\]", fund[1]))
 
 
-def _senden(vorlage):
+def _senden(vorlage: str | None) -> tuple[bool, str | None]:
     """(geht, Vorlage mit {wert})"""
     if not vorlage:
         return True, None
@@ -61,15 +63,15 @@ def _senden(vorlage):
     return "{wert}" in text and "{{" not in text and "{%" not in text, None if text == "{wert}" else text
 
 
-def _ohne_leeres(**e):
+def _ohne_leeres(**e: Any) -> dict[str, Any]:
     return {k: v for k, v in e.items() if v not in (None, "")}
 
 
-def _art(wert):
+def _art(wert: Any) -> str | None:
     if isinstance(wert, bool) or str(wert).strip().lower() in (AN | AUS) - {"0", "1"}:
         return "schalter"
     try:
-        dp.zahl(wert)
+        zahl(wert)
         return "zahl"
     except ValueError:
         return "text"
@@ -78,15 +80,16 @@ def _art(wert):
 class _Liste:
     """Sammelt Vorschläge. Was es schon gibt oder RUSH nicht setzen darf, fällt heraus."""
 
-    def __init__(self, vorhanden):
-        self.liste, self.namen = [], set(vorhanden)
+    def __init__(self, vorhanden: dict[str, dict[str, Any]]) -> None:
+        self.liste: list[dict[str, Any]] = []
+        self.namen = set(vorhanden)
         self.belegt = {self._schluessel(e): n for n, e in vorhanden.items()}
 
     @staticmethod
-    def _schluessel(e):
+    def _schluessel(e: dict[str, Any]) -> tuple[str, str | None, str | None]:
         return e["lesen"], e.get("feld"), e.get("setzen")
 
-    def dazu(self, quelle, titel, hinweis=None, **e):
+    def dazu(self, quelle: str, titel: str, hinweis: str | None = None, **e: Any) -> str | None:
         """Gibt den Namen zurück, auch den eines schon vorhandenen Datenpunkts. None, wenn sich nichts daraus machen lässt."""
         e = _ohne_leeres(**e)
         for topic in ("lesen", "setzen", "ersatz"):
@@ -115,7 +118,7 @@ class _Liste:
 
 # ---- Home Assistant Discovery ----
 
-def _lang(daten):
+def _lang(daten: dict[str, Any]) -> dict[str, Any]:
     aus = {KURZ.get(k, k): v for k, v in daten.items()}
     basis = aus.pop("~", None)
     if isinstance(basis, str):
@@ -125,19 +128,21 @@ def _lang(daten):
     return aus
 
 
-def _ha(liste, art, c):
+def _ha(liste: _Liste, art: str | None, c: dict[str, Any]) -> None:
     if c.get("entity_category") or c.get("enabled_by_default") is False:
         return
-    geraet = c.get("device") if isinstance(c.get("device"), dict) else {}
+    geraet: dict[str, Any] = c["device"] if isinstance(c.get("device"), dict) else {}
     titel = " ".join(dict.fromkeys(str(t) for t in (geraet.get("name"), c.get("name")) if t)) or str(c.get("object_id") or art)
 
-    def punkt(zusatz, lesen, vorlage, setzen=None, senden=None, roh=None, **mehr):
+    def punkt(zusatz: str, lesen: Any, vorlage: str | None, setzen: Any = None, senden: str | None = None,
+              roh: str | None = None, **mehr: Any) -> str | None:
         geht_lesen, feld = _feld(vorlage)
         geht_senden, fertig = (True, roh) if roh else _senden(senden)
         if lesen and geht_lesen and geht_senden:
             return liste.dazu("Home Assistant Discovery", titel + zusatz, lesen=lesen, feld=feld, setzen=setzen, vorlage=fertig, **mehr)
+        return None
 
-    def schalter(**mehr):
+    def schalter(**mehr: Any) -> str | None:
         an, aus = c.get("payload_on", "ON"), c.get("payload_off", "OFF")
         return punkt("", c.get("state_topic"), c.get("value_template") or c.get("state_value_template"), c["command_topic"],
                      typ="schalter", **_abweichend(an, aus, c.get("state_on"), c.get("state_off")), **mehr)
@@ -183,7 +188,7 @@ def _ha(liste, art, c):
               **_abweichend(None, None, c.get("payload_on"), c.get("payload_off")))
 
 
-def _abweichend(an, aus, meldet_an, meldet_aus):
+def _abweichend(an: Any, aus: Any, meldet_an: Any, meldet_aus: Any) -> dict[str, Any]:
     """Nur nennen, was RUSH nicht ohnehin so senden und verstehen würde."""
     e = {"an": None if an in ("ON", None) else als(an), "aus": None if aus in ("OFF", None) else als(aus)}
     e["meldet_an"] = als(meldet_an) if meldet_an is not None and str(meldet_an).lower() not in AN else None
@@ -191,12 +196,12 @@ def _abweichend(an, aus, meldet_an, meldet_aus):
     return e
 
 
-def als(wert):
+def als(wert: Any) -> str | int | float:
     """true aus JSON geht als true hinaus, nicht als True"""
     return str(wert).lower() if isinstance(wert, bool) else wert if isinstance(wert, (int, float, str)) else str(wert)
 
 
-def _discovery(liste, topic, roh, _):
+def _discovery(liste: _Liste, topic: str, roh: str, _: dict[str, str]) -> None:
     if not (fund := HA.fullmatch(topic)) or not (daten := _json(roh)):
         return
     c = _lang(daten)
@@ -209,19 +214,20 @@ def _discovery(liste, topic, roh, _):
 
 # ---- Homie ----
 
-def _homie_punkt(liste, topic, titel, art, format_, einheit, setzbar):
-    mehr, typ = {}, {"boolean": "schalter", "integer": "zahl", "float": "zahl", "percent": "zahl", "enum": "text",
+def _homie_punkt(liste: _Liste, topic: str, titel: str, art: str, format_: str | None, einheit: str | None, setzbar: bool | None) -> None:
+    mehr: dict[str, Any] = {}
+    typ = {"boolean": "schalter", "integer": "zahl", "float": "zahl", "percent": "zahl", "enum": "text",
                      "string": "text"}.get(art)
     if not typ:
         return
     if typ == "schalter" and setzbar:
         mehr = {"an": "true", "aus": "false"}
     if typ == "zahl" and (fund := re.match(r"(-?[\d.]+)?:(-?[\d.]+)?", str(format_ or ""))):
-        mehr = {k: dp.zahl(w) for k, w in (("min", fund[1]), ("max", fund[2])) if w}
+        mehr = {k: zahl(w) for k, w in (("min", fund[1]), ("max", fund[2])) if w}
     liste.dazu("Homie", titel, lesen=topic, setzen=f"{topic}/set" if setzbar else None, typ=typ, einheit=einheit, **mehr)
 
 
-def _homie(liste, topic, roh, topics):
+def _homie(liste: _Liste, topic: str, roh: str, topics: dict[str, str]) -> None:
     if topic.endswith("/$datatype"):
         basis = topic.removesuffix("/$datatype")
         geraet = basis.rsplit("/", 2)[0]
@@ -238,7 +244,7 @@ def _homie(liste, topic, roh, topics):
 
 # ---- Eigene Übersetzungen und bekannte Geräte ----
 
-def _uebersetzungen(liste, werte, befehle):
+def _uebersetzungen(liste: _Liste, werte: Sequence[dict[str, Any]], befehle: Sequence[dict[str, Any]]) -> None:
     setzbar = {b["von"].removesuffix("/set"): b for b in befehle}
     for w in werte:
         if b := setzbar.get(w["nach"]):
@@ -248,7 +254,7 @@ def _uebersetzungen(liste, werte, befehle):
                        typ=w["typ"], **grenzen)
 
 
-def _ccu_jack(liste, topic, roh, _):
+def _ccu_jack(liste: _Liste, topic: str, roh: str, _: dict[str, str]) -> None:
     if not (fund := re.fullmatch(r"(device|virtdev|sysvar)/status/(.+)", topic)) or not (daten := _json(roh)) or "v" not in daten:
         return
     ziel, letzter, wert = f"{fund[1]}/set/{fund[2]}", fund[2].split("/")[-1], daten["v"]
@@ -269,7 +275,7 @@ def _ccu_jack(liste, topic, roh, _):
         liste.dazu("CCU-Jack", name, **gemein, typ="zahl", min=4.5, max=30.5, toleranz=0.25, einheit="°C")
 
 
-def _shelly(liste, topic, roh, _):
+def _shelly(liste: _Liste, topic: str, roh: str, _: dict[str, str]) -> None:
     if fund := re.fullmatch(r"(.+)/status/((switch|light|cover):\d+)", topic):
         daten, titel, ziel = _json(roh) or {}, re.sub("[/:]", " ", f"{fund[1]} {fund[2]}"), f"{fund[1]}/command/{fund[2]}"
         hinweis = "Am Shelly muss „MQTT Control“ eingeschaltet sein."
@@ -287,7 +293,7 @@ def _shelly(liste, topic, roh, _):
                    an="on", aus="off", geraeteart="licht" if fund[1] == "light" else None)
 
 
-def _tasmota(liste, topic, roh, _):
+def _tasmota(liste: _Liste, topic: str, roh: str, _: dict[str, str]) -> None:
     if (fund := re.fullmatch(r"tele/(.+)/SENSOR", topic)) and (daten := _json(roh)):
         for k in [k for k, w in daten.items() if re.fullmatch(r"Shutter\d+", k) and "Position" in w]:
             liste.dazu("Tasmota", f"{fund[1]} Rollladen {k.removeprefix('Shutter')}", lesen=f"stat/{fund[1]}/RESULT", feld=f"{k}.Position",
@@ -305,7 +311,7 @@ def _tasmota(liste, topic, roh, _):
                    setzen=f"cmnd/{geraet}/Dimmer", typ="zahl", min=0, max=100, toleranz=1, einheit="%", gehoert_zu=namen[0])
 
 
-def _muster(liste, topics, muster):
+def _muster(liste: _Liste, topics: dict[str, str], muster: Sequence[dict[str, Any]]) -> None:
     """Regeln aus der Oberfläche. Sie gehen vor, denn da hat jemand gesagt, was die Topics bedeuten."""
     for m in muster:
         ausdruck, rest = re.compile(m["lesen"]), {k: v for k, v in m.items() if k not in ("name", "lesen", "setzen", "titel")}
@@ -315,10 +321,10 @@ def _muster(liste, topics, muster):
                 liste.dazu(f"Regel {m['name']}", titel, lesen=topic, setzen=fund.expand(m["setzen"]), **rest)
 
 
-def _skripte(liste, erkannt):
+def _skripte(liste: _Liste, erkannt: dict[str, list[dict[str, Any]]]) -> None:
     """Was Skripte mit erkenne() gefunden haben. gehoert_zu nennt dort einen Titel, hier den Namen."""
     for skript, geraete in erkannt.items():
-        namen = {}
+        namen: dict[str, str | None] = {}
         for e in sorted(geraete, key=lambda e: "gehoert_zu" in e):
             mehr = {k: v for k, v in e.items() if k not in ("titel", "gehoert_zu")}
             if "gehoert_zu" in e:
@@ -329,7 +335,7 @@ def _skripte(liste, erkannt):
                 namen[e["titel"]] = name
 
 
-def _mit_set(liste, topics, benutzt):
+def _mit_set(liste: _Liste, topics: dict[str, str], benutzt: Collection[str | None]) -> None:
     """X und X/set oder X/state und X/set: Das Muster ist verbreitet, aber der Inhalt ist geraten."""
     for topic, roh in topics.items():
         roh = roh.removeprefix(dp.UNTERWEGS)
@@ -349,7 +355,8 @@ def _mit_set(liste, topics, benutzt):
             liste.dazu("Topic mit /set", basis.strip("/").replace("/", " "), hinweis, lesen=topic, setzen=ziel, typ=typ, **mehr)
 
 
-def finde(topics, vorhanden, werte=(), befehle=(), muster=(), erkannt=None):
+def finde(topics: dict[str, str], vorhanden: dp.Punkte, werte: Sequence[dict[str, Any]] = (), befehle: Sequence[dict[str, Any]] = (),
+          muster: Sequence[dict[str, Any]] = (), erkannt: dict[str, list[dict[str, Any]]] | None = None) -> list[dict[str, Any]]:
     """topics: {Topic: Text der letzten Nachricht}, vorhanden: {Name: Datenpunkt}. [{eintrag, quelle, hinweis, geraeteart}]"""
     liste = _Liste(vorhanden)
     _skripte(liste, erkannt or {})
@@ -365,13 +372,13 @@ def finde(topics, vorhanden, werte=(), befehle=(), muster=(), erkannt=None):
     return _mit_art(liste, vorhanden)
 
 
-def nur_muster(topics, vorhanden, muster):
+def nur_muster(topics: dict[str, str], vorhanden: dict[str, dict[str, Any]], muster: dict[str, Any]) -> list[dict[str, Any]]:
     liste = _Liste(vorhanden)
     _muster(liste, topics, [muster])
     return _mit_art(liste, vorhanden)
 
 
-def _mit_art(liste, vorhanden):
+def _mit_art(liste: _Liste, vorhanden: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     """Was nur geraten ist, steht nicht im Eintrag, sondern daneben."""
     alle = {**vorhanden, **{v["eintrag"]["name"]: v["eintrag"] for v in liste.liste}}
     for v in liste.liste:
@@ -385,7 +392,7 @@ NEBENBEI = re.compile(r"(time|timestamp|ts|last_seen|zeit|datum|date|uptime|link
 VORSILBE = re.compile(r"[^\W\d_]{2,}[_-]")      # LMP_ in LMP_Flur
 
 
-def _bestes_feld(daten):
+def _bestes_feld(daten: dict[str, Any]) -> tuple[str, Any] | None:
     """(Feld, Wert), am liebsten etwas zum Schalten, dann eine Zahl"""
     alle = [(k, w) for k, w in daten.items() if isinstance(w, (bool, int, float, str)) and w != "" and not NEBENBEI.fullmatch(k)
             and "." not in k]
@@ -395,7 +402,7 @@ def _bestes_feld(daten):
     return None
 
 
-def _ziel(topic, typ, topics):
+def _ziel(topic: str, typ: str | None, topics: dict[str, str]) -> tuple[str | None, bool]:
     """(Topic zum Setzen, ob es schon zu sehen war). Notfalls so, wie es ein Nachbar macht."""
     basis = topic.removesuffix("/state")
     enden = ("/setLevel", "/set") if typ == "zahl" else ("/set",)
@@ -421,7 +428,7 @@ def _ziel(topic, typ, topics):
     return None, False
 
 
-def _geraten(liste, topic, topics):
+def _geraten(liste: _Liste, topic: str, topics: dict[str, str]) -> None:
     """Für ein Topic, das keiner der bekannten Arten entspricht"""
     roh = topics[topic].removeprefix(dp.UNTERWEGS)
     daten, feld, wert = _json(roh), None, roh
@@ -431,7 +438,8 @@ def _geraten(liste, topic, topics):
         feld, wert = fund
     elif roh == "" or roh.lstrip().startswith("["):
         return
-    typ, klein, mehr = _art(wert), str(als(wert)), {}
+    typ, klein = _art(wert), str(als(wert))
+    mehr: dict[str, Any] = {}
     setzen, gesehen = _ziel(topic, typ, topics)
     if typ == "schalter" and klein in ("true", "false", "on", "off"):
         mehr = {"an": "true", "aus": "false"} if klein in ("true", "false") else {"an": "on", "aus": "off"}
@@ -448,11 +456,11 @@ def _geraten(liste, topic, topics):
                typ=typ, **mehr)
 
 
-def _ausdruck(text):
+def _ausdruck(text: str) -> str:
     return re.sub(r"([.^$*+?{}\[\]\\|()])", r"\\\1", text)
 
 
-def regel_aus(v, topics, muster=()):
+def regel_aus(v: dict[str, Any], topics: dict[str, str], muster: Sequence[dict[str, Any]] = ()) -> dict[str, Any] | None:
     """Eine Regel für alle Geräte, deren Topics so aussehen wie die dieses Vorschlags, oder None.
 
     Welcher Teil des Pfads das Gerät nennt, zeigt sich daran, bei welchem es die meisten ähnlichen Topics gibt."""
@@ -475,7 +483,8 @@ def regel_aus(v, topics, muster=()):
     fest = [_ausdruck(t) for t in teile]
     fest[i] = f"({_ausdruck(vorsilbe)}[^/]+)"
     regel = {k: w for k, w in e.items() if k in MUSTERFELDER and k != "titel"}
-    name = basis = {"rollladen": "rolllaeden", "licht": "lampen"}.get(v.get("geraeteart")) or kennung(vorsilbe or teile[0] or teile[1])
+    name = basis = {"rollladen": "rolllaeden", "licht": "lampen"}.get(v.get("geraeteart") or "") or \
+        kennung(vorsilbe or teile[0] or teile[1])
     nr = 1
     while name in {m["name"] for m in muster}:
         nr += 1
@@ -488,9 +497,11 @@ def regel_aus(v, topics, muster=()):
     return {"name": name, "lesen": "/".join(fest), "typ": e["typ"], **regel}
 
 
-def aus_topic(topic, topics, vorhanden, werte=(), befehle=(), muster=(), erkannt=None):
+def aus_topic(topic: str, topics: dict[str, str], vorhanden: dp.Punkte, werte: Sequence[dict[str, Any]] = (),
+              befehle: Sequence[dict[str, Any]] = (), muster: Sequence[dict[str, Any]] = (),
+              erkannt: dict[str, list[dict[str, Any]]] | None = None) -> tuple[str | None, list[dict[str, Any]]]:
     """(Name eines schon bestätigten Datenpunkts oder None, neue Vorschläge) zu einem Topic, egal ob es meldet oder setzt"""
-    def gehoert(e):
+    def gehoert(e: dict[str, Any]) -> bool:
         return topic in (e["lesen"], e.get("ersatz"), e.get("setzen"))
     neu = [v for v in finde(topics, vorhanden, werte, befehle, muster, erkannt) if gehoert(v["eintrag"])]
     da = next((n for n, e in vorhanden.items() if gehoert(e)), None)
@@ -499,7 +510,7 @@ def aus_topic(topic, topics, vorhanden, werte=(), befehle=(), muster=(), erkannt
     liste = _Liste(vorhanden)
     if topic.endswith(("/set", "/setLevel")):
         basis = topic.rsplit("/", 1)[0]
-        topic = next((t for t in (basis, f"{basis}/state") if t in topics), None)
+        topic = next((t for t in (basis, f"{basis}/state") if t in topics), "")
     if topic in topics:
         _geraten(liste, topic, topics)
     return None, _mit_art(liste, vorhanden)
@@ -507,12 +518,12 @@ def aus_topic(topic, topics, vorhanden, werte=(), befehle=(), muster=(), erkannt
 
 # ---- Hilfe beim Schreiben einer Regel ----
 
-def _haeufigstes(werte):
+def _haeufigstes(werte: Iterable[Any]) -> Any:
     werte = [w for w in werte if w is not None]
     return max(dict.fromkeys(werte), key=werte.count) if werte else None
 
 
-def passend(m, topics):
+def passend(m: dict[str, Any], topics: dict[str, str]) -> dict[str, Any]:
     """Was bei den Treffern dieser Regel am Broker zu sehen ist, in den Feldern einer Regel: {typ, geraeteart, an, aus, setzen, ...}"""
     ausdruck, typen, arten, texte, ziele, zahlen = re.compile(m["lesen"]), [], [], set(), [], []
     for topic, roh in topics.items():
@@ -531,10 +542,10 @@ def passend(m, topics):
         typen.append(typ := _art(wert))
         texte.add(str(als(wert)))
         if typ == "zahl":
-            zahlen.append(dp.zahl(wert))
+            zahlen.append(zahl(wert))
         arten.append(dp.geraeteart({"name": topic, "lesen": topic, "setzen": topic, "typ": "zahl", "heikel": False}, {}))
         ziel, gesehen = _ziel(topic, typ, topics)
-        if gesehen and fund[1]:
+        if ziel and gesehen and fund[1]:
             ziele.append(ziel.replace("\\", "\\\\").replace(fund[1], r"\1", 1))
     if not (typ := _haeufigstes(typen)):
         return {}
@@ -551,9 +562,10 @@ def passend(m, topics):
     return aus
 
 
-def aehnliche(lesen, topics):
+def aehnliche(lesen: str, topics: dict[str, str]) -> list[str]:
     """Topics, die so anfangen wie der feste Teil des Ausdrucks. Hilft, wenn eine Regel nichts trifft."""
-    fest = re.match(r"(?:\\[^\w]|[^\\.^$*+?{}\[\]|()])*", lesen)[0].replace("\\", "")
+    fund = re.match(r"(?:\\[^\w]|[^\\.^$*+?{}\[\]|()])*", lesen)
+    fest = fund[0].replace("\\", "") if fund else ""
     while len(fest) > 1:
         if passt := sorted((t for t in topics if t.lower().startswith(fest.lower())), key=lambda t: t.endswith(("/set", "/setLevel"))):
             return passt
@@ -561,7 +573,7 @@ def aehnliche(lesen, topics):
     return []
 
 
-def zur_frage(lesen, frage, topics, anzahl=40):
+def zur_frage(lesen: str, frage: str, topics: dict[str, str], anzahl: int = 40) -> list[str]:
     """Die Topics, die eine KI kennen muss, um bei dieser Regel zu helfen"""
     worte = {w for w in re.findall(r"[^\W_]{3,}", frage.lower())}
     nah = {t: i for i, t in enumerate(aehnliche(lesen, topics))} if lesen else {}

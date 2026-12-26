@@ -1,7 +1,9 @@
 """KI-Hilfe: Es geht nichts Privates hinaus, und verschickt wird genau das Gezeigte."""
 import ast
 import json
+from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from aiohttp import web
@@ -39,19 +41,19 @@ Mustermannfenster()
 PRIVAT = ["mustermann", "erika", "gaestebad", "fenster", "schrank", "48.13", "minka", "katze", "klima", "raum", "temperatur", "offen"]
 
 
-class Einstellungen(dict):
+class Einstellungen(dict[str, Any]):
     @property
-    def daten(self):
+    def daten(self) -> "Einstellungen":
         return self
 
 
 @pytest.fixture
-def einstellungen():
+def einstellungen() -> Einstellungen:
     return Einstellungen(ki={"token": GEHEIM, "modell": "claude-opus-5-6"}, mqtt={"host": "broker.example.org", "nutzer": "max"},
                          git={"gitea": {"url": "https://git.example.org/a/b.git", "token": "geheimes-token"}})
 
 
-def test_nichts_privates_im_quelltext():
+def test_nichts_privates_im_quelltext() -> None:
     p = Platzhalter()
     sauber = p.code(SKRIPT)
     assert [w for w in PRIVAT if w in sauber.lower()] == []
@@ -60,7 +62,7 @@ def test_nichts_privates_im_quelltext():
     assert p.zurueck(sauber) == SKRIPT
 
 
-def test_vorlagen_kommen_unveraendert_zurueck():
+def test_vorlagen_kommen_unveraendert_zurueck() -> None:
     for datei in VORLAGEN.glob("*.py"):
         p, quelle = Platzhalter(), datei.read_text("utf-8")
         sauber = p.code(quelle)
@@ -68,7 +70,7 @@ def test_vorlagen_kommen_unveraendert_zurueck():
         assert ast.dump(ast.parse(p.zurueck(sauber))) == ast.dump(ast.parse(quelle)), datei.name
 
 
-def test_frage_ohne_bekannte_namen_und_topics():
+def test_frage_ohne_bekannte_namen_und_topics() -> None:
     p = Platzhalter()
     p.code(SKRIPT)
     frage = p.frage("Warum meldet melde_erika das Gaestebad nicht an haus/keller/pumpe/set?")
@@ -76,23 +78,24 @@ def test_frage_ohne_bekannte_namen_und_topics():
     assert p.zurueck(frage).endswith("an haus/keller/pumpe/set?")
 
 
-def test_unlesbares_geht_nicht_hinaus(einstellungen):
+def test_unlesbares_geht_nicht_hinaus(einstellungen: Einstellungen) -> None:
     for kaputt in ("def f(:\n", 'x = "offen', "x = (1,\n"):
         with pytest.raises(NichtLesbar):
             ki.Ki(einstellungen).vorschau(kaputt, "", "Was ist falsch?")
 
 
-def test_einstellungen_verschwinden_auch_aus_der_frage(einstellungen):
+def test_einstellungen_verschwinden_auch_aus_der_frage(einstellungen: Einstellungen) -> None:
     v = ki.Ki(einstellungen).vorschau("", "", f"Mein Broker broker.example.org mit {GEHEIM} und geheimes-token geht nicht")
     assert not any(g in v["gesendet"] for g in ("broker.example.org", GEHEIM, "geheimes-token"))
 
 
 @pytest.fixture
-async def anthropic(monkeypatch):
+async def anthropic(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[dict[str, Any]]:
     """Spricht wie die API von Anthropic, soweit RUSH sie braucht"""
-    pfad = {"anfragen": [], "status": 200, "stop": "end_turn", "antwort": {"erklaerung": "Gut.", "skript": None, "test": None}}
+    pfad: dict[str, Any] = {"anfragen": [], "status": 200, "stop": "end_turn",
+                            "antwort": {"erklaerung": "Gut.", "skript": None, "test": None}}
 
-    async def nachricht(anfrage):
+    async def nachricht(anfrage: web.Request) -> web.StreamResponse:
         pfad["anfragen"].append((dict(anfrage.headers), await anfrage.json()))
         if pfad["status"] != 200:
             return web.json_response({"type": "error", "error": {"type": "x", "message": "nein"}}, status=pfad["status"])
@@ -110,7 +113,7 @@ async def anthropic(monkeypatch):
             await strom.write(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n".encode())
         return strom
 
-    async def modell(anfrage):
+    async def modell(anfrage: web.Request) -> web.Response:
         if anfrage.headers["Authorization"] != f"Bearer {GEHEIM}":
             return web.json_response({"type": "error", "error": {"type": "authentication_error", "message": "x"}}, status=401)
         return web.json_response({"id": anfrage.match_info["id"], "type": "model", "display_name": "x",
@@ -126,7 +129,7 @@ async def anthropic(monkeypatch):
     await laeufer.cleanup()
 
 
-async def test_verschickt_wird_genau_die_vorschau(einstellungen, anthropic):
+async def test_verschickt_wird_genau_die_vorschau(einstellungen: Einstellungen, anthropic: dict[str, Any]) -> None:
     k = ki.Ki(einstellungen)
     v = k.vorschau(SKRIPT, "", "Nur nachts")
     assert anthropic["anfragen"] == []
@@ -142,7 +145,7 @@ async def test_verschickt_wird_genau_die_vorschau(einstellungen, anthropic):
 
 @pytest.mark.parametrize("status, stop, meldung", [
     (401, "", "Schlüssel nicht an"), (200, "refusal", "abgelehnt"), (200, "max_tokens", "zu lang"), (400, "", "Fehler 400")])
-async def test_fehler_in_klartext(einstellungen, anthropic, status, stop, meldung):
+async def test_fehler_in_klartext(einstellungen: Einstellungen, anthropic: dict[str, Any], status: int, stop: str, meldung: str) -> None:
     k = ki.Ki(einstellungen)
     anthropic.update(status=status, stop=stop)
     with pytest.raises(ki.KiFehler, match=meldung) as fehler:
@@ -150,12 +153,12 @@ async def test_fehler_in_klartext(einstellungen, anthropic, status, stop, meldun
     assert GEHEIM not in str(fehler.value)
 
 
-async def test_schluessel_pruefen(anthropic):
+async def test_schluessel_pruefen(anthropic: dict[str, Any]) -> None:
     assert await ki.teste(GEHEIM, "claude-opus-5-6") is None
     assert await ki.teste("falsch", "claude-opus-5-6") == "Anthropic nimmt den Schlüssel nicht an."
 
 
-def test_anleitung_nennt_alle_befehle():
+def test_anleitung_nennt_alle_befehle() -> None:
     text = ki.anleitung()
     assert "self.befehl(topic: str, wert: Wert, bestaetigung: str" in text and "self.start(" not in text
 
@@ -164,7 +167,7 @@ FHEM = {"/heim/LMP_KIND/state": "on", "/heim/LMP_KIND/set": "on", "/heim/ROL_BAD
         "/heim/KLIMA/info": '{"state": "ON", "raumtemp": 21.7, "Notiz": "Erika"}', "/heim/TEXT/x": "Hallo Erika"}
 
 
-def test_regel_verraet_keine_namen_und_messwerte(einstellungen):
+def test_regel_verraet_keine_namen_und_messwerte(einstellungen: Einstellungen) -> None:
     k = ki.Ki(einstellungen)
     regel = {"name": "lampen", "lesen": r"/heim/(?P<geraet>LMP_.*)/state\d{2,3}", "setzen": r"/heim/\1/set", "typ": "schalter", "an": "ON"}
     v = k.vorschau_regel(regel, "Warum fehlt LMP_KIND aus /heim/LMP_KIND/state? Und kind?", FHEM)
@@ -182,7 +185,7 @@ def test_regel_verraet_keine_namen_und_messwerte(einstellungen):
         "an": "on", "min": 0}}
 
 
-def test_muster_kommt_unveraendert_zurueck():
+def test_muster_kommt_unveraendert_zurueck() -> None:
     for text in (r"/a.b/(LMP_[^/]+)/state", r"x/([a-z0-9_]+)-(\d{4})/(?:auf|Zu)$", r"q/\1/\g<raum>/set", r"\dabc", '{"position":{wert}}',
                  "Küche_2/°C"):
         p = Platzhalter()

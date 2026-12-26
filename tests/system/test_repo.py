@@ -22,6 +22,7 @@ async def repo(tmp_path: Path) -> Repo:
 
 async def dazu(repo: Repo, aenderungen: dict[str, str], nachricht: str) -> str:
     sha = await repo.aendere(await repo.kopf(), aenderungen, nachricht)
+    assert sha
     await repo.setze_main(sha)
     return sha
 

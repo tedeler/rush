@@ -1,5 +1,7 @@
 """Skripte in Ordnern: was verschoben wird und dass ein ganzes RUSH damit weiterläuft."""
 import os
+from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 import pytest
@@ -12,19 +14,19 @@ R = "skripte/regeln/"
 PFADE = [R + p for p in (".gitkeep", "a.py", "Licht/b.py", "Licht/Außen/c.py", "Klima/.gitkeep")] + ["skripte/tests/test_b.py"]
 
 
-def test_ordner_und_skripte_finden():
+def test_ordner_und_skripte_finden() -> None:
     assert ordner.alle(PFADE) == {"Licht", "Licht/Außen", "Klima"}
     assert ordner.finde(PFADE, "c.py") == R + "Licht/Außen/c.py" and ordner.finde(PFADE, "test_b.py") is None
     assert (ordner.von(R + "a.py"), ordner.von(R + "Licht/Außen/c.py")) == ("", "Licht/Außen")
 
 
-def test_geleerter_ordner_bleibt():
+def test_geleerter_ordner_bleibt() -> None:
     assert ordner.verschiebe_skript(PFADE, "c.py", "") == ({R + "Licht/Außen/.gitkeep": ""}, {R + "Licht/Außen/c.py": R + "c.py"})
     assert ordner.verschiebe_skript(PFADE, "a.py", "licht / Neu") == ({}, {R + "a.py": R + "Licht/Neu/a.py"})
     assert ordner.verschiebe_skript(PFADE, "b.py", "Licht") == ({}, {})
 
 
-def test_ordner_verschieben_und_aufloesen():
+def test_ordner_verschieben_und_aufloesen() -> None:
     alles = {R + "Licht/b.py": R + "Klima/Lampen/b.py", R + "Licht/Außen/c.py": R + "Klima/Lampen/Außen/c.py"}
     assert ordner.verschiebe(PFADE, "Licht", "klima/Lampen") == ({}, alles)
     assert ordner.verschiebe(PFADE, "Licht", None) == ({}, {R + "Licht/b.py": R + "b.py", R + "Licht/Außen/c.py": R + "Außen/c.py"})
@@ -37,25 +39,25 @@ def test_ordner_verschieben_und_aufloesen():
 @pytest.mark.parametrize("alt,neu", [
     ("Licht", "Licht/Innen"), ("Licht", "KLIMA"), ("Fehlt", "X"), ("", None), ("Licht", ""), ("Licht", "../x"), ("Licht", "a//b"),
     ("Licht", "x" * 41), ("Licht", "A/B/C/D/E")])
-def test_ungueltiges_verschieben(alt, neu):
+def test_ungueltiges_verschieben(alt: str, neu: str | None) -> None:
     with pytest.raises(Meldung):
         ordner.verschiebe(PFADE, alt, neu)
 
 
 @pytest.mark.parametrize("name", ["", "  ", "licht", "..", ".versteckt", "a\nb", "A/B/C/D/E/F", 5])
-def test_ungueltiger_neuer_ordner(name):
+def test_ungueltiger_neuer_ordner(name: int | str) -> None:
     with pytest.raises(Meldung):
         ordner.lege_an(PFADE, name)
 
 
 @pytest.mark.skipif(bool(os.environ.get("ZENTRALE_IM_TEST")), reason="läuft schon im Systemtest")
-def test_ordner_im_ganzen_system(tmp_path):
+def test_ordner_im_ganzen_system(tmp_path: Path) -> None:
     z = Umgebung(tmp_path)
 
-    def skript(datei):
+    def skript(datei: str) -> dict[str, Any]:
         return next(s for s in z.status()["skripte"] if s["datei"] == datei)
 
-    def laeuft(datei):
+    def laeuft(datei: str) -> float:
         return warte_bis(lambda: skript(datei)["zustand"] == "läuft" and skript(datei)["geladen"])
 
     try:

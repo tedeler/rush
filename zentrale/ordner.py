@@ -5,7 +5,9 @@ einmal. So behält es beim Verschieben seinen Test, seinen Ablauf und seinen Sch
 """
 import re
 import unicodedata
+from collections.abc import Collection
 from pathlib import PurePosixPath
+from typing import Any
 
 from zentrale.meldung import Meldung
 
@@ -15,7 +17,7 @@ TIEFE = 5
 NAME = r"[A-Za-zÄÖÜäöüß0-9](?:[A-Za-zÄÖÜäöüß0-9 _-]{0,38}[A-Za-zÄÖÜäöüß0-9_-])?"
 
 
-def lies(text):
+def lies(text: Any) -> str:
     """'Licht/Außen' geprüft und einheitlich geschrieben, leer für die oberste Ebene"""
     if not isinstance(text, str):
         raise Meldung("Ungültiger Ordner", 400)
@@ -27,23 +29,23 @@ def lies(text):
     return "/".join(teile)
 
 
-def von(pfad):
+def von(pfad: str) -> str:
     """Ordner eines Skripts aus seinem Pfad im Repository"""
     return pfad.removeprefix(WURZEL).rpartition("/")[0]
 
 
-def alle(pfade):
+def alle(pfade: Collection[str]) -> set[str]:
     """Alle Ordner, in denen etwas liegt, mit den Ordnern darüber"""
     return {str(o) for p in pfade if p.startswith(WURZEL)
             for o in PurePosixPath(p.removeprefix(WURZEL)).parents if str(o) != "."}
 
 
-def finde(pfade, datei):
+def finde(pfade: Collection[str], datei: str) -> str | None:
     """Pfad eines Skripts, egal in welchem Ordner es liegt"""
     return next((p for p in pfade if p.startswith(WURZEL) and p.endswith(".py") and PurePosixPath(p).name == datei), None)
 
 
-def _vorhanden(pfade, ordner):
+def _vorhanden(pfade: Collection[str], ordner: str) -> str:
     """Licht und licht sind derselbe Ordner, denn auf Mac und Windows ließe sich beides nicht nebeneinander ablegen."""
     bekannt, aus = {o.casefold(): o for o in alle(pfade)}, ""
     for teil in filter(None, ordner.split("/")):
@@ -52,16 +54,16 @@ def _vorhanden(pfade, ordner):
     return aus
 
 
-def _in(ordner, name):
+def _in(ordner: str, name: str) -> str:
     return f"{WURZEL}{ordner}/{name}" if ordner else WURZEL + name
 
 
-def _halte(pfade, nachher, entfallen=()):
+def _halte(pfade: Collection[str], nachher: set[str], entfallen: Collection[str] = ()) -> dict[str, str | None]:
     """Merker für Ordner, die sonst mit ihrer letzten Datei verschwinden würden"""
     return {_in(o, MERKER): "" for o in alle(pfade) - alle(nachher) - set(entfallen)}
 
 
-def verschiebe_skript(pfade, datei, ordner):
+def verschiebe_skript(pfade: Collection[str], datei: str, ordner: Any) -> tuple[dict[str, str | None], dict[str, str]]:
     """({Pfad: Inhalt}, {alter Pfad: neuer Pfad}). Den Ordner darf es noch nicht geben."""
     if not (alt := finde(pfade, datei)):
         raise Meldung("Dieses Skript gibt es nicht.", 404)
@@ -71,7 +73,7 @@ def verschiebe_skript(pfade, datei, ordner):
     return _halte(pfade, set(pfade) - {alt} | {neu}), {alt: neu}
 
 
-def lege_an(pfade, ordner):
+def lege_an(pfade: Collection[str], ordner: Any) -> tuple[dict[str, str | None], dict[str, str]]:
     if not (ordner := _vorhanden(pfade, lies(ordner))):
         raise Meldung("Bitte einen Namen eintragen.", 400)
     if ordner in alle(pfade):
@@ -79,7 +81,7 @@ def lege_an(pfade, ordner):
     return {_in(ordner, MERKER): ""}, {}
 
 
-def verschiebe(pfade, alt, neu):
+def verschiebe(pfade: Collection[str], alt: str, neu: Any) -> tuple[dict[str, str | None], dict[str, str]]:
     """Benennt einen Ordner um oder hängt ihn woanders ein. neu=None löst ihn auf: Der Inhalt rückt eine Ebene höher."""
     if not alt or alt not in alle(pfade):
         raise Meldung("Diesen Ordner gibt es nicht mehr.", 404)
@@ -97,7 +99,8 @@ def verschiebe(pfade, alt, neu):
             raise Meldung("Ein Ordner lässt sich nicht in sich selbst verschieben.", 400)
         if ziel.casefold() != alt.casefold() and ziel.casefold() in {o.casefold() for o in alle(pfade)}:
             raise Meldung(f"Den Ordner {ziel} gibt es schon.", 400)
-    umzug, weg = {}, {}
+    umzug: dict[str, str] = {}
+    weg: dict[str, str | None] = {}
     for p in pfade:
         if not p.startswith(f"{WURZEL}{alt}/"):
             continue

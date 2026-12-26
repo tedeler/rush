@@ -2,11 +2,14 @@
 import os
 import subprocess
 import sys
+from collections.abc import Callable, Coroutine
 from pathlib import Path
+from typing import Any
 
 import pytest
 from ruamel.yaml import YAML
 
+from conftest import Broker
 from haus import datenpunkte as dp
 from haus import tabellen
 from haus.regel import Regel
@@ -21,47 +24,47 @@ DOSE = {"name": "dose", "lesen": "stat/dose/POWER", "ersatz": "tele/dose/STATE",
         "typ": "schalter"}
 SCHLOSS = {"name": "haustuer", "lesen": "t/schloss", "setzen": "t/schloss/set", "typ": "schalter", "an": "LOCK", "aus": "UNLOCK",
            "meldet_an": "LOCKED", "meldet_aus": "UNLOCKED"}
-ALLE = [LAMPE, HELL, ROLLO, DOSE, SCHLOSS]
+ALLE: list[dict[str, Any]] = [LAMPE, HELL, ROLLO, DOSE, SCHLOSS]
 FILM = {"name": "film", "aus": "vorher", "punkte": [
     {"punkt": "lampe", "wert": "ON"}, {"punkt": "lampe_hell", "wert": 50}, {"punkt": "rollo", "wert": 30}]}
 AN, AUS, HELL50, ROLLO30 = '{"state":"ON"}', '{"state":"OFF"}', '{"brightness":50}', "pos,30"
 
 
-def schreibe(ordner, punkte, *szenen):
+def schreibe(ordner: Path, punkte: list[dict[str, Any]], *szenen: Any) -> None:
     for name, liste in (("datenpunkte", punkte), ("szenen", list(szenen))):
         with open(ordner / f"{name}.yml", "w") as f:
             YAML(typ="safe").dump({name: liste}, f)
 
 
 @pytest.fixture
-def ordner(tmp_path, monkeypatch):
+def ordner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(tabellen, "ORDNER", tmp_path)
     return tmp_path
 
 
 @pytest.fixture
-def lade(ordner, broker):
-    def _lade(*szenen, punkte=ALLE):
+def lade(ordner: Path, broker: Broker) -> Callable[..., Any]:
+    def _lade(*szenen: Any, punkte: list[dict[str, Any]] = ALLE) -> Szenen:
         schreibe(ordner, punkte, *szenen)
         p = tabellen.datenpunkte(ordner / "datenpunkte.yml")
         return Szenen(tabellen.szenen(p, ordner / "szenen.yml"), p)
     return _lade
 
 
-async def melde(broker, lampe=None, rollo=None):
+async def melde(broker: Broker, lampe: tuple[str, int] | None = None, rollo: int | None = None) -> None:
     if lampe:
         await broker.empfange("z/lampe", f'{{"state":"{lampe[0]}","brightness":{lampe[1]}}}')
     if rollo is not None:
         await broker.empfange("s/status/cover:0", f'{{"current_pos": {rollo}}}')
 
 
-def schalte(broker, wert, name="film"):
+def schalte(broker: Broker, wert: str, name: str = "film") -> Coroutine[Any, Any, Any]:
     return broker.empfange(f"haus/szene/{name}/set", wert)
 
 
 # ---- Datenpunkte ----
 
-def test_nachrichten_deuten_und_erzeugen():
+def test_nachrichten_deuten_und_erzeugen() -> None:
     assert dp.lies(LAMPE, "z/lampe", {"state": "OFF"}) == "OFF"
     assert dp.lies(LAMPE, "z/lampe", {"linkquality": 3}) is None
     assert dp.lies(DOSE, "tele/dose/STATE", {"POWER": "ON"}) == "ON"
@@ -76,7 +79,7 @@ def test_nachrichten_deuten_und_erzeugen():
 @pytest.mark.parametrize("titel,heikel", [
     ("Haustürschloss", True), ("Alarmanlage", True), ("Garagentor", True), ("Tor", True), ("Lock Eingang", True), ("Türöffner", True),
     ("Rollladen geschlossen", False), ("Clock", False), ("Stehlampe", False), ("Motor", False), ("Block 3", False)])
-def test_heikles_wird_erkannt(titel, heikel):
+def test_heikles_wird_erkannt(titel: str, heikel: bool) -> None:
     e = {"name": "x", "titel": titel, "lesen": "a", "setzen": "b", "typ": "schalter"}
     assert dp.ist_heikel(e) is heikel and dp.ist_heikel({**e, "heikel": not heikel}) is not heikel
 
@@ -86,7 +89,7 @@ def test_heikles_wird_erkannt(titel, heikel):
     ({"setzen": "z/#"}, "kein einzelnes Topic"),
     ({"vorlage": "ON"}, "{wert}"), ({"gehoert_zu": "weg"}, "gehoert_zu"), ({"min": 1}, "nur bei Zahlen"), ({"name": "Ä b"}, "Name"),
     ({"farbe": 1}, "unbekannt")])
-def test_falsche_datenpunkte(ordner, falsch, meldung):
+def test_falsche_datenpunkte(ordner: Path, falsch: dict[str, Any], meldung: str) -> None:
     schreibe(ordner, [{**LAMPE, **falsch}])
     with pytest.raises(tabellen.TabellenFehler, match=meldung):
         tabellen.datenpunkte(ordner / "datenpunkte.yml")
@@ -95,16 +98,16 @@ def test_falsche_datenpunkte(ordner, falsch, meldung):
 @pytest.mark.parametrize("punkt,meldung", [
     ({"punkt": "weg", "wert": 1}, "gibt es nicht"), ({"punkt": "rollo", "wert": 200}, "außerhalb"),
     ({"punkt": "lampe_hell", "wert": 5}, "braucht auch lampe")])
-def test_falsche_szenen(lade, punkt, meldung):
+def test_falsche_szenen(lade: Callable[..., Any], punkt: dict[str, Any], meldung: str) -> None:
     with pytest.raises(tabellen.TabellenFehler, match=meldung):
         lade({"name": "s", "punkte": [punkt]})
 
 
-def test_ohne_tabellen_gibt_es_nichts(ordner):
+def test_ohne_tabellen_gibt_es_nichts(ordner: Path) -> None:
     assert tabellen.datenpunkte(ordner / "datenpunkte.yml") == {} == tabellen.szenen({}, ordner / "szenen.yml")
 
 
-async def test_skript_liest_und_setzt(ordner, broker, caplog):
+async def test_skript_liest_und_setzt(ordner: Path, broker: Broker, caplog: pytest.LogCaptureFixture) -> None:
     schreibe(ordner, ALLE)
     r = Regel()
     assert r.lies("dose") is None
@@ -122,7 +125,7 @@ async def test_skript_liest_und_setzt(ordner, broker, caplog):
         r.lies("weg")
 
 
-async def test_zwischenstand_ist_keine_bestaetigung(ordner, broker):
+async def test_zwischenstand_ist_keine_bestaetigung(ordner: Path, broker: Broker) -> None:
     text = {"name": "modus", "lesen": "f/modus", "setzen": "f/modus/set", "typ": "text"}
     schreibe(ordner, [{**DOSE, "an": "on", "aus": "off"}, text])
     r = Regel()
@@ -136,7 +139,7 @@ async def test_zwischenstand_ist_keine_bestaetigung(ordner, broker):
         assert r.lies(punkt) != vorher and not r._befehle[f"punkt {punkt}"].wartet
 
 
-async def test_rollladen_bekommt_zeit_zum_fahren(ordner, broker, caplog):
+async def test_rollladen_bekommt_zeit_zum_fahren(ordner: Path, broker: Broker, caplog: pytest.LogCaptureFixture) -> None:
     schreibe(ordner, [{**ROLLO, "geraeteart": "rollladen"}])
     r = Regel()
     r.setze("rollo", 30)
@@ -146,7 +149,7 @@ async def test_rollladen_bekommt_zeit_zum_fahren(ordner, broker, caplog):
     assert broker.werte("s/command/cover:0") == [ROLLO30] and "nicht bestätigt" not in caplog.text
 
 
-async def test_skript_merkt_geaenderte_datenpunkte(ordner, broker):
+async def test_skript_merkt_geaenderte_datenpunkte(ordner: Path, broker: Broker) -> None:
     schreibe(ordner, ALLE)
     r = Regel()
     r.lies("dose")
@@ -158,7 +161,7 @@ async def test_skript_merkt_geaenderte_datenpunkte(ordner, broker):
 
 # ---- Szenen ----
 
-async def test_szene_herstellen_schaltet_nur_was_abweicht(lade, broker):
+async def test_szene_herstellen_schaltet_nur_was_abweicht(lade: Callable[..., Any], broker: Broker) -> None:
     lade(FILM)
     await melde(broker, ("ON", 200), 30)
     await broker.warte(2)
@@ -172,11 +175,11 @@ async def test_szene_herstellen_schaltet_nur_was_abweicht(lade, broker):
     assert broker.werte("z/lampe/set") == [HELL50]
 
 
-async def test_befehle_werden_nie_gespeichert(lade, broker, monkeypatch):
+async def test_befehle_werden_nie_gespeichert(lade: Callable[..., Any], broker: Broker, monkeypatch: pytest.MonkeyPatch) -> None:
     regel, behalten = lade(FILM), {}
     original = regel.sende
 
-    def sende(topic, wert, **mehr):
+    def sende(topic: str, wert: dict[str, Any] | str, **mehr: bool) -> None:
         behalten[topic] = mehr.get("behalten", False)
         original(topic, wert, **mehr)
     monkeypatch.setattr(regel, "sende", sende)
@@ -186,7 +189,7 @@ async def test_befehle_werden_nie_gespeichert(lade, broker, monkeypatch):
     assert behalten == {"haus/szene/film/vorher": True, "z/lampe/set": False, "s/command/cover:0": False, "haus/szene/film": True}
 
 
-async def test_szene_verlassen_stellt_den_zustand_davor_her(lade, broker):
+async def test_szene_verlassen_stellt_den_zustand_davor_her(lade: Callable[..., Any], broker: Broker) -> None:
     lade(FILM)
     await melde(broker, ("OFF", 200), 100)
     await schalte(broker, "ON")
@@ -203,7 +206,7 @@ async def test_szene_verlassen_stellt_den_zustand_davor_her(lade, broker):
     assert broker.werte("z/lampe/set") == [AN, HELL50, AUS]
 
 
-async def test_sofort_wieder_verlassen(lade, broker):
+async def test_sofort_wieder_verlassen(lade: Callable[..., Any], broker: Broker) -> None:
     """Die Geräte haben die Szene noch nicht gemeldet, trotzdem geht alles zurück."""
     lade(FILM)
     await melde(broker, ("ON", 200), 100)
@@ -217,7 +220,7 @@ async def test_sofort_wieder_verlassen(lade, broker):
     assert ROLLO30 not in broker.werte("s/command/cover:0")[2:]
 
 
-async def test_von_hand_verstelltes_bleibt(lade, broker):
+async def test_von_hand_verstelltes_bleibt(lade: Callable[..., Any], broker: Broker) -> None:
     lade(FILM)
     await melde(broker, ("ON", 200), 100)
     await schalte(broker, "ON")
@@ -228,7 +231,7 @@ async def test_von_hand_verstelltes_bleibt(lade, broker):
     assert broker.werte("z/lampe/set") == [HELL50, '{"brightness":200}'] and broker.werte("s/command/cover:0") == [ROLLO30]
 
 
-async def test_ohne_vorher_macht_off_nichts(lade, broker):
+async def test_ohne_vorher_macht_off_nichts(lade: Callable[..., Any], broker: Broker) -> None:
     lade({**FILM, "aus": "nichts"})
     await melde(broker, ("OFF", 200), 100)
     await schalte(broker, "ON")
@@ -238,7 +241,7 @@ async def test_ohne_vorher_macht_off_nichts(lade, broker):
     assert len(broker.werte("z/lampe/set")) == anzahl and broker.werte("haus/szene/film/vorher") == []
 
 
-async def test_ausgeschaltete_lampe_braucht_keine_helligkeit(lade, broker):
+async def test_ausgeschaltete_lampe_braucht_keine_helligkeit(lade: Callable[..., Any], broker: Broker) -> None:
     lade({"name": "nacht", "punkte": [{"punkt": "lampe", "wert": "OFF"}, {"punkt": "lampe_hell", "wert": 50}]})
     await melde(broker, ("ON", 200))
     await schalte(broker, "ON", "nacht")
@@ -248,7 +251,7 @@ async def test_ausgeschaltete_lampe_braucht_keine_helligkeit(lade, broker):
     assert broker.werte("haus/szene/nacht") == ["ON"]
 
 
-async def test_heikles_nur_mit_bestaetigung(lade, broker):
+async def test_heikles_nur_mit_bestaetigung(lade: Callable[..., Any], broker: Broker) -> None:
     nacht = {"name": "nacht", "aus": "vorher", "punkte": [{"punkt": "haustuer", "wert": "ON"}, {"punkt": "dose", "wert": "OFF"}]}
     lade(nacht)
     await broker.empfange("t/schloss", "UNLOCKED")
@@ -257,7 +260,7 @@ async def test_heikles_nur_mit_bestaetigung(lade, broker):
     assert broker.werte("t/schloss/set") == [] and broker.werte("cmnd/dose/POWER") == ["OFF"]
 
 
-async def test_schloss_geht_beim_verlassen_nicht_auf(lade, broker):
+async def test_schloss_geht_beim_verlassen_nicht_auf(lade: Callable[..., Any], broker: Broker) -> None:
     lade({"name": "nacht", "aus": "vorher", "punkte": [
         {"punkt": "haustuer", "wert": "ON", "bestaetigt": True}, {"punkt": "dose", "wert": "OFF"}]})
     await broker.empfange("t/schloss", "UNLOCKED")
@@ -270,7 +273,7 @@ async def test_schloss_geht_beim_verlassen_nicht_auf(lade, broker):
     assert broker.werte("t/schloss/set") == ["LOCK"] and broker.werte("cmnd/dose/POWER") == ["OFF", "ON"]
 
 
-async def test_zweite_szene_gewinnt(lade, broker):
+async def test_zweite_szene_gewinnt(lade: Callable[..., Any], broker: Broker) -> None:
     lade({"name": "a", "punkte": [{"punkt": "rollo", "wert": 30}]}, {"name": "b", "punkte": [{"punkt": "rollo", "wert": 100}]})
     await melde(broker, rollo=100)
     await schalte(broker, "ON", "a")
@@ -279,14 +282,14 @@ async def test_zweite_szene_gewinnt(lade, broker):
     assert broker.werte("s/command/cover:0")[-1] == "pos,100"
 
 
-async def test_gespeicherter_befehl_loest_nichts_aus(lade, broker):
+async def test_gespeicherter_befehl_loest_nichts_aus(lade: Callable[..., Any], broker: Broker) -> None:
     lade(FILM)
     await melde(broker, ("OFF", 200), 100)
     await broker.empfange("haus/szene/film/set", "ON", gespeichert=True)
     assert broker.werte("z/lampe/set") == []
 
 
-async def test_neue_szene_kennt_den_zustand_sofort(lade, broker):
+async def test_neue_szene_kennt_den_zustand_sofort(lade: Callable[..., Any], broker: Broker) -> None:
     """Die Geräte haben sich gemeldet, bevor es die Szene gab, und der Broker wiederholt das nicht."""
     await melde(broker, ("OFF", 200), 80)
     lade(FILM)
@@ -296,7 +299,7 @@ async def test_neue_szene_kennt_den_zustand_sofort(lade, broker):
     assert broker.werte("haus/szene/film/vorher") == ['{"lampe":"OFF","lampe_hell":200,"rollo":80}']
 
 
-def test_gespeicherte_werte_gehen_beim_start_nicht_verloren():
+def test_gespeicherte_werte_gehen_beim_start_nicht_verloren() -> None:
     """Der Broker schickt sie gleich nach dem Verbinden, oft bevor HABApp das erste Skript lädt."""
     code = ("import runpy, sys; echt = runpy.run_module\n"
             "def lauf(name, **_):\n"

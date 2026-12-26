@@ -304,8 +304,8 @@ def _geraet() -> list[dict[str, Any]]:
     """Beschreibung von Geraet, das erkenne zurückgibt"""
     baum = ast.parse(REGEL.with_name("tabellen.py").read_text("utf-8"))
     klasse = next(k for k in baum.body if isinstance(k, ast.ClassDef) and k.name == "Geraet")
-    init = next(k for k in klasse.body if getattr(k, "name", "") == "__init__")
-    return absaetze(ast.get_docstring(klasse), {a.arg for a in init.args.args})
+    init = next(k for k in klasse.body if isinstance(k, ast.FunctionDef) and k.name == "__init__")
+    return absaetze(ast.get_docstring(klasse) or "", {a.arg for a in init.args.args})
 
 
 def alles() -> dict[str, Any]:

@@ -1,5 +1,7 @@
 """Startet das ganze RUSH-System mit start.py und einem lokalen Git-Server, ohne Broker."""
 import os
+from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 
@@ -9,13 +11,13 @@ pytestmark = pytest.mark.skipif(bool(os.environ.get("ZENTRALE_IM_TEST")), reason
 
 
 @pytest.fixture
-def z(tmp_path):
+def z(tmp_path: Path) -> Iterator[Umgebung]:
     umgebung = Umgebung(tmp_path)
     yield umgebung
     umgebung.ende()
 
 
-def test_skripte_speichern_pruefen_und_schalten(z):
+def test_skripte_speichern_pruefen_und_schalten(z: Umgebung) -> None:
     anfang = z.status()["sha"]
     assert z.speichere("licht.py", SKRIPT.format(titel="Licht"))["ok"]
     stand = z.status()["sha"]
@@ -49,7 +51,7 @@ def test_skripte_speichern_pruefen_und_schalten(z):
     assert z.git("ls-tree", "--name-only", "main", cwd=z.server).split() == ["CLAUDE.md", "skripte"]
 
 
-def test_geloeschtes_skript_kommt_mit_test_und_ordner_zurueck(z):
+def test_geloeschtes_skript_kommt_mit_test_und_ordner_zurueck(z: Umgebung) -> None:
     quelle, test = SKRIPT.format(titel="Licht"), "def test_x():\n    pass\n"
     pfad, tests = "skripte/regeln/licht.py", "skripte/tests/test_licht.py"
     assert z.speichere("licht.py", quelle)["ok"]
@@ -70,7 +72,7 @@ def test_geloeschtes_skript_kommt_mit_test_und_ordner_zurueck(z):
     assert z.api(f"datei?pfad={pfad}")["blob"] and z.api(f"datei?pfad={neu['pfad']}")["blob"] is None
 
 
-def test_benachrichtigung_einstellen(z):
+def test_benachrichtigung_einstellen(z: Umgebung) -> None:
     assert z.status()["benachrichtigung"]["kanaele"] == [] and z.status()["probleme"] == []
     signal = {"an": True, "url": "http://127.0.0.1:1", "absender": "+491701234567", "empfaenger": "+491711234567"}
     # Ohne geglückte Testnachricht wird nichts gespeichert
@@ -86,7 +88,7 @@ def test_benachrichtigung_einstellen(z):
     assert e["benachrichtigung"]["behoben"] is False and e["benachrichtigung"]["praefix"] == "[Haus]" and "passwort" not in e["email"]
 
 
-def test_tabelle_behaelt_kommentare(z):
+def test_tabelle_behaelt_kommentare(z: Umgebung) -> None:
     eintrag = {"von": "alt/x", "nach": "haus/x", "typ": "zahl", "beispiele": [{"roh": "19,5 °C", "wert": 19.5}]}
     assert z.api("tabellen/werte", {"eintrag": eintrag})["ok"]
     assert "Liste" not in str(z.api("tabellen/werte", {"eintrag": {**eintrag, "nach": "haus/y", "typ": "zal"}}))
@@ -102,7 +104,7 @@ def test_tabelle_behaelt_kommentare(z):
     assert z.api("tabellen")["werte"] == []
 
 
-def test_datenpunkte_und_szenen(z):
+def test_datenpunkte_und_szenen(z: Umgebung) -> None:
     licht = {"name": "licht", "titel": "Licht", "lesen": "x/licht", "setzen": "x/licht/set", "typ": "schalter"}
     schloss = {"name": "tuer", "titel": "Tür", "lesen": "x/schloss", "setzen": "x/schloss/set", "typ": "schalter", "heikel": True}
     assert z.api("datenpunkte", {"eintraege": []})["code"] == 400
@@ -163,7 +165,7 @@ def test_datenpunkte_und_szenen(z):
     warte_bis(lambda: not (z.daten / "lauf/tabellen/szenen.yml").exists())
 
 
-def test_autoupdate_nimmt_nur_gepruefte_skripte(z):
+def test_autoupdate_nimmt_nur_gepruefte_skripte(z: Umgebung) -> None:
     gut = z.schiebe({"skripte/regeln/a.py": SKRIPT.format(titel="A")})
     z.api("abgleich", {})
     assert z.eigenes() == gut
@@ -179,7 +181,7 @@ def test_autoupdate_nimmt_nur_gepruefte_skripte(z):
     assert z.eigenes() == besser
 
 
-def test_gleichzeitige_aenderungen(z):
+def test_gleichzeitige_aenderungen(z: Umgebung) -> None:
     assert z.speichere("a.py", SKRIPT.format(titel="A"))["ok"]
     warte_bis(z.ist_uebertragen)
     # Server vor neuem Stand schützen, damit beide Seiten auseinanderlaufen
@@ -198,14 +200,14 @@ def test_gleichzeitige_aenderungen(z):
     warte_bis(z.ist_uebertragen)
 
 
-def test_programm_im_eigenen_repository_wirkt_nicht(z):
+def test_programm_im_eigenen_repository_wirkt_nicht(z: Umgebung) -> None:
     z.schiebe({"skripte/regeln/a.py": SKRIPT.format(titel="A"), "zentrale/__main__.py": "raise SystemExit(1)\n"})
     z.api("abgleich", {})
     assert [s["titel"] for s in z.status()["skripte"]] == ["A"] and not z.status()["startet_neu"]
     assert "SystemExit(1)" not in z.git("show", "main:zentrale/__main__.py", cwd=z.daten / "repo")
 
 
-def test_neuinstallation_uebernimmt_den_stand_vom_server(tmp_path):
+def test_neuinstallation_uebernimmt_den_stand_vom_server(tmp_path: Path) -> None:
     (tmp_path / "eins").mkdir()
     eins = Umgebung(tmp_path / "eins")
     try:
@@ -221,7 +223,7 @@ def test_neuinstallation_uebernimmt_den_stand_vom_server(tmp_path):
         eins.ende()
 
 
-def test_neue_version_und_rueckweg_lassen_eigenes_in_ruhe(tmp_path):
+def test_neue_version_und_rueckweg_lassen_eigenes_in_ruhe(tmp_path: Path) -> None:
     z = Umgebung(tmp_path, quelle=True)
     try:
         warte_bis(lambda: z.status()["version"] == "0.01")
@@ -256,7 +258,7 @@ def test_neue_version_und_rueckweg_lassen_eigenes_in_ruhe(tmp_path):
         z.ende()
 
 
-def test_umzug_aus_dem_gemeinsamen_repository(tmp_path):
+def test_umzug_aus_dem_gemeinsamen_repository(tmp_path: Path) -> None:
     """Vor der Trennung lag auf dem Server auch das Programm."""
     z = Umgebung(tmp_path, quelle=True)
     try:

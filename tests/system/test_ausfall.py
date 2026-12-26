@@ -14,20 +14,20 @@ WURZEL = Path(__file__).parents[2]
 
 
 @pytest.fixture
-def w():
+def w() -> SimpleNamespace:
     s = SimpleNamespace(jetzt=1e9, grund=None, geht=True, versuche=0, mails=[])
 
-    async def sende(betreff, text):
+    async def sende(betreff: str, text: str) -> bool:
         s.versuche += 1
         if s.geht:
             s.mails.append((betreff, text))
         return s.geht
 
-    async def frage_(_url):
+    async def frage_(_url: str) -> str | None:
         return s.grund
     s.x = Ausfallwaechter("http://rush", 300, sende, frage_, lambda: s.jetzt)
 
-    async def warte(sekunden):
+    async def warte(sekunden: int) -> None:
         for _ in range(sekunden // 30):
             s.jetzt += 30
             await s.x.runde()
@@ -35,7 +35,7 @@ def w():
     return s
 
 
-async def test_meldet_ausfall_und_rueckkehr_einmal(w):
+async def test_meldet_ausfall_und_rueckkehr_einmal(w: SimpleNamespace) -> None:
     await w.warte(600)
     assert [m[0] for m in w.mails] == ["Der Ausfallwächter läuft"] and "Gerade antwortet RUSH." in w.mails[0][1]
     w.grund = "HTTP 502"
@@ -48,7 +48,7 @@ async def test_meldet_ausfall_und_rueckkehr_einmal(w):
     assert [m[0] for m in w.mails[2:]] == ["RUSH antwortet wieder"] and "1 Stunde" in w.mails[2][1]
 
 
-async def test_kurze_aussetzer_zaehlen_nicht_zusammen(w):
+async def test_kurze_aussetzer_zaehlen_nicht_zusammen(w: SimpleNamespace) -> None:
     await w.warte(30)
     for _ in range(5):
         w.grund = "weg"
@@ -58,7 +58,7 @@ async def test_kurze_aussetzer_zaehlen_nicht_zusammen(w):
     assert len(w.mails) == 1
 
 
-async def test_zustellung_wird_nachgeholt(w):
+async def test_zustellung_wird_nachgeholt(w: SimpleNamespace) -> None:
     w.geht, w.grund = False, "weg"
     await w.warte(3600)
     assert 5 <= w.versuche <= 8              # immer seltener, nicht alle 30 s
@@ -69,8 +69,8 @@ async def test_zustellung_wird_nachgeholt(w):
 
 @pytest.mark.parametrize("status, inhalt, grund", [
     (200, '{"ok": true}', None), (404, "", "HTTP 404"), (200, "<html>", "Dort antwortet etwas anderes als RUSH")])
-async def test_frage(status, inhalt, grund):
-    async def antworte(leser, schreiber):
+async def test_frage(status: int, inhalt: str, grund: str | None) -> None:
+    async def antworte(leser: asyncio.StreamReader, schreiber: asyncio.StreamWriter) -> None:
         assert (await leser.readuntil(b"\r\n\r\n")).startswith(b"GET /api/gesund ")
         schreiber.write(f"HTTP/1.1 {status} X\r\nContent-Length: {len(inhalt)}\r\nConnection: close\r\n\r\n{inhalt}".encode())
         await schreiber.drain()
@@ -81,7 +81,7 @@ async def test_frage(status, inhalt, grund):
     assert "ClientConnectorError" in await frage(f"http://127.0.0.1:{port}")
 
 
-def test_wege_aus_der_umgebung():
+def test_wege_aus_der_umgebung() -> None:
     mail = {"EMAIL_HOST": "smtp.example.org", "EMAIL_NUTZER": "a@example.org", "EMAIL_PASSWORT": "x", "EMAIL_EMPFAENGER": "b@example.org"}
     e = wege(mail)
     assert list(e) == ["email"] and e["email"]["port"] == 587 and e["email"]["absender"] == "a@example.org"
@@ -90,11 +90,11 @@ def test_wege_aus_der_umgebung():
     assert wege({}) == {}
 
 
-async def test_als_programm():
+async def test_als_programm() -> None:
     """So wie im Container: ohne Datenordner, die Meldung kommt beim Signal-Container an."""
     gesendet = asyncio.get_running_loop().create_future()
 
-    async def signal(leser, schreiber):
+    async def signal(leser: asyncio.StreamReader, schreiber: asyncio.StreamWriter) -> None:
         kopf = (await leser.readuntil(b"\r\n\r\n")).decode()
         laenge = next(int(z.split(":")[1]) for z in kopf.split("\r\n") if z.lower().startswith("content-length"))
         text = (await leser.readexactly(laenge)).decode()
