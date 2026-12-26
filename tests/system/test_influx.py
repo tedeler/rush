@@ -177,3 +177,29 @@ async def test_bei_allen(broker):
     G()
     await broker.empfange("tele/neu/SENSOR", "6", gespeichert=True)
     assert alle == [("tele/alt/SENSOR", 5), ("tele/neu/SENSOR", 6)]
+
+
+def test_zweites_ziel_ist_unabhaengig(datenbank, monkeypatch, tmp_path):
+    zweite, gemeldet = Attrappe(), []
+    for k, v in datenbank.ziel.items():
+        monkeypatch.setenv("INFLUX_" + k.upper(), v)
+    monkeypatch.setenv("INFLUX_WEITERE", json.dumps({"neu": zweite.ziel}))
+    monkeypatch.setenv("INFLUX_PUFFER", str(tmp_path / "influx"))
+    monkeypatch.setattr(influx, "_schreiber", {})
+    monkeypatch.setattr(influx, "_stand", {"gemeldet": 0, "hinweise": set()})
+    monkeypatch.setattr(influx, "melde", lambda art, daten: gemeldet.append(daten))
+    monkeypatch.setattr(influx, "PAUSEN", [0.05])
+    zweite.status = (503, "")
+    influx.schreibe("alt", {}, {"a": 1})
+    influx.schreibe("strom", {}, {"a": 1}, ziel="neu")
+    influx.schreibe("strom", {}, {"a": 1}, ziel="fehlt")
+    warte_bis(lambda: datenbank.zeilen and influx._schreiber["neu", "Roh daten"].ausgelagert)
+    assert list((tmp_path / "influx-ziele/neu").rglob("*.lp")) and not list((tmp_path / "influx").rglob("*.lp"))
+    influx._melde(True)
+    assert gemeldet[-1][""]["fehler"] is None and "503" in gemeldet[-1]["neu"]["fehler"]
+    assert "fehlt" in influx._stand["hinweise"] and len(influx._schreiber) == 2
+    zweite.status = None
+    warte_bis(lambda: zweite.zeilen)
+    assert zweite.zeilen[0].startswith("strom ") and len(datenbank.zeilen) == 1
+    zweite.server.shutdown()
+    zweite.server.server_close()

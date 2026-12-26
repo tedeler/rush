@@ -52,6 +52,7 @@ class Einstellungen:
             "git": {"github": {"url": "", "token": ""}, "gitea": {"url": "", "token": ""}},
             "neustart": {"an": False, "url": "", "container": "mosquitto", "schluessel": secrets.token_hex(16)},
             "influx": {"url": "", "org": "", "bucket": "", "token": ""},
+            "influx_weitere": {},        # {Name: wie influx}
             "update": {"an": True, "minuten": 5},
         }
         for name, wert in lies_json(self.DATEI).items():

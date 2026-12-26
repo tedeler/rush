@@ -234,32 +234,47 @@ class Schreiber:
             _melde(bool(war))
 
 
-_schreiber = {}        # {Bucket: Schreiber}
+_schreiber = {}        # {(Ziel, Bucket): Schreiber}, "" ist das Ziel aus den Einstellungen ohne Namen
 _anlegen = threading.Lock()
-_stand = {"gemeldet": 0, "hinweis": False}
+_stand = {"gemeldet": 0, "hinweise": set()}
 
 
 def _melde(sofort):
     if sofort or time.monotonic() - _stand["gemeldet"] > 10:
         _stand["gemeldet"] = time.monotonic()
-        alle = list(_schreiber.values())
-        melde("influx", {"geschrieben": sum(s.geschrieben for s in alle), "zuletzt": max((s.zuletzt or 0 for s in alle), default=0),
-                         "wartend": sum(s.ausgelagert + len(s.wartend) for s in alle),
-                         "fehler": next((s.fehler for s in alle if s.fehler), None)})
+        je_ziel = {}
+        for (ziel, _), s in list(_schreiber.items()):
+            je_ziel.setdefault(ziel, []).append(s)
+        melde("influx", {ziel: {
+            "geschrieben": sum(s.geschrieben for s in alle), "zuletzt": max(s.zuletzt or 0 for s in alle),
+            "wartend": sum(s.ausgelagert + len(s.wartend) for s in alle),
+            "fehler": next((s.fehler for s in alle if s.fehler), None)} for ziel, alle in je_ziel.items()})
 
 
-def schreibe(messung, tags, felder, bucket=None):
+def _ziel(name):
+    """Adresse, Organisation, Bucket und Schlüssel, None, wenn das Ziel nicht eingerichtet ist"""
+    if name:
+        return json.loads(os.environ.get("INFLUX_WEITERE") or "{}").get(name)
     ziel = {k: os.environ.get("INFLUX_" + k.upper(), "") for k in ("url", "org", "bucket", "token")}
-    if not ziel["url"] or os.environ.get("NUR_LESEN") == "true":
-        if not _stand["hinweis"]:
-            _stand["hinweis"] = True
-            log.warning("Werte gehen nicht nach InfluxDB: %s", "„Nur zuhören“ ist an" if ziel["url"] else
-                        "In den Einstellungen ist keine InfluxDB eingetragen")
+    return ziel if ziel["url"] else None
+
+
+def schreibe(messung, tags, felder, bucket=None, ziel=None):
+    name = ziel or ""
+    daten = _ziel(name)
+    if not daten or os.environ.get("NUR_LESEN") == "true":
+        if name not in _stand["hinweise"]:
+            _stand["hinweise"].add(name)
+            log.warning("Werte gehen nicht nach InfluxDB%s: %s", f" ({name})" if name else "",
+                        "„Nur zuhören“ ist an" if daten else "In den Einstellungen ist dieses Ziel nicht eingetragen"
+                        if name else "In den Einstellungen ist keine InfluxDB eingetragen")
         return
     if text := zeile(messung, tags, felder, int(time.time() * 1000)):
-        name = bucket or ziel["bucket"]
-        if name not in _schreiber:
+        bucket = bucket or daten["bucket"]
+        if (name, bucket) not in _schreiber:
             with _anlegen:
-                if name not in _schreiber:
-                    _schreiber[name] = Schreiber({**ziel, "bucket": name}, os.environ["INFLUX_PUFFER"])
-        _schreiber[name].dazu(text)
+                if (name, bucket) not in _schreiber:
+                    puffer = Path(os.environ["INFLUX_PUFFER"])       # je Ziel ein eigener Ordner
+                    _schreiber[name, bucket] = Schreiber(
+                        {**daten, "bucket": bucket}, puffer.with_name(puffer.name + "-ziele") / name if name else puffer)
+        _schreiber[name, bucket].dazu(text)

@@ -35,7 +35,7 @@ class Motor:
         self.bereit = asyncio.Event()
         self.fehler = {}              # Skript → letzter Fehler
         self.geladen = {}             # Skript → Zeitpunkt
-        self.influx = {}              # letzter Stand der Übertragung nach InfluxDB
+        self.influx = {}              # {Ziel: letzter Stand der Übertragung nach InfluxDB}
         self.dienste = {}             # {Name: letzte Prüfung}
         self.geraete = {}             # {Name: Beginn der laufenden Frist}
         self._letzter = None          # Skript, zu dem gerade ein Traceback durchläuft
@@ -133,7 +133,8 @@ class Motor:
                 "MQTT_UNGEPRUEFT": str(bool(mqtt["tls"] and mqtt["ungeprueft"])).lower(),
                 "RUSH_MELDUNGEN": "true", "NUR_LESEN": str(bool(mqtt["nur_lesen"])).lower(),
                 "INFLUX_PUFFER": str(DATEN / "influx"),
-                **{"INFLUX_" + k.upper(): v for k, v in self.einstellungen["influx"].items()}},
+                **{"INFLUX_" + k.upper(): v for k, v in self.einstellungen["influx"].items()},
+                "INFLUX_WEITERE": json.dumps(self.einstellungen["influx_weitere"])},
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
             limit=1 << 20)
         while True:

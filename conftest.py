@@ -58,10 +58,11 @@ def skript(rule_testing):
 
 @pytest.fixture
 def influx(monkeypatch):
-    """Sammelt, was ein Skript nach InfluxDB schreibt: [(Messung, Tags, Felder)], bei eigenem Bucket mit ihm als viertem"""
+    """Sammelt, was ein Skript nach InfluxDB schreibt: [(Messung, Tags, Felder)], bei eigenem Bucket mit ihm als viertem, bei einem
+    weiteren Ziel (Messung, Tags, Felder, Bucket oder None, Ziel)"""
     liste = []
-    monkeypatch.setattr("haus.influx.schreibe", lambda messung, tags, felder, bucket=None: liste.append(
-        (messung, tags, felder, bucket) if bucket else (messung, tags, felder)))
+    monkeypatch.setattr("haus.influx.schreibe", lambda messung, tags, felder, bucket=None, ziel=None: liste.append(
+        (messung, tags, felder, bucket, ziel) if ziel else (messung, tags, felder, bucket) if bucket else (messung, tags, felder)))
     return liste
 
 

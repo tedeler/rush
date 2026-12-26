@@ -197,7 +197,8 @@ async def status(anfrage):
                   "systemfehler": z.motor.fehler.get(SYSTEMREGEL)},
         "mqtt": {"eingerichtet": bool(m["host"]), "host": m["host"], "verbunden": z.beobachter.verbunden,
                  "fehler": z.beobachter.fehler, "topics": len(z.beobachter.topics), "nur_lesen": m["nur_lesen"]},
-        "influx": {"eingerichtet": bool(z.einstellungen["influx"]["url"]), **z.motor.influx},
+        "influx": {"eingerichtet": bool(z.einstellungen["influx"]["url"]), **z.motor.influx.get("", {}),
+                   "weitere": [{"name": n, **z.motor.influx.get(n, {})} for n in z.einstellungen["influx_weitere"]]},
         "jetzt": time.time(), "wache": wache, "skripte": skripte, "uebersetzt": len(topics.get("werte") or []),
         "server": {k: {"name": n, "eingerichtet": bool(z.einstellungen["git"][k]["url"]),
                        **{x: y for x, y in z.server.get(k, {}).items() if x != "pruefung"}}
@@ -530,13 +531,18 @@ async def abgleich_details(anfrage):
 
 # ---- Einstellungen ----
 
+def _influx_ohne_schluessel(i):
+    return {**{k: v for k, v in i.items() if k != "token"}, "hat_token": bool(i["token"])}
+
+
 @routen.get("/api/einstellungen")
 async def einstellungen(anfrage):
     e = anfrage.app[Z].einstellungen
     return web.json_response({
         "mqtt": {**{k: v for k, v in e["mqtt"].items() if k != "passwort"}, "hat_passwort": bool(e["mqtt"]["passwort"])},
         "git": {k: {"url": g["url"], "hat_token": bool(g["token"])} for k, g in e["git"].items()},
-        "influx": {**{k: v for k, v in e["influx"].items() if k != "token"}, "hat_token": bool(e["influx"]["token"])},
+        "influx": _influx_ohne_schluessel(e["influx"]),
+        "influx_weitere": {n: _influx_ohne_schluessel(i) for n, i in e["influx_weitere"].items()},
         "neustart": e["neustart"], "update": e["update"]})
 
 
@@ -630,13 +636,19 @@ async def setze_neustart(anfrage):
 @routen.post("/api/einstellungen/influx")
 async def setze_influx(anfrage):
     z, d = anfrage.app[Z], await _daten(anfrage, "url", "org", "bucket")
-    alt = z.einstellungen["influx"]
+    leer, weitere = dict.fromkeys(("url", "org", "bucket", "token"), ""), z.einstellungen["influx_weitere"]
+    name = str(d.get("name") or "").strip()          # leer ist das erste Ziel, das Skripte ohne Angabe benutzen
+    if name and not re.fullmatch(r"[a-z0-9_-]{1,30}", name):
+        raise Meldung("Der Name besteht aus Kleinbuchstaben, Ziffern, - und _.", 400)
+    if d.get("neu") and name in weitere:
+        raise Meldung("Diesen Namen gibt es schon.", 400)
+    alt = weitere.get(name, leer) if name else z.einstellungen["influx"]
     neu = {k: str(d[k]).strip() for k in ("url", "org", "bucket")}
     neu["url"] = neu["url"].rstrip("/")
     # Ein gespeicherter Schlüssel geht nie an eine andere Adresse
     neu["token"] = str(d["token"]).strip() if d.get("token") else alt["token"] if neu["url"] == alt["url"] else ""
     if not neu["url"]:
-        neu = dict.fromkeys(alt, "")
+        neu = leer
     else:
         if not re.fullmatch(r"https?://[^\s/@?#]+(/[^\s@?#]*)?", neu["url"]):
             raise Meldung("Die Adresse hat die Form http://name:8086", 400)
@@ -646,7 +658,12 @@ async def setze_influx(anfrage):
             raise Meldung("Der Schlüssel enthält ungültige Zeichen.", 400)
         if fehler := await asyncio.to_thread(influx.teste, neu):
             raise Meldung(fehler, 400)
-    z.einstellungen.daten["influx"] = neu
+    if not name:
+        z.einstellungen.daten["influx"] = neu
+    elif neu["url"]:
+        weitere[name] = neu
+    else:
+        weitere.pop(name, None)
     z.einstellungen.sichern()
     await z.starte_skripte()
     return web.json_response({"ok": True})

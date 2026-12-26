@@ -235,13 +235,14 @@ class Regel(HABApp.Rule):
         laeufe.schritt(self, "sendet", topic=topic, wert=wert, gesendet=os.environ.get("NUR_LESEN") != "true")
         self.mqtt.publish(topic, wert, retain=behalten)
 
-    def influx(self, messung, tags, felder, bucket=None):
+    def influx(self, messung, tags, felder, bucket=None, ziel=None):
         """Schreibt Messwerte mit der jetzigen Uhrzeit nach InfluxDB: influx("Klima", {"raum": "bad"}, {"Temperatur": 21.5})
 
+        ziel: Name einer weiteren InfluxDB aus den Einstellungen, ohne Angabe die erste.
         bucket: ein anderer als der aus den Einstellungen. Zahlen werden float, für integer: haus.influx.Ganzzahl(5)"""
         laeufe.schritt(self, "influx", text=" ".join(
-            [messung, *map(str, tags.values())]) + ": " + ", ".join(f"{k} {als_text(v)}" for k, v in felder.items() if v is not None))
-        influx.schreibe(messung, tags, felder, bucket)
+            [*([f"({ziel})"] if ziel else []), messung, *map(str, tags.values())]) + ": " + ", ".join(f"{k} {als_text(v)}" for k, v in felder.items() if v is not None))
+        influx.schreibe(messung, tags, felder, bucket, ziel)
 
     def timer(self, sekunden, funktion):
         """Timer anlegen. Er läuft erst mit starte()."""
