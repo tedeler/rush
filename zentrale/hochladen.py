@@ -9,7 +9,7 @@ from zentrale.ablauf import Meldung
 HOECHSTENS = 200                  # Dateien
 GROESSE = 500_000                 # Bytes je Datei
 NAME = re.compile(r"[a-z][a-z0-9_]{0,60}\.py")
-TABELLEN = {"topics.yml", "dienste.yml"}
+TABELLEN = {"topics.yml", "dienste.yml", "datenpunkte.yml", "szenen.yml"}
 
 
 def ordne_zu(pfad):

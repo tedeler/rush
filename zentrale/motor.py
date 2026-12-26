@@ -56,6 +56,9 @@ class Motor:
         for name in ("regeln", "tabellen"):
             (LAUF / name).mkdir(parents=True, exist_ok=True)
         quelle = ordner / "skripte"
+        for datei in (LAUF / "tabellen").glob("*.yml"):      # eine Tabelle, die es in dieser Version nicht gibt, gilt auch nicht mehr
+            if not (quelle / "tabellen" / datei.name).exists():
+                datei.unlink()
         for datei in quelle.glob("tabellen/*.yml"):
             _schreibe(LAUF / "tabellen" / datei.name, datei.read_text("utf-8"))
         aus = ausgeschaltet(quelle / "tabellen/ausgeschaltet.yml")

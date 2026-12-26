@@ -22,6 +22,10 @@ def test_dienste():
     tabellen.dienste()
 
 
+def test_datenpunkte_und_szenen():
+    tabellen.szenen(tabellen.datenpunkte())
+
+
 @pytest.mark.parametrize("datei", REGELN, ids=lambda d: d.name)
 async def test_laedt(datei, broker):
     runpy.run_path(str(datei))

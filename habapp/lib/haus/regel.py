@@ -3,6 +3,8 @@ import datetime
 import logging
 import os
 import re
+import threading
+import weakref
 
 import HABApp
 from astral import sun
@@ -13,13 +15,16 @@ from HABApp.mqtt.connection.messages import MessagesHandler
 from HABApp.mqtt.events import MqttValueUpdateEventFilter
 from HABApp.mqtt.items import MqttItem
 
-from haus import influx, laeufe
+from haus import datenpunkte, influx, laeufe, tabellen
 from haus.laeufe import als_text
 from haus.wandeln import FeldFehlt, feld_lesen, schalter, zahl
 
 _original = MessagesHandler.msg_to_event
 _empfang = {"gespeichert": False}
 _muster = {}      # {Topic-Filter: passender regulärer Ausdruck}
+_punkte = {}      # {Topic: Datenpunkte, die dort ihren Wert lesen}
+_letzte = {}      # {Topic: letzte Nachricht}, die neueste hinten. Der Broker wiederholt sie einem neuen Skript nicht.
+_schloss = threading.Lock()
 
 
 class MusterEvent:
@@ -39,6 +44,14 @@ def _als_ausdruck(filter_):
 def _msg_to_event(self, topic, payload, retain):
     """HABApp sagt Regeln nicht, ob der Broker nur einen gespeicherten Wert wiederholt. Das merken wir uns hier."""
     _empfang["gespeichert"] = retain
+    # Hier kommen die Nachrichten der Reihe nach an. Die Skripte ruft HABApp danach in mehreren Threads zugleich auf.
+    with _schloss:
+        _letzte.pop(topic, None)
+        if payload not in (None, "") and not isinstance(payload, bytes):
+            _letzte[topic] = payload
+        punkte = list(_punkte.get(topic, ()))
+    for punkt in punkte:
+        punkt.nimm(topic, payload)
     try:
         _original(self, topic, payload, retain)
     finally:
@@ -122,32 +135,42 @@ def _uhrzeit(angabe):
 
 
 class Befehl:
-    """Ein gesendeter Befehl, der auf seine Bestätigung wartet. Angelegt wird er mit Regel.befehl()."""
+    """Ein gesendeter Befehl, der auf seine Bestätigung wartet. Angelegt wird er mit Regel.befehl() oder Regel.setze().
 
-    def __init__(self, regel, topic, wert, bestaetigung, feld, erwartet, toleranz, zeit, versuche, bei_erfolg, bei_fehler):
-        self._regel, self._topic, self._wert, self._status = regel, topic, wert, bestaetigung
-        self._feld, self._erwartet, self._toleranz = feld, erwartet, toleranz
-        self._zeit, self._versuche, self._versuch = zeit, versuche, 0
+    quellen: {Topic: Funktion, die sagt, ob eine Nachricht von dort den Befehl bestätigt}"""
+
+    def __init__(self, regel, topic, wert, quellen, erwartet, zeit, versuche, bei_erfolg, bei_fehler, steht_schon=None):
+        self._regel, self._topic, self._wert, self._status = regel, topic, wert, " oder ".join(quellen)
+        self.erwartet, self._zeit, self._versuche, self._versuch = erwartet, zeit, versuche, 0
         self._bei_erfolg, self._bei_fehler = bei_erfolg, bei_fehler
         self._uhr = None
         self._erfolg = laeufe.fortsetzung(regel, self._bestaetigt)      # gehört zum selben Aufruf wie der Befehl
-        stand_schon = self._passt(regel.merke(bestaetigung).value)
-        self._hoerer = regel.listen_event(bestaetigung, self._nachricht, MqttValueUpdateEventFilter())
-        regel._befehle[topic] = self
+        if steht_schon is None:
+            steht_schon = any(passt(regel.merke(t).value) for t, passt in quellen.items())
+        self._hoerer = [regel.listen_event(t, lambda e, passt=passt: self._nachricht(passt, e.value), MqttValueUpdateEventFilter())
+                        for t, passt in quellen.items()]
         self._sende()
-        if stand_schon and self._hoerer:       # viele Geräte melden sich nur, wenn sich etwas ändert
+        if steht_schon and self._hoerer:       # viele Geräte melden sich nur, wenn sich etwas ändert
             self._erfolg()
 
-    def _passt(self, roh):
-        try:
-            wert = feld_lesen(roh, self._feld) if self._feld else roh
-        except FeldFehlt:
-            return False
-        return wert is not None and _bestaetigt(wert, self._erwartet, self._toleranz)
+    @property
+    def wartet(self):
+        return bool(self._hoerer)
 
-    def _nachricht(self, e):
-        if self._hoerer and self._passt(e.value):
+    def _nachricht(self, passt, roh):
+        if self._hoerer and passt(roh):
             self._erfolg()
+
+    def _beende(self):
+        """True nur beim ersten Mal, auch wenn zwei Nachrichten zugleich bestätigen."""
+        with self._regel._schloss:
+            hoerer, self._hoerer = self._hoerer, []
+            uhr, self._uhr = self._uhr, None
+        if uhr:
+            uhr.cancel()
+        for h in hoerer:
+            h.cancel()
+        return bool(hoerer)
 
     def _sende(self):
         self._versuch += 1
@@ -155,7 +178,8 @@ class Befehl:
         self._regel.sende(self._topic, self._wert)
 
     def _bestaetigt(self):
-        self.stoppe()
+        if not self._beende():
+            return
         laeufe.schritt(self._regel, "bestaetigt", text=f"Bestätigt von {self._status}" + (
             f" nach {self._versuch} Versuchen" if self._versuch > 1 else ""))
         if self._bei_erfolg:
@@ -163,12 +187,15 @@ class Befehl:
 
     def _abgelaufen(self):
         self._uhr = None
+        if not self._hoerer:
+            return
         if self._versuch < self._versuche:
             self._sende()
             return
-        self.stoppe()
+        if not self._beende():
+            return
         text = (f"{self._topic} = {als_text(self._wert)} wurde nicht bestätigt: {self._status} meldet nach "
-                f"{self._versuche} {'Versuch' if self._versuche == 1 else 'Versuchen'} nicht {als_text(self._erwartet)}")
+                f"{self._versuche} {'Versuch' if self._versuche == 1 else 'Versuchen'} nicht {als_text(self.erwartet)}")
         laeufe.schritt(self._regel, "fehler", text=text)
         self._regel.log.warning("%s", text)
         if self._bei_fehler:
@@ -176,12 +203,25 @@ class Befehl:
 
     def stoppe(self):
         """Wartet nicht weiter und sendet nicht noch einmal."""
-        if self._uhr:
-            self._uhr.cancel()
-            self._uhr = None
-        if self._hoerer:
-            self._hoerer.cancel()
-            self._hoerer = None
+        self._beende()
+
+
+class Punkt:
+    """Behält den letzten guten Wert eines Datenpunkts, auch wenn eine Nachricht nur andere Felder enthält."""
+
+    def __init__(self, eintrag):
+        self.eintrag, self.wert = eintrag, None
+        topics = {t for t, _ in datenpunkte.quellen(eintrag)}
+        with _schloss:
+            for t, roh in _letzte.items() if len(topics) > 1 else [(t, _letzte.get(t)) for t in topics]:
+                if t in topics:
+                    self.nimm(t, roh)
+            for t in topics:
+                _punkte.setdefault(t, weakref.WeakSet()).add(self)      # verschwindet mit dem Skript
+
+    def nimm(self, topic, roh):
+        if roh is not None and (wert := datenpunkte.lies(self.eintrag, topic, roh)) is not None:
+            self.wert = wert
 
 
 class Timer:
@@ -202,11 +242,13 @@ class Timer:
 class Regel(HABApp.Rule):
     def __init__(self):
         super().__init__()
+        self._schloss = threading.RLock()
         self.datei = laeufe.dateiname()
         self.log = logging.getLogger(f"haus.{type(self).__name__}")
         self._pause = None
         self._gesendet = {}      # {Topic: zuletzt mit nur_aenderung gesendeter Wert}
-        self._befehle = {}       # {Topic: Befehl, der auf seine Bestätigung wartet}
+        self._befehle = {}       # {Topic oder Datenpunkt: Befehl, der auf seine Bestätigung wartet}
+        self._punkte = {}        # {Name: Punkt}
         laeufe.rufe(self, "Start", self.start)
 
     def start(self):
@@ -330,21 +372,31 @@ class Regel(HABApp.Rule):
 
         funktion läuft erst, wenn so viele Sekunden lang nichts mehr kam, und bekommt die letzte Meldung.
         spaetestens: nach so vielen Sekunden auch dann, wenn ständig etwas kommt."""
-        uhren, letzte = {}, [None]
+        uhren, letzte, schloss = {}, [None], threading.Lock()      # {Name: (Nummer, Uhr)}
 
-        def ablauf():
-            for uhr in uhren.values():
-                uhr.cancel()
-            uhren.clear()
-            letzte[0]()
+        def stelle(name, zeit):
+            nummer = object()
+            uhren[name] = nummer, self.run.once(zeit, ablauf, name, nummer)
+
+        def ablauf(name, nummer):
+            with schloss:
+                if uhren.get(name, (None,))[0] is not nummer:      # inzwischen kam doch noch etwas
+                    return
+                uhren.pop(name)      # die eben abgelaufene Uhr abzubrechen meldet der Planer als Fehler
+                for _, uhr in uhren.values():
+                    uhr.cancel()
+                uhren.clear()
+                jetzt = letzte[0]
+            jetzt()
 
         def rufe(*werte):
-            letzte[0] = laeufe.fortsetzung(self, lambda: funktion(*werte))
-            if "ruhe" in uhren:
-                uhren.pop("ruhe").cancel()
-            uhren["ruhe"] = self.run.once(sekunden, ablauf)
-            if spaetestens is not None and "ende" not in uhren:
-                uhren["ende"] = self.run.once(spaetestens, ablauf)
+            with schloss:
+                letzte[0] = laeufe.fortsetzung(self, lambda: funktion(*werte))
+                if "ruhe" in uhren:
+                    uhren.pop("ruhe")[1].cancel()
+                stelle("ruhe", sekunden)
+                if spaetestens is not None and "ende" not in uhren:
+                    stelle("ende", spaetestens)
         return rufe
 
     def seit(self, topic, meldung=False):
@@ -376,12 +428,52 @@ class Regel(HABApp.Rule):
             raise ValueError("Umschalten lässt sich nicht wiederholen. Bitte ON oder OFF senden")
         if versuche < 1:
             raise ValueError("versuche muss mindestens 1 sein")
-        if alt := self._befehle.pop(topic, None):
+
+        def passt(roh):
+            try:
+                gemeldet = feld_lesen(roh, feld) if feld else roh
+            except FeldFehlt:
+                return False
+            return gemeldet is not None and _bestaetigt(gemeldet, erwartet, toleranz)
+        self._sende_bis(topic, topic, wert, {bestaetigung: passt}, erwartet, zeit, versuche, bei_erfolg, bei_fehler)
+
+    def _sende_bis(self, schluessel, topic, wert, *mehr, **mehr_benannt):
+        if alt := self._befehle.pop(schluessel, None):
             alt.stoppe()
         if os.environ.get("NUR_LESEN") == "true":      # es geht nichts hinaus, also kommt auch keine Bestätigung
             self.sende(topic, wert)
             return
-        Befehl(self, topic, wert, bestaetigung, feld, erwartet, toleranz, zeit, versuche, bei_erfolg, bei_fehler)
+        # Die Bestätigung kann sofort kommen und selbst wieder einen Befehl auslösen, der dann der neuere ist
+        befehl = Befehl(self, topic, wert, *mehr, **mehr_benannt)
+        self._befehle.setdefault(schluessel, befehl)
+
+    def _punkt(self, name):
+        eintrag = tabellen.datenpunkt(name)
+        with self._schloss:
+            if (punkt := self._punkte.get(name)) is None or punkt.eintrag != eintrag:
+                punkt = self._punkte[name] = Punkt(eintrag)
+        return punkt
+
+    def lies(self, punkt):
+        """Der jetzige Wert eines Datenpunkts: ON oder OFF, eine Zahl oder ein Text. None, solange keiner bekannt ist.
+
+        Datenpunkte stehen in der Oberfläche unter Szenen, Datenpunkte. In start() einmal aufrufen, sonst kennt das Skript
+        Werte, die der Broker nicht speichert, erst ab der ersten Abfrage."""
+        return self._punkt(punkt).wert
+
+    def setze(self, punkt, wert, zeit=10, versuche=3, bei_erfolg=None, bei_fehler=None):
+        """Setzt einen Datenpunkt und prüft wie befehl(), ob das Gerät den Wert annimmt: self.setze("stehlampe", "ON")
+
+        Welches Topic welche Nachricht braucht, weiß der Datenpunkt."""
+        if versuche < 1:
+            raise ValueError("versuche muss mindestens 1 sein")
+        p = self._punkt(punkt)
+        e, roh, wert = p.eintrag, datenpunkte.nachricht(p.eintrag, wert), datenpunkte.pruefe_wert(p.eintrag, wert)
+
+        def passt(topic):
+            return lambda nachricht: datenpunkte.stimmt(e, datenpunkte.lies(e, topic, nachricht), wert)
+        self._sende_bis(f"punkt {punkt}", e["setzen"], roh, {t: passt(t) for t, _ in datenpunkte.quellen(e)}, wert, zeit, versuche,
+                        bei_erfolg, bei_fehler, steht_schon=datenpunkte.stimmt(e, p.wert, wert))
 
     def sende(self, topic, wert, behalten=False, nur_aenderung=False):
         """nur_aenderung: nur, wenn dieses Skript zuletzt etwas anderes gesendet hat. Für berechnete Werte, nicht für Befehle:

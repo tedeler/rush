@@ -7,6 +7,7 @@ from aiomqtt import Message
 from HABApp.mqtt.mqtt_payload import get_msg_payload
 from HABApp.testing.conftest import *  # noqa: F403  (Fixtures von HABApp: simulierte Zeit und MQTT)
 
+from haus import regel
 from haus.regel import Regel
 
 REGELN = Path(__file__).parent / "skripte/regeln"
@@ -46,6 +47,7 @@ class Broker:
 
 @pytest.fixture
 def broker(rule_testing, mqtt_msg_handler, time_control):
+    regel._letzte.clear()
     return Broker(mqtt_msg_handler, time_control)
 
 

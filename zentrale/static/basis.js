@@ -15,6 +15,7 @@ export const setze = (e, ...kinder) => { e.replaceChildren(...kinder.flat(3).fil
 
 const PFADE = {
   uebersicht: "M4 11 12 4l8 7M6 10v10h12V10M10 20v-5h4v5", skripte: "m8 7-5 5 5 5M16 7l5 5-5 5M13.500 5l-3 14",
+  szenen: "M5 4h14v10H5ZM9 20h6M12 14v6M9 9l2 2 4-4",
   live: "M4 12h3m10 0h3M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM6.500 6.500a8 8 0 0 0 0 11M17.500 6.500a8 8 0 0 1 0 11",
   topics: "M4 6h16M4 12h10M4 18h6M18 11v8m-3-3 3 3 3-3", ueberwachung: "M3 12h4l3-7 4 14 3-7h4",
   versionen: "M6 4v10a4 4 0 0 0 4 4h4M6 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM16 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z",

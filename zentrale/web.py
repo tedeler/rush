@@ -4,15 +4,18 @@ import hashlib
 import hmac
 import re
 import secrets
+import tempfile
 import time
 from pathlib import Path
 
 from aiohttp import web
 from yarl import URL
 
+from haus import datenpunkte as dp
 from haus import influx
+from haus import tabellen as haus
 from haus.tabellen import TabellenFehler
-from zentrale import baukasten, hochladen, kanaele, laeufe, lage, mqtt, tabellen
+from zentrale import baukasten, hochladen, kanaele, laeufe, lage, mqtt, tabellen, vorschlaege
 from zentrale.ablage import QUELLE, SERVER
 from zentrale.ablauf import Meldung, git_klartext
 from zentrale.benachrichtigung import mit_praefix
@@ -24,7 +27,7 @@ STATIC = Path(__file__).with_name("static")
 VORLAGEN = Path(__file__).with_name("vorlagen")
 COOKIE, DAUER = "zentrale", 60 * 86400
 ERLAUBT = re.compile(r"skripte/(regeln/[a-z][a-z0-9_]{0,60}\.py|tests/test_[a-z0-9_]{1,60}\.py|"
-                     r"tabellen/(topics|dienste)\.yml)")
+                     r"tabellen/(topics|dienste|datenpunkte|szenen)\.yml)")
 OFFEN = {"/api/gesund", "/api/sitzung", "/api/einrichten", "/api/anmelden"}
 Z = web.AppKey("zentrale", object)
 CODE = web.AppKey("code", str)
@@ -389,26 +392,122 @@ async def tabelle_aendern(anfrage):
     eintrag, alt = d["eintrag"], d.get("alt")
     if eintrag is None and alt is None or eintrag is not None and not isinstance(eintrag, dict):
         raise Meldung("Ungültiger Eintrag", 400)
-    pfad = tabellen.DIENSTE if liste in ("dienste", "gruppen") else tabellen.TOPICS
+    pfad = {"werte": tabellen.TOPICS, "befehle": tabellen.TOPICS, "datenpunkte": tabellen.DATENPUNKTE,
+            "szenen": tabellen.SZENEN}.get(liste, tabellen.DIENSTE)
+    if liste == "datenpunkte" and eintrag is None and (
+            drin := [s.get("titel") or n for n, s in (await _punkte_und_szenen(z))[1].items() if alt in [m["punkt"] for m in s["punkte"]]]):
+        raise Meldung(f"Der Datenpunkt gehört noch zu: {', '.join(drin)}", 400)
+    if liste == "szenen" and eintrag is not None and alt is None:
+        await _pruefe_szenenname(z, eintrag.get("name"))
     try:
-        text = tabellen.setze(await z.repo.datei("main", pfad), liste, eintrag, alt)
+        text = tabellen.setze(await z.repo.datei("main", pfad) or tabellen.LEER.get(pfad), liste, eintrag, alt)
     except KeyError:
         raise Meldung("Diesen Eintrag gibt es nicht mehr.") from None
-    _pruefe_tabelle(pfad, text)
+    if pfad in tabellen.LEER:
+        punkte, szenen = await _punkte_und_szenen(z, {pfad: text})
+        if liste == "szenen" and eintrag and (heikel := haus.unbestaetigt(szenen[eintrag["name"]], punkte)):
+            titel = ", ".join(punkte[n].get("titel") or n for n in heikel)
+            raise Meldung(f"Bitte ausdrücklich bestätigen, dass die Szene auch das schaltet: {titel}", 400, heikel=heikel)
+    else:
+        _pruefe_tabelle(pfad, text)
     name = alt if eintrag is None else eintrag.get(tabellen.SCHLUESSEL[liste])
     verb = "gelöscht" if eintrag is None else "geändert" if alt else "hinzugefügt"
-    return web.json_response(await z.aendere({pfad: text}, f"{name} {verb}"))
+    antwort = await z.aendere({pfad: text}, f"{'Szene ' if liste == 'szenen' else ''}{name} {verb}")
+    if liste == "szenen" and eintrag is None and antwort["ok"] and z.beobachter.verbunden and not z.einstellungen["mqtt"]["nur_lesen"]:
+        for ende in ("", "/vorher"):       # sonst behält der Broker den Zustand einer Szene, die es nicht mehr gibt
+            await z.beobachter.sende(f"haus/szene/{alt}{ende}", "", True)
+    return web.json_response(antwort)
 
 
 def _pruefe_tabelle(pfad, text):
     """Verständliche Meldung sofort, statt erst im Test."""
-    import tempfile
-
-    from haus import tabellen as haus
     with tempfile.NamedTemporaryFile("w", suffix=".yml", encoding="utf-8") as f:
         f.write(text)
         f.flush()
         (haus.dienste if pfad == tabellen.DIENSTE else haus.topics)(f.name)
+
+
+# ---- Datenpunkte und Szenen ----
+
+async def _punkte_und_szenen(z, neu=None):
+    """({Name: Datenpunkt}, {Name: Szene}), zusammen geprüft. neu: {Pfad: Text}, der noch nicht gespeichert ist"""
+    with tempfile.TemporaryDirectory() as ordner:
+        dateien = {}
+        for pfad in tabellen.LEER:
+            dateien[pfad] = Path(ordner) / Path(pfad).name
+            text = (neu or {}).get(pfad) or await z.repo.datei("main", pfad)
+            dateien[pfad].write_text(text or tabellen.LEER[pfad], "utf-8")
+        punkte = haus.datenpunkte(dateien[tabellen.DATENPUNKTE])
+        return punkte, haus.szenen(punkte, dateien[tabellen.SZENEN])
+
+
+async def _pruefe_szenenname(z, name):
+    """Ein Skript aus der Vorlage Szene kann dasselbe Topic benutzen."""
+    if not isinstance(name, str) or not name:
+        raise Meldung("Bitte einen Namen eintragen.", 400)
+    for pfad in await z.repo.dateien("main", "skripte/regeln"):
+        if pfad.endswith(".py") and re.search(rf"haus/szene/{re.escape(name)}(?![a-z0-9_])", await z.repo.datei("main", pfad)):
+            raise Meldung(f"haus/szene/{name} benutzt schon das Skript {Path(pfad).name}. Bitte einen anderen Namen wählen.", 400)
+
+
+@routen.get("/api/szenen")
+async def zeige_szenen(anfrage):
+    z = anfrage.app[Z]
+    punkte, szenen = await _punkte_und_szenen(z)
+    werte = z.beobachter.punktwerte.werte
+    liste = []
+    for s in szenen.values():
+        soll, offen = dp.wirksam(punkte, {m["punkt"]: m["wert"] for m in s["punkte"]}), haus.unbestaetigt(s, punkte)
+        stand = []
+        for m in s["punkte"]:
+            e, ist = punkte[m["punkt"]], werte.get(m["punkt"], (None,))[0]
+            stand.append({**m, "titel": e.get("titel") or e["name"], "ist": ist, "einheit": e.get("einheit"), "zaehlt": m["punkt"] in soll,
+                          "stimmt": dp.stimmt(e, ist, m["wert"]), "offen": m["punkt"] in offen})
+        liste.append({**s, "punkte": stand, "aktiv": all(p["stimmt"] for p in stand if p["zaehlt"])})
+    return web.json_response({
+        "szenen": liste, "datenpunkte": [{**e, "heikel": dp.ist_heikel(e), "wert": werte.get(n, (None, None))[0],
+                                          "zeit": werte.get(n, (None, None))[1]} for n, e in punkte.items()]})
+
+
+@routen.post("/api/szenen/{name}/schalten")
+async def schalte_szene(anfrage):
+    z, d, name = anfrage.app[Z], await _daten(anfrage, "an"), anfrage.match_info["name"]
+    if name not in (await _punkte_und_szenen(z))[1]:
+        raise Meldung("Diese Szene gibt es nicht.", 404)
+    if z.einstellungen["mqtt"]["nur_lesen"]:
+        raise Meldung("In den Einstellungen ist „Nur zuhören“ eingeschaltet.")
+    if z.motor.zustand != "läuft":
+        raise Meldung("Die Skripte starten gerade. Bitte gleich noch einmal versuchen.")
+    await z.beobachter.sende(f"haus/szene/{name}/set", "ON" if d["an"] else "OFF")
+    return web.json_response({"ok": True})
+
+
+@routen.get("/api/datenpunkte/vorschlaege")
+async def zeige_vorschlaege(anfrage):
+    z = anfrage.app[Z]
+    punkte, _ = await _punkte_und_szenen(z)
+    t = tabellen.lies(await z.repo.datei("main", tabellen.TOPICS))
+    topics = {n: x["wert"] for n in list(z.beobachter.topics) if not (x := z.beobachter.eintrag(n))["binaer"]}
+    gefunden = vorschlaege.finde(topics, punkte, t.get("werte") or [], t.get("befehle") or [])
+    for v in gefunden:
+        for topic, _ in dp.quellen(v["eintrag"]):
+            if v.get("wert") is None and topic in topics:
+                v["wert"] = dp.lies(v["eintrag"], topic, tabellen.wie_habapp(topics[topic]))
+    return web.json_response(gefunden)
+
+
+@routen.post("/api/datenpunkte")
+async def nimm_datenpunkte(anfrage):
+    """Übernimmt mehrere bestätigte Vorschläge in einer Version."""
+    z, d = anfrage.app[Z], await _daten(anfrage, "eintraege")
+    if not isinstance(d["eintraege"], list) or not d["eintraege"] or not all(isinstance(e, dict) for e in d["eintraege"]):
+        raise Meldung("Bitte mindestens einen Datenpunkt auswählen.", 400)
+    text = await z.repo.datei("main", tabellen.DATENPUNKTE) or tabellen.LEER[tabellen.DATENPUNKTE]
+    for e in d["eintraege"]:
+        text = tabellen.setze(text, "datenpunkte", e)
+    await _punkte_und_szenen(z, {tabellen.DATENPUNKTE: text})
+    was = f"{len(d['eintraege'])} Datenpunkte" if len(d["eintraege"]) > 1 else d["eintraege"][0]["name"]
+    return web.json_response(await z.aendere({tabellen.DATENPUNKTE: text}, f"{was} hinzugefügt"))
 
 
 # ---- Versionen ----

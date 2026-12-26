@@ -113,6 +113,10 @@ pre{font-family:var(--mono);font-size:13px;line-height:1.55;overflow:auto;margin
 .laeufe{border-top:1px solid var(--linie);margin-bottom:16px;overflow-wrap:anywhere}.laeufe h3{margin:18px 0 6px}.lauf{display:grid;grid-template-columns:76px minmax(0,1fr);gap:4px 12px;border-bottom:1px solid var(--linie);padding:10px 6px;font-size:15px}.lauf time{color:var(--leise);font-variant-numeric:tabular-nums}.lauf a{font-weight:600}.lauf .mono{font-size:13px}.viele{padding-bottom:14px}.viele p{margin:0 0 8px}.viele .lauf:first-of-type{border-top:1px solid var(--linie)}.lauf summary{cursor:pointer;color:var(--leise);font-size:14px;margin-top:4px}
 .lauf ul{list-style:none;margin:6px 0 0;padding:0 0 0 14px;border-left:2px solid var(--linie);display:grid;gap:4px}.lauf li.falsch{color:var(--schlecht)}
 
+/* Szenen */
+.szene{display:grid;gap:28px;max-width:900px}.szenen-wahl{margin-top:12px}.szenen-wert{flex:0 1 150px}.szenen-wert:has(>[hidden]){display:none}
+.vorschlag-kopf{margin-bottom:12px}.vorschlag-kopf>input{flex:1 1 220px;width:auto}
+
 /* Statistik */
 .tabelle{overflow-x:auto}.tabelle table{border-collapse:collapse;width:100%;font-size:15px}.tabelle th{text-align:left;font-weight:600;color:var(--leise);font-size:14px;padding:0 16px 8px 4px;white-space:nowrap}
 .tabelle td{border-top:1px solid var(--linie);padding:10px 16px 10px 4px;vertical-align:top;min-width:88px}.tabelle .zahl{text-align:right;font-variant-numeric:tabular-nums}.tabelle td.zahl{white-space:nowrap}

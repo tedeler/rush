@@ -75,6 +75,37 @@ def test_tabelle_behaelt_kommentare(z):
     assert z.api("tabellen")["werte"] == []
 
 
+def test_datenpunkte_und_szenen(z):
+    leer = z.api("versionen")[0]["sha"]
+    licht = {"name": "licht", "titel": "Licht", "lesen": "x/licht", "setzen": "x/licht/set", "typ": "schalter"}
+    schloss = {"name": "tuer", "titel": "Tür", "lesen": "x/schloss", "setzen": "x/schloss/set", "typ": "schalter", "heikel": True}
+    assert z.api("datenpunkte", {"eintraege": []})["code"] == 400
+    assert z.api("datenpunkte", {"eintraege": [licht, schloss]})["ok"]
+    assert not z.api("tabellen/datenpunkte", {"eintrag": {**licht, "name": "akku", "setzen": "victron/x/set"}}).get("ok")
+
+    szene = {"name": "abend", "titel": "Abend", "aus": "vorher", "punkte": [
+        {"punkt": "licht", "wert": "ON"}, {"punkt": "tuer", "wert": "ON"}]}
+    antwort = z.api("tabellen/szenen", {"eintrag": szene})
+    assert antwort["code"] == 400 and "Tür" in antwort["fehler"]
+    szene["punkte"][1]["bestaetigt"] = True
+    assert z.api("tabellen/szenen", {"eintrag": szene})["ok"]
+    d = z.api("szenen")
+    assert [(s["name"], s["aktiv"]) for s in d["szenen"]] == [("abend", False)] and [p["heikel"] for p in d["datenpunkte"]] == [False, True]
+    antwort = z.api("tabellen/datenpunkte", {"eintrag": None, "alt": "licht"})
+    assert antwort["code"] == 400 and "Abend" in antwort["fehler"]
+    assert z.api("szenen/gibtsnicht/schalten", {"an": True})["code"] == 404
+
+    assert z.speichere("film.py", SKRIPT.format(titel="Film") + "# haus/szene/film/set\n")["ok"]
+    antwort = z.api("tabellen/szenen", {"eintrag": {**szene, "name": "film"}})
+    assert antwort["code"] == 400 and "film.py" in antwort["fehler"]
+
+    # Eine Version ohne diese Tabellen lässt auch im laufenden Betrieb keine Szene übrig
+    warte_bis((z.daten / "lauf/tabellen/szenen.yml").exists)
+    assert z.api(f"versionen/{leer}/herstellen", {})["ok"]
+    assert z.api("szenen") == {"szenen": [], "datenpunkte": []}
+    warte_bis(lambda: not (z.daten / "lauf/tabellen/szenen.yml").exists())
+
+
 def test_autoupdate_nimmt_nur_gepruefte_skripte(z):
     gut = z.schiebe({"skripte/regeln/a.py": SKRIPT.format(titel="A")})
     z.api("abgleich", {})

@@ -1,6 +1,6 @@
-"""Szene
+"""Szene als Skript
 
-Stellt mehrere Geräte auf einmal ein und zeigt auf einem Topic, ob gerade alles so steht."""
+Für Szenen mit eigener Logik. Einfache Szenen speicherst du ohne Skript auf der Seite „Szenen“."""
 from haus.regel import Regel
 
 # ON, solange alles passt. ON an dasselbe Topic mit /set stellt die Szene her und schaltet nur, was abweicht.

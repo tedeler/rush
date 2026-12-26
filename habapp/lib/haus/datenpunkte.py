@@ -1,0 +1,80 @@
+"""Ein Datenpunkt ist ein Wert im Haus: Er weiß, wo er zu lesen ist, wie er gesetzt wird und was die Nachrichten bedeuten.
+
+Kennt weder MQTT noch HABApp, denn Skripte, Szenen und die Oberfläche benutzen dieselben Regeln.
+"""
+import re
+
+from haus.laeufe import als_text
+from haus.wandeln import FeldFehlt, feld_lesen, schalter, text, zahl
+
+# Woran sich Geräte erkennen lassen, die eine Szene nicht nebenbei schalten darf. „geschlossen“ und „clock“ zählen nicht.
+HEIKEL = re.compile(r"(?<![a-zäöüß])(lock|nuki|tor|hoftor|gartentor|gate|herd|ofen|gas|gasventil|scharf|unscharf)(?![a-zäöüß])"
+                    r"|schloss(?!en)|schloß|alarm|siren|garage|keymatic|verriegel|öffner|oeffner")
+
+
+def ist_heikel(e):
+    """Schlösser, Alarmanlagen und Ähnliches. Die Angabe in der Tabelle geht vor."""
+    if "heikel" in e:
+        return bool(e["heikel"])
+    return bool(HEIKEL.search(" ".join(str(e.get(k, "")) for k in ("name", "titel", "lesen", "setzen")).lower()))
+
+
+def quellen(e):
+    """[(Topic, Feld oder None)], die den Wert melden. Es gilt immer die neueste Nachricht."""
+    liste = [(e["lesen"], e.get("feld"))]
+    return liste + ([(e["ersatz"], e.get("ersatz_feld"))] if "ersatz" in e else [])
+
+
+def _schalter(e, roh):
+    for wert, felder in (("ON", ("meldet_an", "an")), ("OFF", ("meldet_aus", "aus"))):
+        if any(f in e and als_text(roh).strip().casefold() == str(e[f]).strip().casefold() for f in felder):
+            return wert
+    return schalter(roh)
+
+
+def deute(e, roh):
+    """Macht aus dem, was das Gerät schreibt, den Wert des Datenpunkts. ValueError, wenn das nicht geht."""
+    return zahl(roh) if e["typ"] == "zahl" else _schalter(e, roh) if e["typ"] == "schalter" else text(roh)
+
+
+def lies(e, topic, roh):
+    """Wert aus einer Nachricht, oder None, wenn sie keinen enthält."""
+    for quelle, feld in quellen(e):
+        if quelle == topic:
+            try:
+                return deute(e, feld_lesen(roh, feld) if feld else roh)
+            except (FeldFehlt, ValueError):
+                continue
+    return None
+
+
+def pruefe_wert(e, wert):
+    """Der Wert in der Form des Datenpunkts. ValueError, wenn er nicht passt oder außerhalb der Grenzen liegt."""
+    if e["typ"] == "zahl":
+        return zahl(wert, min=e.get("min"), max=e.get("max"))
+    return deute(e, wert)
+
+
+def nachricht(e, wert):
+    """Was das Gerät bekommt, damit es diesen Wert annimmt."""
+    if "setzen" not in e:
+        raise ValueError(f"{e['name']} lässt sich nur lesen")
+    wert = pruefe_wert(e, wert)
+    if e["typ"] == "schalter":
+        wert = e.get("an", "ON") if wert == "ON" else e.get("aus", "OFF")
+    return e["vorlage"].replace("{wert}", als_text(wert)) if "vorlage" in e else wert
+
+
+def stimmt(e, ist, soll):
+    """Steht der Datenpunkt auf dem Sollwert? Ein unbekannter Wert stimmt nie."""
+    if ist is None:
+        return False
+    if e["typ"] == "zahl":
+        return abs(ist - zahl(soll)) <= e.get("toleranz", 0) + 1e-9
+    return ist == pruefe_wert(e, soll)
+
+
+def wirksam(punkte, werte):
+    """Lässt weg, was an einem ausgeschalteten Gerät hängt: Die Helligkeit zu senden schaltet viele Lampen wieder ein."""
+    return {n: w for n, w in werte.items()
+            if not (haupt := punkte[n].get("gehoert_zu")) or haupt in werte and pruefe_wert(punkte[haupt], werte[haupt]) == "ON"}

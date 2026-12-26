@@ -10,7 +10,7 @@ from umgebung import SKRIPT, Umgebung
 playwright = pytest.importorskip("playwright.async_api")
 pytestmark = pytest.mark.skipif(bool(os.environ.get("ZENTRALE_IM_TEST")), reason="läuft schon im Systemtest")
 expect = playwright.expect
-SEITEN = ["Übersicht", "Live", "Skripte", "Topics", "Überwachung", "Versionen", "Protokoll", "Einstellungen"]
+SEITEN = ["Übersicht", "Live", "Skripte", "Szenen", "Topics", "Überwachung", "Versionen", "Protokoll", "Einstellungen"]
 
 
 @pytest.fixture(scope="module")
@@ -108,3 +108,31 @@ async def test_ungespeichertes_geht_nicht_unbemerkt_verloren(seite):
     await asyncio.wait_for(gefragt.wait(), 10)
     await expect(seite).to_have_url(re.compile("#einstellungen/mqtt$"))
     await expect(seite.get_by_label("Adresse des Brokers")).to_have_value("broker.example.org")
+
+
+async def test_datenpunkt_und_szene_anlegen(seite, rush):
+    await seite.get_by_role("navigation", name="Bereiche").get_by_role("link", name="Szenen").click()
+    await seite.get_by_role("link", name="Datenpunkte festlegen").click()
+    for titel, heikel in (("Leselampe", False), ("Tür verriegelt", True)):
+        await seite.get_by_role("button", name="Von Hand anlegen").click()
+        fenster = seite.get_by_role("dialog")
+        await fenster.get_by_label("Titel").fill(titel)
+        await fenster.get_by_label("Topic", exact=True).fill(f"x/{heikel}")
+        await fenster.get_by_label("Topic zum Setzen").fill(f"x/{heikel}/set")
+        if heikel:
+            await fenster.get_by_label("Heikel").check()
+        await fenster.get_by_role("button", name="Bestätigen und live schalten").click()
+        await expect(seite.get_by_role("button", name=titel)).to_be_visible(timeout=60000)
+        await expect(fenster).to_have_count(0)
+    await seite.get_by_role("tab", name="Szenen").click()
+    await seite.get_by_role("link", name="Neue Szene").click()
+    await seite.get_by_label("Name", exact=True).fill("Gute Nacht")
+    await seite.get_by_label("Leselampe aufnehmen").check()
+    await seite.get_by_label("Tür verriegelt aufnehmen").check()
+    await seite.get_by_label("Wert für Leselampe").select_option("OFF")
+    await seite.get_by_role("button", name="Szene speichern").click()
+    await expect(seite.get_by_role("dialog")).to_contain_text("Tür verriegelt auf An")
+    await seite.get_by_role("button", name="Erlauben und speichern").click()
+    await expect(seite.get_by_role("button", name="Herstellen")).to_be_visible(timeout=60000)
+    szene = rush.api("szenen")["szenen"][0]
+    assert szene["name"] == "gute_nacht" and [(p["wert"], p.get("bestaetigt")) for p in szene["punkte"]] == [("OFF", None), ("ON", True)]
