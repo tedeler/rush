@@ -132,6 +132,13 @@ Minuten „nicht verfügbar“, wenn die Skripte stehen.
 Version 0.01 ist der erste Commit, jeder weitere zählt 0.01 hoch. Übersprungene Nummern gehören zu zusammengeführten
 oder abgelehnten Commits.
 
+Dieses Repository zählt genauso. Hat ein Commit auf `main` alle Prüfungen bestanden, bekommt er einen Git-Tag wie `v0.36`,
+und das Image `ghcr.io/tedeler/rush` gibt es zusätzlich unter `0.36`. Fehlt eine Nummer, war die Prüfung rot oder der Stand
+ist älter als die Tags. Die Nummer in der Oberfläche ist meist höher, weil dort auch jede Änderung an den eigenen Skripten
+zählt.
+
+Das Autoupdate richtet sich nach `main`, nicht nach den Tags, und prüft jeden Stand selbst.
+
 ## Sichern und wiederherstellen
 
 Skripte und Verlauf liegen in den Git-Servern. Zugangsdaten liegen nur in `data/einstellungen.json` und kommen nie ins
@@ -173,8 +180,8 @@ python -m pytest -n 4
 | `image` | Image bauen, alle Tests darin, Start, InfluxDB, Autoupdate und Neustart des Brokers |
 
 Was auf `main` landet, übernimmt jedes RUSH mit eingeschaltetem Autoupdate innerhalb von Minuten, sobald es die Tests
-selbst noch einmal bestanden hat. Jedes Image gibt es außer als `latest` auch unter der Kennung seines Commits. Wer damit
-in Dockge einen bestimmten Stand festhält, schaltet zusätzlich das Autoupdate in den Einstellungen aus.
+selbst noch einmal bestanden hat. Wer in Dockge einen bestimmten Stand festhält, schaltet zusätzlich
+das Autoupdate in den Einstellungen aus.
 
 ## Credits
 
