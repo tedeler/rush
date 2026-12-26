@@ -1,5 +1,6 @@
 """Befehle von Regel: Bestätigung, Bündeln, Alter eines Werts, nur bei Änderung senden, Zeitfenster mit Sonnenstand"""
 import pytest
+
 from haus import regel
 from haus.regel import Regel
 

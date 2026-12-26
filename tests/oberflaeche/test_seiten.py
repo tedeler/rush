@@ -1,0 +1,72 @@
+"""Bedient die Weboberfläche in einem echten Browser. Braucht requirements-dev.txt, im Betrieb wird das übersprungen."""
+import os
+import re
+
+import pytest
+
+from umgebung import SKRIPT, Umgebung
+
+playwright = pytest.importorskip("playwright.async_api")
+pytestmark = pytest.mark.skipif(bool(os.environ.get("ZENTRALE_IM_TEST")), reason="läuft schon im Systemtest")
+expect = playwright.expect
+SEITEN = ["Übersicht", "Live", "Skripte", "Topics", "Überwachung", "Versionen", "Protokoll", "Einstellungen"]
+
+
+@pytest.fixture(scope="module")
+def rush(tmp_path_factory):
+    umgebung = Umgebung(tmp_path_factory.mktemp("rush"))
+    yield umgebung
+    umgebung.ende()
+
+
+@pytest.fixture
+async def seite(rush):
+    """Angemeldet auf der Übersicht. Jeder Fehler im JavaScript lässt den Test scheitern."""
+    async with playwright.async_playwright() as p:
+        # CHROMIUM: ein schon vorhandener Browser statt dem von „playwright install“
+        browser = await p.chromium.launch(executable_path=os.environ.get("CHROMIUM") or None)
+        s, fehler = await browser.new_page(locale="de-DE"), []
+        s.on("pageerror", lambda f: fehler.append(str(f)))
+        s.on("console", lambda m: fehler.append(m.text) if m.type == "error" else None)
+        await s.goto(f"http://127.0.0.1:{rush.port}/")
+        await s.get_by_label("Passwort").fill("geheim123")
+        await s.get_by_role("button", name="Anmelden").click()
+        await expect(s.get_by_role("navigation", name="Bereiche")).to_be_visible()
+        yield s
+        await browser.close()
+    assert fehler == []
+
+
+async def test_alle_seiten_oeffnen(seite):
+    navi = seite.get_by_role("navigation", name="Bereiche")
+    for name in SEITEN:
+        await navi.get_by_role("link", name=re.compile(f"^{name}")).click()
+        await expect(seite).to_have_title(f"{name} – RUSH")
+        await expect(seite.locator("main h1").first).to_be_visible()
+        await expect(seite.get_by_role("button", name="Noch einmal versuchen")).to_have_count(0)
+
+
+async def test_skript_aus_vorlage_live_schalten(seite, rush):
+    await seite.get_by_role("navigation", name="Bereiche").get_by_role("link", name="Skripte").click()
+    await seite.get_by_role("button", name="Aus Vorlage").click()
+    await seite.get_by_role("dialog").get_by_text("Leeres Skript").click()
+    await seite.get_by_label("Dateiname").fill("probe")
+    await seite.get_by_role("button", name="Weiter").click()
+    await expect(seite.get_by_role("heading", name="probe.py")).to_be_visible()
+    await seite.get_by_role("button", name="Testen und live schalten").click()
+    await expect(seite.locator("main")).to_contain_text(re.compile(r"Alle \d+ Tests grün"), timeout=60000)
+    assert "probe.py" in [s["datei"] for s in rush.status()["skripte"]]
+
+
+async def test_texte_aus_skripten_werden_nicht_als_html_gelesen(seite, rush):
+    assert rush.speichere("html.py", SKRIPT.format(titel="<img src=x onerror=alert(1)>"))["ok"]
+    await seite.get_by_role("navigation", name="Bereiche").get_by_role("link", name="Skripte").click()
+    await expect(seite.get_by_text("<img src=x onerror=alert(1)>")).to_be_visible()
+
+
+async def test_credits_nennen_autor_und_projekt(seite):
+    await seite.get_by_role("link", name="Credits").click()
+    await expect(seite).to_have_title("Credits – RUSH")
+    await expect(seite.get_by_role("link", name="she – smart home engine")).to_have_attribute(
+        "href", "https://github.com/hobbyquaker/she")
+    await expect(seite.get_by_text("Sebastian Raff (hobbyquaker)")).to_be_visible()

@@ -2,9 +2,9 @@
 import inspect
 import re
 
-import conftest
 import pytest
 
+import conftest
 from haus.regel import Regel, passt
 from zentrale.ablauf import Meldung
 from zentrale.baukasten import dateiname, erzeuge, lies_plan
