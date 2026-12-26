@@ -5,10 +5,12 @@ Der Quelltext wird nur gelesen, nie ausgeführt. Stellen zählen wie im Browser 
 """
 import ast
 import difflib
+import io
 import json
 import os
 import re
 import sys
+import tokenize
 from functools import cache
 from pathlib import Path
 
@@ -68,6 +70,8 @@ def _utf16(text):
 # ---- Die Befehle von Regel ----
 
 class Befehl:
+    """parameter: für die Liste der Vorschläge, mit_typen: dieselben mit Typ, signatur: alles in einer Zeile"""
+
     def __init__(self, knoten, vergleiche):
         a = knoten.args
         self.name, self.doku = knoten.name, ast.get_docstring(knoten) or ""
@@ -75,19 +79,28 @@ class Befehl:
         ohne_vorgabe = len(self.stellen) - len(a.defaults)
         self.pflicht = self.stellen[:ohne_vorgabe]
         self.beliebig = bool(a.vararg)
-        self.namen = [*self.stellen, *[p.arg for p in a.kwonlyargs], *(vergleiche if a.kwarg else [])]
+        dazu = vergleiche if a.kwarg else {}
+        self.namen = [*self.stellen, *[p.arg for p in a.kwonlyargs], *dazu]
         self.parameter = [*self.pflicht, *[f"{n}={ast.unparse(v)}" for n, v in
                                            zip(self.stellen[ohne_vorgabe:], a.defaults, strict=True)],
-                          *([f"*{a.vararg.arg}"] if a.vararg else []), *([f"{v}=…" for v in vergleiche] if a.kwarg else [])]
+                          *([f"*{a.vararg.arg}"] if a.vararg else []), *[f"{v}=…" for v in dazu]]
+        typ = {p.arg: f": {ast.unparse(p.annotation)}" for p in [*a.posonlyargs, *a.args, *([a.vararg] if a.vararg else [])]
+               if p.annotation}
+        self.mit_typen = [*[n + typ.get(n, "") for n in self.pflicht],
+                          *[f"{n}{typ.get(n, '')} = {ast.unparse(v)}" for n, v in
+                            zip(self.stellen[ohne_vorgabe:], a.defaults, strict=True)],
+                          *([f"*{a.vararg.arg}{typ.get(a.vararg.arg, '')}"] if a.vararg else []),
+                          *[f"{v}: {t} = …" for v, t in dazu.items()]]
+        ergebnis = ast.unparse(knoten.returns) if knoten.returns else "None"
+        self.signatur = f"{self.name}({', '.join(self.mit_typen)})" + ("" if ergebnis == "None" else f" -> {ergebnis}")
 
 
 @cache
 def befehle():
     baum = ast.parse(REGEL.read_text("utf-8"))
-    vergleiche = next(ast.literal_eval(k.value) for k in baum.body
-                      if isinstance(k, ast.Assign) and getattr(k.targets[0], "id", "") == "VERGLEICHE")
-    klasse = next(k for k in baum.body if isinstance(k, ast.ClassDef) and k.name == "Regel")
-    return {k.name: Befehl(k, list(vergleiche)) for k in klasse.body
+    klassen = {k.name: k for k in baum.body if isinstance(k, ast.ClassDef)}
+    vergleiche = {k.target.id: ast.unparse(k.annotation) for k in klassen["Vergleich"].body if isinstance(k, ast.AnnAssign)}
+    return {k.name: Befehl(k, vergleiche) for k in klassen["Regel"].body
             if isinstance(k, ast.FunctionDef) and not k.name.startswith("_")}
 
 
@@ -153,9 +166,9 @@ def signatur(text, pfad, stelle):
     for s in _lies(text, pfad).get_signatures(*Text(text).ort(stelle)):
         if _ist_befehl(s):
             b = befehle()[s.name]
-            parameter, doku = b.parameter, b.doku
+            parameter, doku = b.mit_typen, b.doku
             jetzt = s.params[s.index].name if s.index is not None and s.index < len(s.params) else None
-            nr = next((i for i, p in enumerate(parameter) if p.lstrip("*").split("=")[0] == jetzt), None)
+            nr = next((i for i, p in enumerate(parameter) if re.match(r"\w*", p.lstrip("*"))[0] == jetzt), None)
         else:
             parameter, doku, nr = [p.to_string() for p in s.params], s.docstring(raw=True), s.index
         absatz = doku.strip().split("\n\n")[0]
@@ -170,7 +183,7 @@ def doku(text, pfad, stelle):
             return {}
         if _ist_befehl(n):
             b = befehle()[n.name]
-            return {"titel": f"{n.name}({', '.join(b.parameter)})", "doku": b.doku, "befehl": n.name}
+            return {"titel": b.signatur, "doku": b.doku, "befehl": n.name}
         titel = next((x.to_string() for x in n.get_signatures()), n.description) if n.type in ("function", "class") else n.description
         return {"titel": titel[:400], "doku": n.docstring(raw=True)[:3000]}
     return {}
@@ -239,8 +252,9 @@ class Pruefer:
         self.texte = {}      # {NAME: Knoten mit dem Text}, nur wenn der Name genau einmal gesetzt wird
         doppelt = set()
         for k in baum.body:
-            if isinstance(k, ast.Assign) and isinstance(k.targets[0], ast.Name):
-                name = k.targets[0].id
+            if isinstance(k, ast.Assign | ast.AnnAssign) and isinstance(
+                    ziel := k.targets[0] if isinstance(k, ast.Assign) else k.target, ast.Name):
+                name = ziel.id
                 if name in self.texte:
                     doppelt.add(name)
                 if isinstance(k.value, ast.Constant) and isinstance(k.value.value, str):
@@ -346,20 +360,160 @@ class Pruefer:
                 self.melde(behalten, "warning", "Befehle nicht behalten, sonst wiederholt sie der Broker nach jedem Neustart")
 
 
+# ---- Fehlende Typen ----
+
+LEER = {"list", "dict", "set", "deque"}      # so angelegt ist nicht zu sehen, was hineinkommt
+
+
+class Typen:
+    """Findet Funktionen und Werte ohne Typ und ergänzt, was sich sicher sagen lässt"""
+
+    def __init__(self, baum, t):
+        self.baum, self.t, self.funde, self.aendern = baum, t, [], []
+        self.funktionen = [k for k in ast.walk(baum) if isinstance(k, ast.FunctionDef | ast.AsyncFunctionDef)]
+        self.werte = {}      # {Funktion: Typen, die sie von den Befehlen bekommt}
+        for k in ast.walk(baum):
+            if isinstance(k, ast.Call) and (anzahl := WERTE.get(_selbst(k.func))):
+                for f in [*k.args, *[a.value for a in k.keywords]]:
+                    if _selbst(f):
+                        self.werte[_selbst(f)] = ["str", "Wert"][-anzahl:]
+
+    def finde(self):
+        for f in self.funktionen:
+            self._funktion(f)
+        self._leere_werte()
+        if any("Wert" in a["text"] for a in self.aendern) and not self._importiere("Wert"):
+            self.aendern = [a for a in self.aendern if "Wert" not in a["text"]]
+        return self.funde, self.aendern
+
+    def _funktion(self, f):
+        a = f.args
+        alle = a.posonlyargs + a.args
+        methode = bool(alle) and alle[0].arg in ("self", "cls")
+        bekommt = dict(zip([p.arg for p in alle[methode:]], self.werte.get(f.name, []), strict=False))
+        vorgaben = dict(zip([p.arg for p in alle[len(alle) - len(a.defaults):]], a.defaults, strict=True)) | {
+            p.arg: v for p, v in zip(a.kwonlyargs, a.kw_defaults, strict=True) if v}
+        fehlt = []
+        for p in [*alle[methode:], *a.kwonlyargs, *[p for p in (a.vararg, a.kwarg) if p]]:
+            if p.annotation:
+                continue
+            typ, vorgabe = bekommt.get(p.arg) or self._geraten(p.arg, vorgaben.get(p.arg)), vorgaben.get(p.arg)
+            fehlt.append(f"{p.arg}: {typ or '…'}")
+            if typ:
+                ende = self.t.aus_bytes(p.end_lineno, p.end_col_offset)
+                self.aendern.append({"von": ende, "bis": ende, "text": f": {typ}"})
+                if vorgabe:      # aus wert=None wird wert: Wert = None
+                    self.aendern.append({"von": ende, "bis": self.t.aus_bytes(vorgabe.lineno, vorgabe.col_offset), "text": " = "})
+        if f.returns is None:
+            ergebnis = self._ergebnis(f)
+            fehlt.append(f"vor dem Doppelpunkt -> {ergebnis or '…'}")
+            if ergebnis and (stelle := self._kopfende(f)) is not None:
+                self.aendern.append({"von": stelle, "bis": stelle, "text": f" -> {ergebnis}"})
+        if fehlt:
+            zeile = self.t.zeilen[f.lineno - 1].encode()[f.col_offset:].decode()
+            von = self.t.aus_bytes(f.lineno, f.col_offset) + _utf16(zeile[:zeile.index(f.name, zeile.index("def") + 3)])
+            self.funde.append({"von": von, "bis": von + _utf16(f.name), "stufe": "warning",
+                               "text": f"Hier fehlen Typen: {', '.join(fehlt)}"})
+
+    @staticmethod
+    def _geraten(name, vorgabe):
+        if isinstance(vorgabe, ast.Constant) and type(vorgabe.value) in (bool, int, float, str):
+            return type(vorgabe.value).__name__
+        return {"wert": "Wert", "topic": "str"}.get(name.strip("_")) if vorgabe is None or name.strip("_") == "wert" else None
+
+    @staticmethod
+    def _ergebnis(f):
+        """None, wenn die Funktion nichts zurückgibt, bool, str bei festen Werten, sonst unbekannt"""
+        offen, werte = list(f.body), []
+        while offen:
+            k = offen.pop()
+            if isinstance(k, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda | ast.ClassDef):
+                continue
+            if isinstance(k, ast.Yield | ast.YieldFrom):
+                return None
+            if isinstance(k, ast.Return) and k.value:
+                werte.append(k.value)
+            offen += ast.iter_child_nodes(k)
+        # Ohne return am Ende käme auch None heraus, das entscheidet der Mensch
+        if not werte:
+            return "None"
+        typen = {type(w.value).__name__ if isinstance(w, ast.Constant) else "" for w in werte}
+        return typen.pop() if len(typen) == 1 and typen <= {"bool", "str"} and isinstance(f.body[-1], ast.Return) else None
+
+    def _kopfende(self, f):
+        """Die Stelle hinter der schließenden Klammer"""
+        beginn = self.t.stelle(f.lineno, 0)
+        kopf = self.t.text.encode("utf-16-le")[beginn * 2:self.t.aus_bytes(f.body[0].lineno, f.body[0].col_offset) * 2]
+        tiefe, zeilen = 0, io.StringIO(kopf.decode("utf-16-le").lstrip())
+        einzug = _utf16(self.t.zeilen[f.lineno - 1]) - _utf16(self.t.zeilen[f.lineno - 1].lstrip())
+        try:
+            for m in tokenize.generate_tokens(zeilen.readline):
+                if m.type == tokenize.OP and m.string in "([{":
+                    tiefe += 1
+                elif m.type == tokenize.OP and m.string in ")]}":
+                    tiefe -= 1
+                    if not tiefe and m.string == ")":
+                        zeile, spalte = f.lineno + m.end[0] - 1, m.end[1] + (einzug if m.end[0] == 1 else 0)
+                        return self.t.stelle(zeile, spalte)
+        except (tokenize.TokenError, SyntaxError):
+            pass
+        return None
+
+    def _leere_werte(self):
+        """self.x = None, [] oder {} sagt nicht, was später darin steht. Eine Angabe im ganzen Skript genügt."""
+        benannt, leer = set(), {}
+        for k in ast.walk(self.baum):
+            if isinstance(k, ast.AnnAssign):
+                benannt.add(ast.unparse(k.target))
+            elif isinstance(k, ast.Assign):
+                for z in k.targets:
+                    if _selbst(z) or z in [x.targets[0] for x in self.baum.body if isinstance(x, ast.Assign)]:
+                        leer.setdefault(ast.unparse(z), (z, k.value))
+        for name, (ziel, wert) in leer.items():
+            nichts = isinstance(wert, ast.Constant) and wert.value is None
+            if name in benannt or not (nichts or isinstance(wert, ast.List | ast.Dict) and not ast.unparse(wert).strip("[]{}") or
+                                       isinstance(wert, ast.Call) and not wert.args and getattr(wert.func, "id", "") in LEER):
+                continue
+            beispiel = "float | None" if nichts else {"{": "dict[str, Wert]", "[": "list[str]"}.get(
+                ast.unparse(wert)[0], f"{ast.unparse(wert).split('(')[0]}[str]")
+            self.funde.append({**self.t.bereich(ziel), "stufe": "warning",
+                               "text": f"Was in {name} stehen wird, ist nicht zu sehen. Bitte angeben, zum Beispiel {name}: {beispiel}"})
+
+    def _importiere(self, name):
+        for k in self.baum.body:
+            if isinstance(k, ast.ImportFrom) and k.module == "haus.regel":
+                namen = [a.name for a in k.names]
+                if name not in namen and "*" not in namen:
+                    davor = [a for a in k.names if a.name[0].isupper() and a.name < name]
+                    a = davor[-1] if davor else k.names[0]
+                    stelle = self.t.aus_bytes(a.end_lineno, a.end_col_offset)
+                    self.aendern.append({"von": stelle, "bis": stelle, "text": f", {name}"})
+                return True
+        return False
+
+
 def pruefe(text, pfad):
-    """funde: [{von, bis, stufe, text}], topics: [{von, bis, topic, art}], ob es sie gibt, weiß nur der Beobachter"""
+    """funde: [{von, bis, stufe, text}], topics: [{von, bis, topic, art}], ob es sie gibt, weiß nur der Beobachter
+
+    typen: [{von, bis, text}], Änderungen, die alle Typen ergänzen, die sich sicher sagen lassen"""
     t = Text(text)
     try:
         baum = ast.parse(text)
     except SyntaxError as fehler:
-        return {"funde": [_syntaxfehler(fehler, t)], "topics": []}
-    funde, topics = Pruefer(baum, t).pruefe() if "/regeln/" in pfad else ([], [])
+        return {"funde": [_syntaxfehler(fehler, t)], "topics": [], "typen": []}
+    funde, topics, typen = [], [], []
+    if "/regeln/" in pfad:
+        funde, topics = Pruefer(baum, t).pruefe()
+        if not text.rstrip().rpartition("\n")[2].startswith("# Baukasten: "):       # diese Skripte schreibt RUSH selbst
+            ohne, typen = Typen(baum, t).finde()
+            funde += [{**f, "typ": True} for f in ohne]
     for m in checker.Checker(baum, pfad).messages:
         stufe, vorlage = HINWEISE.get(type(m).__name__, ("warning", ""))
         werte = [str(a).strip("'") for a in m.message_args]
         wo = t.wort(m.lineno, t.ort(t.aus_bytes(m.lineno, m.col))[1])
         funde.append({**wo, "stufe": stufe, "text": vorlage.format(*werte) if vorlage else m.message % m.message_args})
-    return {"funde": sorted(funde, key=lambda f: f["von"]), "topics": topics}
+    return {"funde": sorted(funde, key=lambda f: f["von"]), "topics": topics,
+            "typen": sorted(typen, key=lambda a: a["von"])}
 
 
 ARTEN = {f.__name__: f for f in (vervollstaendige, beschreibe, signatur, doku, pruefe)}

@@ -282,7 +282,7 @@ async def test_editor_hilft_beim_schreiben(seite, rush):
     await expect(vorschlaege.first).to_contain_text("sende(topic, wert", timeout=30000)
     await seite.wait_for_timeout(300)        # gerade erst erschienene Vorschläge übernimmt CodeMirror noch nicht
     await seite.keyboard.press("Tab")
-    await expect(seite.locator(".cm-signatur b")).to_have_text("topic")
+    await expect(seite.locator(".cm-signatur b")).to_have_text("topic: str")
     await seite.keyboard.type("licht")
     await expect(vorschlaege).to_have_text(["haus/flur/licht/set"])
     await seite.wait_for_timeout(300)
@@ -291,6 +291,27 @@ async def test_editor_hilft_beim_schreiben(seite, rush):
     await seite.wait_for_timeout(1500)       # die Prüfung nach der letzten Eingabe schließt offene Hinweise
     await seite.locator(".cm-lintRange-error").hover()
     await expect(seite.locator(".cm-tooltip .cm-diagnostic")).to_have_text("Bei sende fehlt wert")
+
+
+async def test_editor_ergaenzt_typen(seite, rush):
+    assert rush.speichere("alt.py", SKRIPT.format(titel="Alt").replace("    pass", """    def start(self):
+        self.bei("haus/a", self.neu)
+
+    def neu(self, wert):
+        pass"""))["ok"]
+    await seite.goto(f"http://127.0.0.1:{rush.port}/#skripte/alt.py")
+    text = seite.locator(".editor:not([hidden]) .cm-content")
+    hinweis = seite.locator(".cm-tooltip .cm-diagnostic")
+    for _ in range(10):      # kommt die Schrift erst jetzt an, rutscht die Zeile unter der Maus weg
+        await seite.locator(".cm-lintRange-warning").first.hover(timeout=30000)
+        await seite.wait_for_timeout(700)
+        if await hinweis.count():
+            break
+    await expect(hinweis).to_contain_text("Hier fehlen Typen")
+    await seite.get_by_role("button", name="Typen im Skript ergänzen").click()
+    await expect(text).to_contain_text("def neu(self, wert: Wert) -> None:")
+    await expect(text).to_contain_text("from haus.regel import Regel, Wert")
+    await expect(seite.locator(".cm-lintRange-warning")).to_have_count(0, timeout=15000)       # erst nach der nächsten Prüfung
 
 
 async def test_ki_zeigt_vorher_was_hinausgeht(seite, rush):

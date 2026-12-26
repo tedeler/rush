@@ -2,12 +2,15 @@
 import inspect
 import os
 import re
+from collections.abc import Collection
 from pathlib import Path
+from typing import Any
 
 from ruamel.yaml import YAML
 
 from haus import datenpunkte as dp
-from haus.wandeln import TYPEN, feld_lesen
+from haus.datenpunkte import Eintrag, Punkte
+from haus.wandeln import TYPEN, Wert, Zahl, feld_lesen
 
 ORDNER = Path(os.environ.get("HAUS_TABELLEN") or Path(__file__).resolve().parents[3] / "skripte/tabellen")
 PREFIX = "haus/"
@@ -23,16 +26,16 @@ EIGENE = ("haus/szene/", "haus/ueberwachung/")       # veröffentlicht RUSH selb
 class TabellenFehler(ValueError):
     """feld: welche Angabe nicht stimmt, damit die Oberfläche sie markieren kann"""
 
-    def __init__(self, text, feld=None):
+    def __init__(self, text: str, feld: str | None = None) -> None:
         super().__init__(text)
         self.feld = feld
 
 
-def _lesen(datei):
+def _lesen(datei: Path) -> Any:
     return YAML(typ="safe").load(Path(datei).read_text("utf-8")) or {}
 
 
-def _lesen_falls_da(datei):
+def _lesen_falls_da(datei: Path) -> Eintrag:
     """Datenpunkte und Szenen legt erst die Oberfläche an."""
     daten = _lesen(datei) if Path(datei).exists() else {}
     if not isinstance(daten, dict):
@@ -40,14 +43,14 @@ def _lesen_falls_da(datei):
     return daten
 
 
-def _liste(daten, name):
+def _liste(daten: Eintrag, name: str) -> list[Any]:
     liste = daten.get(name) or []
     if not isinstance(liste, list):
         raise TabellenFehler(f"{name}: hier wird eine Liste erwartet")
     return liste
 
 
-def _pruefe_felder(eintrag, pflicht, erlaubt, wo):
+def _pruefe_felder(eintrag: Any, pflicht: set[str], erlaubt: set[str], wo: str) -> None:
     if not isinstance(eintrag, dict):
         raise TabellenFehler(f"{wo}: kein Eintrag aus Feldern")
     if fehlt := pflicht - eintrag.keys():
@@ -56,23 +59,23 @@ def _pruefe_felder(eintrag, pflicht, erlaubt, wo):
         raise TabellenFehler(f"{wo}: unbekannt {', '.join(sorted(map(str, fremd)))}")
 
 
-def _pruefe_topic(topic, wo):
+def _pruefe_topic(topic: Any, wo: str) -> None:
     if not isinstance(topic, str) or not topic or "#" in topic or "+" in topic:
         raise TabellenFehler(f"{wo}: '{topic}' ist kein einzelnes Topic (keine Platzhalter # oder +)")
 
 
-def _pruefe_dauer(wert, wo):
+def _pruefe_dauer(wert: Any, wo: str) -> None:
     if isinstance(wert, bool) or not isinstance(wert, (int, float)) or wert <= 0:
         raise TabellenFehler(f"{wo}: '{wert}' ist keine positive Anzahl Sekunden")
 
 
-def wandle(eintrag, roh):
+def wandle(eintrag: Eintrag, roh: Wert) -> Zahl | str:
     if "feld" in eintrag:
         roh = feld_lesen(roh, eintrag["feld"])
     return TYPEN[eintrag["typ"]](roh, **eintrag.get("optionen", {}))
 
 
-def topics(datei=ORDNER / "topics.yml"):
+def topics(datei: Path = ORDNER / "topics.yml") -> tuple[list[Eintrag], list[Eintrag]]:
     daten = _lesen(datei)
     _pruefe_felder(daten, set(), {"werte", "befehle"}, "topics.yml")
     werte, befehle, ziele = _liste(daten, "werte"), _liste(daten, "befehle"), set()
@@ -112,7 +115,7 @@ def topics(datei=ORDNER / "topics.yml"):
     return werte, befehle
 
 
-def _pruefe_name(name, namen, wo):
+def _pruefe_name(name: Any, namen: set[str], wo: str) -> None:
     if not isinstance(name, str) or not name.replace("_", "").replace("-", "").isalnum():
         raise TabellenFehler(f"{wo}: Name nur aus Buchstaben, Ziffern, - und _")
     if name in namen:
@@ -120,9 +123,9 @@ def _pruefe_name(name, namen, wo):
     namen.add(name)
 
 
-def _pruefe_gruppen(liste):
+def _pruefe_gruppen(liste: list[Any]) -> None:
     """Gruppen überwacht zentrale/waechter.py, denn das muss auch ohne Broker laufen."""
-    namen = set()
+    namen: set[str] = set()
     for g in liste:
         wo = f"gruppen → {g.get('name') if isinstance(g, dict) else g}"
         _pruefe_felder(g, {"name", "topic", "stumm_nach"}, {"neustart"}, wo)
@@ -135,11 +138,12 @@ def _pruefe_gruppen(liste):
             raise TabellenFehler(f"{wo}: neustart ist true oder false")
 
 
-def dienste(datei=ORDNER / "dienste.yml"):
+def dienste(datei: Path = ORDNER / "dienste.yml") -> list[Eintrag]:
     daten = _lesen(datei)
     _pruefe_felder(daten, set(), {"dienste", "gruppen"}, "dienste.yml")
     _pruefe_gruppen(_liste(daten, "gruppen"))
-    liste, namen = _liste(daten, "dienste"), set()
+    liste = _liste(daten, "dienste")
+    namen: set[str] = set()
     for d in liste:
         wo = f"dienste → {d.get('name') if isinstance(d, dict) else d}"
         _pruefe_felder(d, {"name"}, {"http", "tcp", "alle", "fehlversuche"}, wo)
@@ -155,14 +159,14 @@ def dienste(datei=ORDNER / "dienste.yml"):
     return liste
 
 
-def _pruefe_kennung(name, namen, wo):
+def _pruefe_kennung(name: Any, namen: Collection[str], wo: str) -> None:
     if not isinstance(name, str) or not KENNUNG.fullmatch(name):
         raise TabellenFehler(f"{wo}: Name nur aus Kleinbuchstaben, Ziffern und _, am Anfang ein Buchstabe")
     if name in namen:
         raise TabellenFehler(f"{wo}: Name kommt doppelt vor")
 
 
-def _pruefe_datenpunkt(e, wo):
+def _pruefe_datenpunkt(e: Eintrag, wo: str) -> None:
     _pruefe_topic(e["lesen"], wo)
     if e["typ"] not in TYPEN:
         raise TabellenFehler(f"{wo}: Typ '{e['typ']}' gibt es nicht ({', '.join(TYPEN)})")
@@ -197,7 +201,7 @@ def _pruefe_datenpunkt(e, wo):
             raise TabellenFehler(f"{wo}: {e['setzen']} gehört RUSH selbst")
 
 
-def _pruefe_muster(m, wo):
+def _pruefe_muster(m: Eintrag, wo: str) -> None:
     """Eine Regel für mehrere Geräte. Sie schlägt Datenpunkte nur vor, bestätigt wird jeder einzeln."""
     if not isinstance(m["lesen"], str) or not isinstance(m["setzen"], str):
         raise TabellenFehler(f"{wo}: lesen und setzen sind Texte")
@@ -226,9 +230,10 @@ def _pruefe_muster(m, wo):
         raise TabellenFehler(f"{wo}: Auf {m['setzen'].split('/')[0]}/ sendet RUSH nichts", "setzen")
 
 
-def muster(datei=ORDNER / "datenpunkte.yml"):
+def muster(datei: Path = ORDNER / "datenpunkte.yml") -> Punkte:
     """Regeln, die ganze Gerätegruppen erkennen: {Name: Eintrag}"""
-    daten, alle = _lesen_falls_da(datei), {}
+    daten = _lesen_falls_da(datei)
+    alle: Punkte = {}
     for m in _liste(daten, "muster"):
         wo = f"muster → {m.get('name') if isinstance(m, dict) else m}"
         _pruefe_felder(m, {"name", "lesen", "setzen", "typ"}, MUSTERFELDER, wo)
@@ -248,9 +253,11 @@ class Geraet:
     an, aus: was ein Schalter bekommt. meldet_an, meldet_aus: was er meldet, wenn es anders heißt.
     heikel=True: Schloss, Tor oder Ähnliches. gehoert_zu: Titel der Lampe, zu der eine Helligkeit gehört."""
 
-    def __init__(self, titel, lesen, setzen=None, typ="zahl", geraeteart=None, feld=None, vorlage=None, min=None, max=None, toleranz=None,
-                 einheit=None, faktor=None, versatz=None, an=None, aus=None, meldet_an=None, meldet_aus=None, heikel=False,
-                 gehoert_zu=None):
+    def __init__(self, titel: str, lesen: str, setzen: str | None = None, typ: str = "zahl", geraeteart: str | None = None,
+                 feld: str | None = None, vorlage: str | None = None, min: float | None = None, max: float | None = None,
+                 toleranz: float | None = None, einheit: str | None = None, faktor: float | None = None,
+                 versatz: float | None = None, an: Wert = None, aus: Wert = None, meldet_an: Wert = None,
+                 meldet_aus: Wert = None, heikel: bool = False, gehoert_zu: str | None = None) -> None:
         werte = {k: v for k, v in locals().items() if k != "self" and v is not None}
         if not heikel:
             del werte["heikel"]
@@ -260,9 +267,10 @@ class Geraet:
         _pruefe_datenpunkt({k: v for k, v in werte.items() if k != "gehoert_zu"}, wo)
 
 
-def datenpunkte(datei=ORDNER / "datenpunkte.yml"):
+def datenpunkte(datei: Path = ORDNER / "datenpunkte.yml") -> Punkte:
     """{Name: Eintrag}"""
-    daten, punkte = _lesen_falls_da(datei), {}
+    daten = _lesen_falls_da(datei)
+    punkte: Punkte = {}
     _pruefe_felder(daten, set(), {"datenpunkte", "muster"}, "datenpunkte.yml")
     muster(datei)
     for e in _liste(daten, "datenpunkte"):
@@ -278,9 +286,10 @@ def datenpunkte(datei=ORDNER / "datenpunkte.yml"):
     return punkte
 
 
-def szenen(punkte, datei=ORDNER / "szenen.yml"):
+def szenen(punkte: Punkte, datei: Path = ORDNER / "szenen.yml") -> Punkte:
     """{Name: Eintrag}. punkte: was datenpunkte() liefert"""
-    daten, alle = _lesen_falls_da(datei), {}
+    daten = _lesen_falls_da(datei)
+    alle: Punkte = {}
     _pruefe_felder(daten, set(), {"szenen"}, "szenen.yml")
     for s in _liste(daten, "szenen"):
         wo = f"szenen → {s.get('name') if isinstance(s, dict) else s}"
@@ -310,19 +319,19 @@ def szenen(punkte, datei=ORDNER / "szenen.yml"):
     return alle
 
 
-def unbestaetigt(szene, punkte):
+def unbestaetigt(szene: Eintrag, punkte: Punkte) -> list[str]:
     """Namen der heiklen Datenpunkte, für die das ausdrückliche Ja noch fehlt"""
     return [m["punkt"] for m in szene["punkte"] if dp.ist_heikel(punkte[m["punkt"]]) and m.get("bestaetigt") is not True]
 
 
-_stand = {}      # {Datei: (Änderungszeit, Datenpunkte)}
+_stand: dict[Path, tuple[int | None, Punkte]] = {}      # {Datei: (Änderungszeit, Datenpunkte)}
 
 
-def datenpunkt(name):
+def datenpunkt(name: str) -> Eintrag:
     """Ein Eintrag aus der Tabelle, immer in der neuesten Fassung"""
     datei = ORDNER / "datenpunkte.yml"
     zeit = datei.stat().st_mtime_ns if datei.exists() else None
-    if _stand.get(datei, (0,))[0] != zeit:
+    if datei not in _stand or _stand[datei][0] != zeit:
         _stand[datei] = zeit, datenpunkte(datei)
     if name not in _stand[datei][1]:
         raise ValueError(f"Den Datenpunkt {name} gibt es nicht. Angelegt werden sie unter Szenen, Datenpunkte")

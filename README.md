@@ -71,6 +71,10 @@ beim Zeigen mit der Maus erscheint die Beschreibung, über einem Topic die letzt
 unterstrichen, auch solche, die nur hier welche sind: ein vertippter Befehl, eine Funktion mit der falschen Zahl von
 Werten oder ein Topic, das es nicht gibt. Alles davon läuft auf dem eigenen Server, nichts geht ins Internet.
 
+Jede Funktion nennt ihre Typen: `def neu(self, wert: float) -> None`. Daran erkennt der Editor, was hinter einem Punkt möglich
+ist. `Wert` aus `haus.regel` steht für alles, was in einer Nachricht stehen kann. Fehlen Typen, unterstreicht der Editor die Stelle
+gelb, und „Typen im Skript ergänzen“ trägt ein, was sich sicher sagen lässt. Skripte ohne Typen laufen trotzdem weiter.
+
 Der Knopf „Doku“ öffnet alle Befehle mit Beispielen und eine Erklärung der Vorlage „Szene als Skript“ Schritt für Schritt.
 Aufrufe und Beschreibungen kommen wie die Hilfe im Editor aus den Docstrings in `habapp/lib/haus/regel.py`, Beispiele aus
 `zentrale/doku.py`.
@@ -199,6 +203,7 @@ python3.13 -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
 playwright install chromium       # für die Tests der Weboberfläche
 ruff check .
+mypy
 python -m pytest -n 4
 ```
 
@@ -206,7 +211,7 @@ python -m pytest -n 4
 
 | Job | prüft |
 |---|---|
-| `code` | Python mit Ruff, JavaScript auf Syntaxfehler, keine Daten aus einem Haushalt |
+| `code` | Python mit Ruff und mypy (Typen sind Pflicht), JavaScript auf Syntaxfehler, keine Daten aus einem Haushalt |
 | `oberflaeche` | Weboberfläche in einem echten Browser |
 | `image` | Image bauen, alle Tests darin, Start, InfluxDB, Autoupdate und Neustart des Brokers |
 

@@ -10,11 +10,11 @@ UHRZEIT = "23:00"
 
 
 class BefehlMitBestaetigung(Regel):
-    def start(self):
+    def start(self) -> None:
         self.merke(ZUSTAND)
         self.taeglich(UHRZEIT, self.aus)
 
-    def aus(self):
+    def aus(self) -> None:
         self.befehl(GERAET, "OFF", bestaetigung=ZUSTAND, zeit=10, versuche=3,
                     bei_erfolg=lambda: self.sende(MELDUNG, "ist aus", behalten=True),
                     bei_fehler=lambda: self.sende(MELDUNG, "reagiert nicht", behalten=True))

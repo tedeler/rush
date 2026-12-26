@@ -157,7 +157,7 @@ async def test_schluessel_pruefen(anthropic):
 
 def test_anleitung_nennt_alle_befehle():
     text = ki.anleitung()
-    assert "self.befehl(topic, wert, bestaetigung" in text and "self.start(" not in text
+    assert "self.befehl(topic: str, wert: Wert, bestaetigung: str" in text and "self.start(" not in text
 
 
 FHEM = {"/heim/LMP_KIND/state": "on", "/heim/LMP_KIND/set": "on", "/heim/ROL_BAD/state": "40", "/heim/ROL_BAD/setLevel": "37.5",

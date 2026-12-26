@@ -30,6 +30,8 @@ Commits auf `main` gehen über das Autoupdate nach bestandenen Tests von selbst 
 - Zusammengehörige Skripte dürfen in Ordnern liegen: `skripte/regeln/<Ordner>/<name>.py`, auch verschachtelt. Der Dateiname
   bleibt über alle Ordner hinweg eindeutig, Tests liegen immer direkt in `skripte/tests/` und laden mit `skript("<name>.py")`.
 - Erste Zeile des Docstrings ist der Titel in der Oberfläche, der Rest die Beschreibung.
+- Typen gehören dazu: `def start(self) -> None:`, `def neu(self, wert: float) -> None:`. Kann alles kommen, heißt der Typ `Wert`
+  (`from haus.regel import Regel, Wert`).
 - Dazu gehört immer ein Test `skripte/tests/test_<name>.py` mit den Fixtures `broker` und `skript`. Die Zeit ist
   simuliert: `await broker.warte(300)`, nie `sleep`.
 - Skripte mit der letzten Zeile `# Baukasten: {...}` stammen aus der Oberfläche. Wer sie von Hand ändert, entfernt diese
@@ -56,7 +58,9 @@ Commits auf `main` gehen über das Autoupdate nach bestandenen Tests von selbst 
 ## Allgemein
 
 - Deutsch in Texten, Namen und Kommentaren.
-- Vor dem Commit `ruff check .` und `python -m pytest -n 4`. Neue Pakete exakt gepinnt in `requirements.txt`, reine
+- Typen sind Pflicht: jeder Parameter, jedes Ergebnis und jeder leere Wert (`self.an: bool | None = None`). Ruff (`ANN`) und mypy
+  prüfen das in der CI. Die Ausnahmen in `ruff.toml` werden nur weniger, `# type: ignore` nur mit Fehlercode und Grund.
+- Vor dem Commit `ruff check .`, `mypy` und `python -m pytest -n 4`. Neue Pakete exakt gepinnt in `requirements.txt`, reine
   Entwicklungswerkzeuge in `requirements-dev.txt`.
 - Änderungen an `zentrale/static/` deckt `tests/oberflaeche/` im echten Browser ab. Ohne Playwright wird das übersprungen.
 - Keine Zugangsdaten ins Repository, sie liegen in `data/einstellungen.json`.

@@ -1,4 +1,4 @@
-async def test_erkennt_rolllaeden(broker, skript, geraete):
+async def test_erkennt_rolllaeden(broker, skript, geraete) -> None:
     await broker.empfange("beispiel/0001/level", "0.4")      # lag schon am Broker
     skript("SKRIPT.py")
     await broker.empfange("beispiel/0099/level", "1")

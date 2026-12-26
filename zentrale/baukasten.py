@@ -218,12 +218,13 @@ def _umbrochen(text, breite=110):
     return "\n".join([*zeilen, zeile])
 
 
-def skript(plan, datei):
+def skript(plan, datei, typen=True):
+    """typen=False: so, wie der Baukasten bis Dezember 2026 geschrieben hat. Damit lassen sich ältere Skripte weiter öffnen."""
     klasse = "".join(t.capitalize() for t in datei.split("_"))
     mit_wert = any("{wert}" in a.get("wert", "") for a in plan["aktionen"])
     z = [f'"""{plan["titel"]}', "", _umbrochen(beschreibung(plan)) + '"""',
-         f"from haus.regel import Regel{', einsetzen' if mit_wert else ''}", "", "", f"class {klasse}(Regel):",
-         "    def start(self):"]
+         f"from haus.regel import Regel{', Wert' if typen else ''}{', einsetzen' if mit_wert else ''}", "", "",
+         f"class {klasse}(Regel):", f"    def start(self){' -> None' if typen else ''}:"]
     for topic in dict.fromkeys(b["topic"] for b in plan["bedingungen"] if b["art"] == "nachricht"):
         z.append(f"        self.merke({s(topic)})")
     for a in plan["ausloeser"]:
@@ -236,7 +237,7 @@ def skript(plan, datei):
         else:
             versatz = f", {a['versatz'] * 60}" if a["versatz"] else ""
             z.append(f"        self.bei_sonnen{a['ereignis']}(self.ausfuehren{versatz})")
-    z += ["", "    def ausfuehren(self, wert=None):"]
+    z += ["", f"    def ausfuehren(self, {'wert: Wert = None) -> None' if typen else 'wert=None)'}:"]
     for b in plan["bedingungen"]:
         ruf = f"self.uhrzeit_zwischen({s(b['von'])}, {s(b['bis'])})" if b["art"] == "zeitfenster" else \
             f"self.gilt({s(b['topic'])}{_argumente(b)})"
@@ -381,6 +382,7 @@ def lies_plan(quelltext, datei):
         return None
     try:
         plan = json.loads(letzte.removeprefix(MARKE))
-        return plan if erzeuge(plan, datei.removesuffix(".py"))["skript"].strip() == quelltext.strip() else None
+        sauber, name = pruefe(copy.deepcopy(plan)), datei.removesuffix(".py")
+        return plan if quelltext.strip() in (skript(sauber, name).strip(), skript(sauber, name, typen=False).strip()) else None
     except (ValueError, KeyError, TypeError, Meldung):
         return None

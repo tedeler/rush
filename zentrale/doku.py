@@ -5,6 +5,8 @@ und Beispiele. tests/system/test_doku.py prüft, dass kein Befehl fehlt und jede
 """
 import ast
 import re
+from collections.abc import Collection
+from typing import Any
 
 from zentrale.codeanalyse import REGEL, WURZEL, befehle
 
@@ -13,7 +15,8 @@ TEST = WURZEL / "zentrale/vorlagen/test_licht_nach_bewegung.py"
 
 # Schritt für Schritt durch die Vorlage: (womit die erste Zeile des Schritts beginnt, Erklärung). Jeder reicht bis zum nächsten.
 SCHRITTE = [
-    ("from haus.regel", "Jedes Skript beginnt mit diesem Import. `Regel` bringt alle Befehle mit, die hier stehen."),
+    ("from haus.regel", "Jedes Skript beginnt mit diesem Import. `Regel` bringt alle Befehle mit, die hier stehen. `Wert` ist der Typ "
+                        "für alles, was in einer Nachricht stehen kann."),
     ("SZENE =", "Topics und Sollwerte stehen oben als Konstanten. So lässt sich das Skript anpassen, ohne den Ablauf anzufassen."),
     ("class Szene", "Ein Skript ist eine Klasse von `Regel`. RUSH ruft `start()` einmal auf, wenn es das Skript lädt. Dort steht nur, "
                     "worauf es reagiert."),
@@ -48,7 +51,7 @@ def start(self) -> None:
     self.zaehler = 0      # eigene Werte merkt sich das Skript mit self., bis es neu lädt
     self.bei("haus/flur/klingel", self.geklingelt)
 
-def geklingelt(self, wert) -> None:
+def geklingelt(self, wert: Wert) -> None:
     self.zaehler += 1
     self.log.info("Klingel meldet %s, zum %s. Mal", wert, self.zaehler)      # steht im Protokoll
 ''',
@@ -56,14 +59,14 @@ def geklingelt(self, wert) -> None:
 def start(self) -> None:
     self.bei("haus/bad/luftfeuchte", self.gemessen)
 
-def gemessen(self, wert) -> None:
+def gemessen(self, wert: float) -> None:
     self.sende("haus/bad/feucht", "ON" if wert > 65 else "OFF", behalten=True, nur_aenderung=True)
 ''',
         "bei_aenderung": '''
 def start(self) -> None:
     self.bei_aenderung("haus/haustuer/schloss", self.anders)
 
-def anders(self, wert) -> None:
+def anders(self, wert: Wert) -> None:
     self.log.info("Das Schloss meldet jetzt %s", wert)
 ''',
         "wenn": '''
@@ -72,17 +75,17 @@ def start(self) -> None:
     # Aus einer JSON-Nachricht, und nur beim Überschreiten statt bei jedem Messwert darüber
     self.wenn("haus/keller/klima", self.warnen, feld="AM2301.Humidity", groesser=70, einmal=True)
 
-def licht_an(self, wert) -> None:
+def licht_an(self, wert: Wert) -> None:
     self.sende("haus/flur/licht/set", "ON")
 
-def warnen(self, wert) -> None:
+def warnen(self, wert: float) -> None:
     self.log.warning("Luftfeuchte im Keller: %s %%", wert)
 ''',
         "bei_allen": '''
 def start(self) -> None:
     self.bei_allen("haus/+/fenster", self.fenster)      # + steht für genau einen Teil, # am Ende für alles dahinter
 
-def fenster(self, topic, wert) -> None:
+def fenster(self, topic: str, wert: Wert) -> None:
     raum = topic.split("/")[1]
     self.log.info("Fenster %s: %s", raum, wert)
 ''',
@@ -91,7 +94,7 @@ def start(self) -> None:
     # Erst wenn 5 Sekunden Ruhe ist, bei ständigen Meldungen spätestens nach einer Minute
     self.bei("haus/wohnzimmer/rollladen", self.gebuendelt(5, self.steht, spaetestens=60))
 
-def steht(self, wert) -> None:
+def steht(self, wert: Wert) -> None:
     self.log.info("Der Rollladen steht bei %s", wert)
 '''}),
     ("Werte prüfen", "Beim Empfang wird aus „21.5“ eine Zahl, aus „true“ der Wert `True` und aus JSON ein `dict`. ON und OFF bleiben Text. "
@@ -102,7 +105,7 @@ def start(self) -> None:
     self.merke("haus/garten/helligkeit")      # ab jetzt kennt gilt() den letzten Wert
     self.wenn("haus/garten/bewegung", self.licht_an, gleich="ON")
 
-def licht_an(self, wert) -> None:
+def licht_an(self, wert: Wert) -> None:
     if self.gilt("haus/garten/helligkeit", kleiner=20):
         self.sende("haus/garten/licht/set", "ON")
 ''',
@@ -129,7 +132,7 @@ def pruefe(self) -> None:
 def start(self) -> None:
     self.wenn("haus/flur/bewegung", self.licht_an, gleich="ON")
 
-def licht_an(self, wert) -> None:
+def licht_an(self, wert: Wert) -> None:
     if self.uhrzeit_zwischen("sonnenuntergang-30", "06:00"):
         self.sende("haus/flur/licht/set", "ON")
 '''}),
@@ -140,7 +143,7 @@ def licht_an(self, wert) -> None:
 def start(self) -> None:
     self.bei("haus/keller/temperatur", self.gemessen)
 
-def gemessen(self, wert) -> None:
+def gemessen(self, wert: float) -> None:
     self.sende("haus/keller/zu_kalt", "ON" if wert < 8 else "OFF", behalten=True, nur_aenderung=True)      # ein Wert
     if wert < 5:
         self.sende("haus/keller/heizung/set", "ON")      # ein Befehl
@@ -162,7 +165,7 @@ def start(self) -> None:
     self.nachlauf = self.timer(5 * 60, self.licht_aus)
     self.wenn("haus/flur/bewegung", self.bewegt, gleich="ON")
 
-def bewegt(self, wert) -> None:
+def bewegt(self, wert: Wert) -> None:
     self.sende("haus/flur/licht/set", "ON")
     self.nachlauf.starte()      # jede neue Bewegung verlängert
 
@@ -173,7 +176,7 @@ def licht_aus(self) -> None:
 def start(self) -> None:
     self.wenn("haus/flur/klingel", self.blinke, gleich="ON")
 
-def blinke(self, wert) -> None:
+def blinke(self, wert: Wert) -> None:
     self.nacheinander(self.an, 2, self.aus, 1, self.an, 2, self.aus)
 
 def an(self) -> None:
@@ -235,7 +238,7 @@ def melde(self) -> None:
 def start(self) -> None:
     self.erkenne(self.geraet)
 
-def geraet(self, topic, wert) -> Geraet | None:      # dazu oben: from haus.regel import Geraet, Regel
+def geraet(self, topic: str, wert: Wert) -> Geraet | None:      # dazu oben: from haus.regel import Geraet, Regel, Wert
     teile = topic.split("/")
     if len(teile) != 3 or teile[0] != "beispiel" or teile[2] != "level":
         return None
@@ -247,7 +250,7 @@ def geraet(self, topic, wert) -> Geraet | None:      # dazu oben: from haus.rege
 def start(self) -> None:
     self.bei_allen("haus/+/temperatur", self.schreibe)
 
-def schreibe(self, topic, wert) -> None:
+def schreibe(self, topic: str, wert: Wert) -> None:
     self.influx("Klima", {"raum": topic.split("/")[1]}, {"Temperatur": wert})
 '''}),
 ]
@@ -265,11 +268,11 @@ TESTEN = [
 ]
 
 
-def absaetze(text, namen):
+def absaetze(text: str, namen: Collection[str]) -> list[dict[str, Any]]:
     """[{parameter, text}]: Beginnt eine Zeile mit oder ein Satz „name: “, beschreibt das diesen Parameter.
 
     Umbrüche zählen sonst nicht."""
-    liste = []
+    liste: list[dict[str, Any]] = []
     text = re.sub(r"(?<=[.!?]) (?=(?:\w+, )*(\w+): )", lambda m: "\n" if m[1] in namen else " ", text)
     for block in re.split(r"\n\s*\n", text.strip()):
         neu = True
@@ -285,7 +288,7 @@ def absaetze(text, namen):
     return liste
 
 
-def schritte():
+def schritte() -> list[dict[str, str]]:
     """[{code, text}], die Vorlage ab dem Import in Stücken"""
     zeilen = SZENE.read_text("utf-8").rstrip().split("\n")
     anfang = [next(i for i, z in enumerate(zeilen) if z.strip().startswith(beginn)) for beginn, _ in SCHRITTE]
@@ -297,7 +300,7 @@ def schritte():
             for von, bis, (_, text) in zip(anfang, [*anfang[1:], len(zeilen)], SCHRITTE, strict=True)]
 
 
-def _geraet():
+def _geraet() -> list[dict[str, Any]]:
     """Beschreibung von Geraet, das erkenne zurückgibt"""
     baum = ast.parse(REGEL.with_name("tabellen.py").read_text("utf-8"))
     klasse = next(k for k in baum.body if isinstance(k, ast.ClassDef) and k.name == "Geraet")
@@ -305,10 +308,10 @@ def _geraet():
     return absaetze(ast.get_docstring(klasse), {a.arg for a in init.args.args})
 
 
-def alles():
-    def befehl(name, beispiel):
+def alles() -> dict[str, Any]:
+    def befehl(name: str, beispiel: str) -> dict[str, Any]:
         b = befehle()[name]
-        return {"name": name, "parameter": b.parameter, "text": absaetze(b.doku, b.namen), "beispiel": beispiel.strip("\n"),
+        return {"name": name, "aufruf": b.signatur.removeprefix(name), "text": absaetze(b.doku, b.namen), "beispiel": beispiel.strip("\n"),
                 **({"dazu": {"titel": "Geraet(...)", "text": _geraet()}} if name == "erkenne" else {})}
     return {"schritte": schritte(), "testen": {"tabelle": TESTEN, "beispiel": TEST.read_text("utf-8").replace("SKRIPT.py", "flurlicht.py")},
             "gruppen": [{"titel": titel, "text": text, "tabelle": tabelle, "befehle": [befehl(*x) for x in beispiele.items()]}

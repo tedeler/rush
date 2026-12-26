@@ -1,4 +1,5 @@
 # Nur für Entwicklung und CI. Im Image und im Autoupdate zählt allein requirements.txt.
 -r requirements.txt
+mypy==2.5.0
 playwright==1.66.1
 ruff==0.17.8

@@ -2,7 +2,7 @@ SZENE = "haus/szene/filmabend"
 DECKE, LAMPE, ROLLLADEN = "haus/beispiel/deckenlicht", "haus/beispiel/stehlampe", "haus/beispiel/rollladen"
 
 
-async def test_szene_schaltet_nur_was_abweicht(broker, skript):
+async def test_szene_schaltet_nur_was_abweicht(broker, skript) -> None:
     skript("SKRIPT.py")
     await broker.empfange(DECKE, "OFF")
     await broker.empfange(LAMPE, "OFF")
@@ -15,7 +15,7 @@ async def test_szene_schaltet_nur_was_abweicht(broker, skript):
     assert broker.werte(ROLLLADEN + "/set") == [30]
 
 
-async def test_topic_zeigt_ob_die_szene_gilt(broker, skript):
+async def test_topic_zeigt_ob_die_szene_gilt(broker, skript) -> None:
     skript("SKRIPT.py")
     for topic, wert in ((DECKE, "OFF"), (LAMPE, "ON"), (ROLLLADEN, 30)):
         await broker.empfange(topic, wert)

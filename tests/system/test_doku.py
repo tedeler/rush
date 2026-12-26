@@ -1,5 +1,7 @@
 """Die Doku der Befehle ist vollständig, und ihre Beispiele laufen."""
 import re
+from collections.abc import Callable
+from typing import Any
 
 import pytest
 
@@ -12,13 +14,13 @@ BEISPIELE = {name: code for _, _, _, beispiele in doku.GRUPPEN for name, code in
 LAMPE = {"name": "stehlampe", "lesen": "beispiel/lampe", "setzen": "beispiel/lampe/set", "typ": "schalter"}
 
 
-def als_skript(code):
-    namen = "Geraet, Regel" if "Geraet" in code else "Regel"
+def als_skript(code: str) -> str:
+    namen = ("Geraet, " if "-> Geraet" in code else "") + "Regel" + (", Wert" if ": Wert" in code else "")
     innen = "".join(f"    {z}\n" if z else "\n" for z in code.strip("\n").split("\n"))
     return f'"""Beispiel"""\nfrom haus.regel import {namen}\n\n\nclass Beispiel(Regel):\n{innen}\n\nBeispiel()\n'
 
 
-def test_jeder_befehl_steht_genau_einmal_da():
+def test_jeder_befehl_steht_genau_einmal_da() -> None:
     namen = [name for _, _, _, beispiele in doku.GRUPPEN for name in beispiele]
     assert sorted(namen) == sorted(codeanalyse.befehle())
     for name, code in BEISPIELE.items():
@@ -27,12 +29,14 @@ def test_jeder_befehl_steht_genau_einmal_da():
 
 
 @pytest.mark.parametrize("name", BEISPIELE)
-def test_beispiel_ist_fehlerfrei(name):
+def test_beispiel_ist_fehlerfrei(name: str) -> None:
     assert codeanalyse.pruefe(als_skript(BEISPIELE[name]), "skripte/regeln/beispiel.py")["funde"] == []
 
 
 @pytest.mark.parametrize("name", BEISPIELE)
-async def test_beispiel_laeuft(name, broker, influx, geraete, monkeypatch, caplog):
+async def test_beispiel_laeuft(name: str, broker: conftest.Broker, influx: list[tuple[Any, ...]],
+                               geraete: Callable[[], dict[str, Any]], monkeypatch: pytest.MonkeyPatch,
+                               caplog: pytest.LogCaptureFixture) -> None:
     """Einen Tag lang, mit einer passenden Nachricht auf jedem Topic"""
     monkeypatch.setattr(tabellen, "datenpunkt", lambda _: LAMPE)
     exec(compile(als_skript(BEISPIELE[name]), name, "exec"), {"__name__": name})
@@ -54,19 +58,19 @@ async def test_beispiel_laeuft(name, broker, influx, geraete, monkeypatch, caplo
         assert set(geraete()) == {"Rollladen bad"}
 
 
-async def test_vergleich_der_ausloeser_stimmt(broker):
+async def test_vergleich_der_ausloeser_stimmt(broker: conftest.Broker) -> None:
     """Die Tabelle unter „Auf Nachrichten reagieren“"""
-    gerufen = []
+    gerufen: list[str] = []
 
     class Probe(Regel):
-        def start(self):
+        def start(self) -> None:
             self.bei("haus/probe", lambda w: gerufen.append("bei"))
             self.bei_aenderung("haus/probe", lambda w: gerufen.append("bei_aenderung"))
             self.wenn("haus/probe", lambda w: gerufen.append("wenn"), gleich="ON")
             self.wenn("haus/probe", lambda w: gerufen.append("einmal"), gleich="ON", einmal=True)
     Probe()
 
-    async def nach(wert, **mehr):
+    async def nach(wert: str, **mehr: bool) -> list[str]:
         gerufen.clear()
         await broker.empfange("haus/probe", wert, **mehr)
         return sorted(gerufen)
@@ -76,8 +80,8 @@ async def test_vergleich_der_ausloeser_stimmt(broker):
     assert await nach("ON", gespeichert=True) == ["bei"]
 
 
-def test_schritte_ergeben_die_ganze_vorlage():
-    def ohne_leere(text):
+def test_schritte_ergeben_die_ganze_vorlage() -> None:
+    def ohne_leere(text: str) -> list[str]:
         return [z for z in text.split("\n") if z.strip()]
     vorlage = doku.SZENE.read_text("utf-8")
     code = [z for s in doku.schritte() for z in ohne_leere(s["code"])]
@@ -85,7 +89,7 @@ def test_schritte_ergeben_die_ganze_vorlage():
     assert code == ohne_leere(vorlage[vorlage.index("from haus.regel"):])
 
 
-def test_testhilfen_gibt_es():
+def test_testhilfen_gibt_es() -> None:
     for aufruf, _ in doku.TESTEN:
         name = re.match(r"(?:await )?(\w+)(?:\.(\w+))?", aufruf)
         assert hasattr(conftest, name[1]), aufruf
@@ -93,7 +97,7 @@ def test_testhilfen_gibt_es():
             assert hasattr(conftest.Broker, name[2]), aufruf
 
 
-def test_beschreibung_trennt_die_parameter():
+def test_beschreibung_trennt_die_parameter() -> None:
     b = codeanalyse.befehle()["befehl"]
     teile = doku.absaetze(b.doku, b.namen)
     assert teile[0]["parameter"] is None and "prüft" in teile[0]["text"]

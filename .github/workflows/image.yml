@@ -31,6 +31,8 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - name: Python
         run: ruff check --output-format github .
+      - name: Typen
+        run: mypy
       - name: JavaScript
         run: for f in zentrale/static/*.js; do echo "$f"; node --check --input-type=module - < "$f" || exit 1; done
       - name: Nichts aus einem Haushalt

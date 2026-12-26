@@ -1,7 +1,7 @@
 BEWEGUNG, LICHT = "haus/beispiel/bewegung", "haus/beispiel/licht/set"
 
 
-async def test_licht_geht_nach_fuenf_minuten_aus(broker, skript):
+async def test_licht_geht_nach_fuenf_minuten_aus(broker, skript) -> None:
     skript("SKRIPT.py")
     await broker.empfange(BEWEGUNG, "ON")
     await broker.warte(4 * 60)

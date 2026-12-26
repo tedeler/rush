@@ -32,7 +32,7 @@ export async function doku(e, ziel, {kopf, aktuell}) {
   if (!aktuell()) return
   const eintraege = []       // [Element in der Liste, Abschnitt, Text für die Suche]
   const befehl = b => {
-    const artikel = h("article", {id: "doku-" + b.name}, h("h3", {}, "self." + b.name, h("span", {}, `(${b.name === "start" ? "" : b.parameter.join(", ")})`)), beschreibung(b.text), quelltext(b.beispiel),
+    const artikel = h("article", {id: "doku-" + b.name}, h("h3", {}, "self." + b.name, h("span", {}, b.aufruf)), beschreibung(b.text), quelltext(b.beispiel),
       b.dazu && [h("h3", {}, b.dazu.titel), beschreibung(b.dazu.text)])
     const link = h("a", {class: "mono", href: "#doku/" + b.name}, b.name)
     eintraege.push([link, artikel, artikel.textContent.toLowerCase()])
