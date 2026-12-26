@@ -301,8 +301,13 @@ async def test_editor_ergaenzt_typen(seite, rush):
         pass"""))["ok"]
     await seite.goto(f"http://127.0.0.1:{rush.port}/#skripte/alt.py")
     text = seite.locator(".editor:not([hidden]) .cm-content")
-    await seite.locator(".cm-lintRange-warning").first.hover(timeout=30000)
-    await expect(seite.locator(".cm-tooltip .cm-diagnostic")).to_contain_text("Hier fehlen Typen")
+    hinweis = seite.locator(".cm-tooltip .cm-diagnostic")
+    for _ in range(10):      # kommt die Schrift erst jetzt an, rutscht die Zeile unter der Maus weg
+        await seite.locator(".cm-lintRange-warning").first.hover(timeout=30000)
+        await seite.wait_for_timeout(700)
+        if await hinweis.count():
+            break
+    await expect(hinweis).to_contain_text("Hier fehlen Typen")
     await seite.get_by_role("button", name="Typen im Skript ergänzen").click()
     await expect(text).to_contain_text("def neu(self, wert: Wert) -> None:")
     await expect(text).to_contain_text("from haus.regel import Regel, Wert")
