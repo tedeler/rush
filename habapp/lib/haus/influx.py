@@ -10,8 +10,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import deque
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
+from haus.datenpunkte import Eintrag
 from haus.laeufe import melde
 
 HOECHSTENS = 500 * 1024 ** 2      # Bytes im Puffer je Bucket, danach fallen die ältesten Werte weg
@@ -29,21 +32,21 @@ class Abgewiesen(Exception):
 
 
 class _KeineUmleitung(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *_):
+    def redirect_request(self, *_: Any) -> None:
         return None       # der Schlüssel geht nur an die eingetragene Adresse
 
 
 _oeffner = urllib.request.build_opener(_KeineUmleitung)
 
 
-def _name(text, zeichen):
+def _name(text: object, zeichen: str) -> str:
     text = str(text).replace("\\", "\\\\").replace("\n", " ")
     for z in zeichen:
         text = text.replace(z, "\\" + z)
     return text
 
 
-def _feld(wert):
+def _feld(wert: object) -> str | None:
     if isinstance(wert, bool):
         return "true" if wert else "false"
     if isinstance(wert, Ganzzahl):
@@ -56,7 +59,7 @@ def _feld(wert):
     return f'"{text}"'
 
 
-def zeile(messung, tags, felder, zeit_ms):
+def zeile(messung: str, tags: Mapping[str, object], felder: Mapping[str, object], zeit_ms: int) -> str | None:
     """Eine Zeile im Line Protocol. None, wenn kein Feld einen Wert hat."""
     werte = [f"{_name(k, ',= ')}={w}" for k, v in felder.items() if (w := _feld(v)) is not None]
     if not werte:
@@ -66,13 +69,13 @@ def zeile(messung, tags, felder, zeit_ms):
     return f"{kopf} {','.join(werte)} {zeit_ms}"
 
 
-def zahlen(wert, name="value"):
+def zahlen(wert: Any, name: str = "value") -> dict[str, float]:
     """Alle Zahlen einer Nachricht als Felder, so wie Telegraf es macht: {"a": {"b": 1}} wird {"a_b": 1.0}, Texte und
     Schalter in JSON fallen weg. Eine einzelne Zahl kommt unter name, true und false zählen nicht."""
     if isinstance(wert, (dict, list)):
         felder = {}
 
-        def geh(w, pfad):
+        def geh(w: Any, pfad: list[str]) -> None:
             if isinstance(w, dict):
                 for k, v in w.items():
                     geh(v, [*pfad, str(k)])
@@ -91,12 +94,12 @@ def zahlen(wert, name="value"):
         return {}
 
 
-def topic_tags(topic, muster):
+def topic_tags(topic: str, muster: str) -> dict[str, str]:
     """Tags aus den Teilen eines Topics: topic_tags("a/bad/temp", "_/raum/name") ist {"raum": "bad", "name": "temp"}"""
     return {name: teil for name, teil in zip(muster.split("/"), topic.split("/"), strict=True) if name not in ("", "_")}
 
 
-def sende(ziel, text, zeitlimit=10):
+def sende(ziel: Eintrag, text: str, zeitlimit: float = 10) -> None:
     """Schickt Zeilen an InfluxDB. Fehler, die an den Werten liegen, kommen als Abgewiesen."""
     adresse = f"{ziel['url']}/api/v2/write?" + urllib.parse.urlencode(
         {"org": ziel["org"], "bucket": ziel["bucket"], "precision": "ms"})
@@ -122,7 +125,7 @@ def sende(ziel, text, zeitlimit=10):
         raise OSError(f"InfluxDB ist nicht erreichbar ({fehler.reason})") from None
 
 
-def fassung(url, zeitlimit=8):
+def fassung(url: str, zeitlimit: float = 8) -> str | None:
     """Versionsnummer, falls die Datenbank sie nennt"""
     try:
         with _oeffner.open(url + "/health", timeout=zeitlimit) as antwort:
@@ -131,7 +134,7 @@ def fassung(url, zeitlimit=8):
         return None
 
 
-def teste(ziel):
+def teste(ziel: Eintrag) -> str | None:
     """None, wenn Adresse, Schlüssel und Bucket stimmen. Schreibt nichts: Die leere Anfrage weist InfluxDB erst nach
     der Prüfung von Schlüssel und Bucket ab."""
     try:
@@ -147,11 +150,15 @@ def teste(ziel):
 class Schreiber:
     """Schreibt in einen Bucket. Was InfluxDB nicht annimmt, wartet in Dateien und übersteht auch einen Neustart."""
 
-    def __init__(self, ziel, ablage):
+    def __init__(self, ziel: Eintrag, ablage: Path) -> None:
         self.ziel, self.ablage = ziel, Path(ablage) / urllib.parse.quote(ziel["bucket"], safe="")
         self.ablage.mkdir(parents=True, exist_ok=True)
-        self.wartend, self.unterwegs, self.neu = deque(), [], threading.Event()
-        self.geschrieben, self.zuletzt, self.fehler, self.ausgelagert = 0, None, None, 0
+        self.wartend: deque[str] = deque()
+        self.unterwegs: list[str] = []
+        self.neu = threading.Event()
+        self.geschrieben = self.ausgelagert = 0
+        self.zuletzt: float | None = None
+        self.fehler: str | None = None
         self._schloss, self._nummer = threading.Lock(), 0
         for datei in self._dateien():
             self.ausgelagert += datei.read_bytes().count(b"\n")
@@ -160,14 +167,14 @@ class Schreiber:
         threading.Thread(target=self._laufe, name="influx", daemon=True).start()
         atexit.register(self.lagere_aus)
 
-    def dazu(self, text):
+    def dazu(self, text: str) -> None:
         self.wartend.append(text)
         self.neu.set()
 
-    def _dateien(self):
+    def _dateien(self) -> list[Path]:
         return sorted(self.ablage.glob("*.lp"))
 
-    def lagere_aus(self):
+    def lagere_aus(self) -> None:
         """Verschiebt alles aus dem Speicher auf die Platte. Doppelt geschickte Werte überschreiben sich nur selbst."""
         with self._schloss:
             zeilen, self.unterwegs = self.unterwegs, []
@@ -182,7 +189,7 @@ class Schreiber:
                 self.ausgelagert += len(zeilen[i:i + STAPEL])
             self._begrenze()
 
-    def _begrenze(self):
+    def _begrenze(self) -> None:
         dateien = self._dateien()
         zu_viel, weg = sum(d.stat().st_size for d in dateien) - HOECHSTENS, 0
         while zu_viel > 0:
@@ -194,7 +201,7 @@ class Schreiber:
             self.ausgelagert -= weg
             log.error("Der Puffer für InfluxDB ist voll, die ältesten %s Werte sind verloren", weg)
 
-    def _sende(self, text, anzahl):
+    def _sende(self, text: str, anzahl: int) -> None:
         try:
             sende(self.ziel, text)
         except Abgewiesen as grund:
@@ -203,7 +210,7 @@ class Schreiber:
         self.geschrieben += anzahl
         self.zuletzt = time.time()
 
-    def _leere(self):
+    def _leere(self) -> None:
         """Erst das Ausgelagerte, dann das Neue"""
         for datei in self._dateien():
             text = datei.read_text("utf-8")
@@ -216,7 +223,7 @@ class Schreiber:
             self._sende("\n".join(self.unterwegs), len(self.unterwegs))
             self.unterwegs = []
 
-    def _laufe(self):
+    def _laufe(self) -> None:
         versuch = 0
         while True:
             self.neu.wait()
@@ -243,15 +250,15 @@ class Schreiber:
             _melde(bool(war))
 
 
-_schreiber = {}        # {(Ziel, Bucket): Schreiber}, "" ist das Ziel aus den Einstellungen ohne Namen
+_schreiber: dict[tuple[str, str], Schreiber] = {}        # {(Ziel, Bucket): Schreiber}, "" ist das Ziel aus den Einstellungen ohne Namen
 _anlegen = threading.Lock()
-_stand = {"gemeldet": 0, "hinweise": set()}
+_stand: dict[str, Any] = {"gemeldet": 0, "hinweise": set()}
 
 
-def _melde(sofort):
+def _melde(sofort: bool) -> None:
     if sofort or time.monotonic() - _stand["gemeldet"] > 10:
         _stand["gemeldet"] = time.monotonic()
-        je_ziel = {}
+        je_ziel: dict[str, list[Schreiber]] = {}
         for (ziel, _), s in list(_schreiber.items()):
             je_ziel.setdefault(ziel, []).append(s)
         melde("influx", {ziel: {
@@ -260,15 +267,16 @@ def _melde(sofort):
             "fehler": next((s.fehler for s in alle if s.fehler), None)} for ziel, alle in je_ziel.items()})
 
 
-def _ziel(name):
+def _ziel(name: str) -> Eintrag | None:
     """Adresse, Organisation, Bucket und Schlüssel, None, wenn das Ziel nicht eingerichtet ist"""
     if name:
-        return json.loads(os.environ.get("INFLUX_WEITERE") or "{}").get(name)
+        weitere: dict[str, Eintrag] = json.loads(os.environ.get("INFLUX_WEITERE") or "{}")
+        return weitere.get(name)
     ziel = {k: os.environ.get("INFLUX_" + k.upper(), "") for k in ("url", "org", "bucket", "token")}
     return ziel if ziel["url"] else None
 
 
-def rette():
+def rette() -> None:
     """Alles, was noch im Speicher ist, auf die Platte. Für den Abbruch von HABApp, siehe haus/start.py"""
     for s in list(_schreiber.values()):
         try:
@@ -277,7 +285,8 @@ def rette():
             log.error("Der Puffer für InfluxDB lässt sich nicht schreiben: %s", fehler)
 
 
-def schreibe(messung, tags, felder, bucket=None, ziel=None):
+def schreibe(messung: str, tags: Mapping[str, object], felder: Mapping[str, object], bucket: str | None = None,
+             ziel: str | None = None) -> None:
     name = ziel or ""
     daten = _ziel(name)
     if not daten or os.environ.get("NUR_LESEN") == "true":

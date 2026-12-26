@@ -4,7 +4,7 @@ import logging
 
 
 class JsonZeilen(logging.Formatter):
-    def format(self, eintrag):
+    def format(self, eintrag: logging.LogRecord) -> str:
         text = eintrag.getMessage()
         if eintrag.exc_info:
             text += "\n" + self.formatException(eintrag.exc_info)

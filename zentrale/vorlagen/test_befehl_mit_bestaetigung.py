@@ -2,7 +2,7 @@ GERAET, ZUSTAND = "haus/beispiel/buegeleisen/set", "haus/beispiel/buegeleisen"
 MELDUNG = "haus/beispiel/buegeleisen/meldung"
 
 
-async def test_geraet_bestaetigt(broker, skript):
+async def test_geraet_bestaetigt(broker, skript) -> None:
     skript("SKRIPT.py")
     await broker.empfange(ZUSTAND, "ON")
     while not broker.werte(GERAET):
@@ -13,7 +13,7 @@ async def test_geraet_bestaetigt(broker, skript):
     assert broker.werte(MELDUNG) == ["ist aus"]
 
 
-async def test_geraet_reagiert_nicht(broker, skript):
+async def test_geraet_reagiert_nicht(broker, skript) -> None:
     skript("SKRIPT.py")
     await broker.empfange(ZUSTAND, "ON")
     await broker.warte(24 * 3600)

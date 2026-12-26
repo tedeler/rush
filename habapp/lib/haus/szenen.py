@@ -5,19 +5,22 @@ haus/szene/<name>/set     ON stellt die Szene her, OFF macht je nach Szene nicht
 haus/szene/<name>/vorher  der Zustand vor dem Herstellen (gespeichert, übersteht also einen Neustart)
 """
 import json
+from collections.abc import Callable, Collection
 from functools import wraps
 
 from haus import datenpunkte as dp
 from haus import laeufe, tabellen
+from haus.datenpunkte import Eintrag, Punkte
 from haus.regel import Regel
+from haus.wandeln import Wert
 
 BASIS = "haus/szene/"
 
 
-def _einzeln(funktion):
+def _einzeln(funktion: Callable[["Szenen", Eintrag], None]) -> Callable[["Szenen", Eintrag], None]:
     """HABApp ruft in mehreren Threads zugleich auf. Zwei Szenen sollen sich nicht gegenseitig hineinschalten."""
     @wraps(funktion)
-    def rufe(self, szene):
+    def rufe(self: "Szenen", szene: Eintrag) -> None:
         with self._schloss:
             return funktion(self, szene)
     return rufe
@@ -26,43 +29,46 @@ def _einzeln(funktion):
 class Szenen(Regel):
     """Eine Regel für alle Szenen: So ersetzt der Befehl einer Szene den noch wartenden einer anderen."""
 
-    def __init__(self, szenen, punkte):
+    def __init__(self, szenen: Punkte, punkte: Punkte) -> None:
         self._szenen, self._eintraege = szenen, punkte
         super().__init__()
 
-    def start(self):
+    def start(self) -> None:
         self.datei = "Szenen"      # so heißt sie im Ablaufprotokoll
         for name, szene in self._szenen.items():
-            topic, pruefe = BASIS + name, self.gebuendelt(1, lambda s=szene: self.pruefe(s))
-            self.merke(topic + "/vorher")
-            for e in (self._eintraege[m["punkt"]] for m in szene["punkte"]):
-                for quelle in {t for t, _ in dp.quellen(e)}:
-                    self.listen_event(quelle, lambda _, pruefe=pruefe: pruefe())
-                self._punkt(e["name"])
-            self.wenn(topic + "/set", lambda _, s=szene: self.stelle_her(s), gleich="ON")
-            self.wenn(topic + "/set", lambda _, s=szene: self.schalte_aus(s), gleich="OFF")
-            pruefe()
+            self._beginne(BASIS + name, szene)
 
-    def _soll(self, szene):
+    def _beginne(self, topic: str, szene: Eintrag) -> None:
+        pruefe = self.gebuendelt(1, lambda: self.pruefe(szene))
+        self.merke(topic + "/vorher")
+        for e in (self._eintraege[m["punkt"]] for m in szene["punkte"]):
+            for quelle in {t for t, _ in dp.quellen(e)}:
+                self.listen_event(quelle, lambda _: pruefe())
+            self._punkt(e["name"])
+        self.wenn(topic + "/set", lambda _: self.stelle_her(szene), gleich="ON")
+        self.wenn(topic + "/set", lambda _: self.schalte_aus(szene), gleich="OFF")
+        pruefe()
+
+    def _soll(self, szene: Eintrag) -> dict[str, Wert]:
         return dp.wirksam(self._eintraege, {m["punkt"]: m["wert"] for m in szene["punkte"]})
 
-    def _stimmt(self, name, soll):
+    def _stimmt(self, name: str, soll: Wert) -> bool:
         return dp.stimmt(self._eintraege[name], self.lies(name), soll)
 
-    def _unterwegs(self, name):
+    def _unterwegs(self, name: str) -> Wert:
         """Der Wert, den ein Datenpunkt gerade annehmen soll, solange das Gerät ihn noch nicht gemeldet hat"""
         befehl = self._befehle.get(f"punkt {name}")
         return befehl.erwartet if befehl and befehl.wartet else None
 
     @_einzeln
-    def pruefe(self, szene):
+    def pruefe(self, szene: Eintrag) -> None:
         soll = self._soll(szene)
         if all(self.lies(n) is None for n in soll):      # nach dem Start ist der Broker vielleicht noch nicht da
             return
         self.sende(BASIS + szene["name"], "ON" if all(self._stimmt(n, w) for n, w in soll.items()) else "OFF",
                    behalten=True, nur_aenderung=True)
 
-    def _setze(self, werte, gesperrt=()):
+    def _setze(self, werte: dict[str, Wert], gesperrt: Collection[str] = ()) -> None:
         """Schaltet nur, was abweicht oder gerade woandershin unterwegs ist."""
         for name, wert in werte.items():
             if name in gesperrt:
@@ -72,12 +78,12 @@ class Szenen(Regel):
                 self.setze(name, wert)
 
     @_einzeln
-    def stelle_her(self, szene):
+    def stelle_her(self, szene: Eintrag) -> None:
         if szene.get("aus") == "vorher":
             self._merke_zustand(szene)
         self._setze(self._soll(szene), tabellen.unbestaetigt(szene, self._eintraege))
 
-    def _vorher(self, szene):
+    def _vorher(self, szene: Eintrag) -> dict[str, Wert]:
         wert = self.merke(BASIS + szene["name"] + "/vorher").value
         if isinstance(wert, str):
             try:
@@ -86,7 +92,7 @@ class Szenen(Regel):
                 return {}
         return {n: w for n, w in wert.items() if n in self._eintraege} if isinstance(wert, dict) else {}
 
-    def _merke_zustand(self, szene):
+    def _merke_zustand(self, szene: Eintrag) -> None:
         """Heikles kommt nicht hinein: Ein Schloss soll nicht aufgehen, weil eine Szene endet."""
         soll, alt = self._soll(szene), self._vorher(szene)
         unterwegs = any((z := self._unterwegs(n)) is not None and dp.stimmt(self._eintraege[n], z, w) for n, w in soll.items())
@@ -99,7 +105,7 @@ class Szenen(Regel):
         self.sende(BASIS + szene["name"] + "/vorher", {n: w for n, w in ist.items() if w is not None}, behalten=True)
 
     @_einzeln
-    def schalte_aus(self, szene):
+    def schalte_aus(self, szene: Eintrag) -> None:
         vorher = self._vorher(szene) if szene.get("aus") == "vorher" else {}
         if not vorher:
             laeufe.schritt(self, "bedingung", text="Nichts zu tun: " + (

@@ -1,6 +1,12 @@
 """Wandelt Rohwerte beliebiger Geräte in einheitliche Werte. Kennt weder MQTT noch HABApp."""
 import math
 import re
+from collections.abc import Callable, Iterable
+from typing import Any
+
+Zahl = int | float
+# Alles, was HABApp aus einer Nachricht macht: Zahl, Text, true und false, JSON oder nichts
+Wert = str | int | float | bool | dict[str, Any] | list[Any] | None
 
 AN = {"on", "true", "1", "an", "ein", "yes", "ja", "open", "offen", "online"}
 AUS = {"off", "false", "0", "aus", "no", "nein", "closed", "zu", "offline"}
@@ -11,7 +17,7 @@ class FeldFehlt(LookupError):
     """Die Nachricht enthält das gesuchte Feld nicht. Bei Teil-Updates ist das normal."""
 
 
-def feld_lesen(roh, pfad):
+def feld_lesen(roh: Wert, pfad: str) -> Any:
     for teil in str(pfad).split("."):
         if isinstance(roh, dict) and teil in roh:
             roh = roh[teil]
@@ -22,7 +28,7 @@ def feld_lesen(roh, pfad):
     return roh
 
 
-def zahl(roh, faktor=1, versatz=0, min=None, max=None, stellen=3):
+def zahl(roh: Wert, faktor: float = 1, versatz: float = 0, min: float | None = None, max: float | None = None, stellen: int = 3) -> Zahl:
     if isinstance(roh, bool) or not isinstance(roh, (int, float, str)):
         raise ValueError(f"keine Zahl: {roh!r}")
     if isinstance(roh, str):
@@ -42,7 +48,7 @@ def zahl(roh, faktor=1, versatz=0, min=None, max=None, stellen=3):
     return int(wert) if wert == int(wert) else wert
 
 
-def schalter(roh, an=None, aus=None):
+def schalter(roh: Wert, an: Iterable[object] | None = None, aus: Iterable[object] | None = None) -> str:
     text = str(roh).strip().lower()
     if text.endswith(".0"):
         text = text[:-2]
@@ -53,10 +59,10 @@ def schalter(roh, an=None, aus=None):
     raise ValueError(f"kein Schaltwert: {roh!r}")
 
 
-def text(roh):
+def text(roh: Wert) -> str:
     if roh is None or isinstance(roh, (dict, list, bytes)):
         raise ValueError(f"kein Text: {roh!r}")
     return str(roh)
 
 
-TYPEN = {"zahl": zahl, "schalter": schalter, "text": text}
+TYPEN: dict[str, Callable[..., Zahl | str]] = {"zahl": zahl, "schalter": schalter, "text": text}

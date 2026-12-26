@@ -64,13 +64,16 @@ class KiFehler(Exception):
 
 def anleitung():
     """Der feste Teil jeder Anfrage. Er stammt ganz aus dem öffentlichen Programm."""
-    liste = "\n\n".join(f"self.{b.name}({', '.join(b.parameter)})\n{b.doku}".strip() for b in befehle().values() if b.name != "start")
+    liste = "\n\n".join(f"self.{b.signatur}\n{b.doku}".strip() for b in befehle().values() if b.name != "start")
     vorlagen = WURZEL / "zentrale/vorlagen"
     return f"""Du hilfst beim Schreiben von Python-Skripten für RUSH, eine Hausautomation über MQTT auf Basis von HABApp.
 
 Ein Skript ist eine Klasse von haus.regel.Regel mit start() und am Ende einer Instanz. Die erste Zeile des Docstrings ist der
 Titel. Zu jedem Skript gehört ein Test mit den Fixtures broker und skript, die Zeit darin ist simuliert (await broker.warte).
 Topics heißen haus/<raum>/<größe> für Werte und haus/<raum>/<gerät>/set für Befehle. Befehle nie mit behalten=True senden.
+Jede Funktion nennt die Typen ihrer Parameter und ihres Ergebnisses. Wert (aus haus.regel) steht für alles, was in einer Nachricht
+stehen kann, float oder str sind besser, wenn das Gerät immer eine Zahl oder einen Text schickt. Aktion ist eine Funktion ohne
+Werte, Reaktion bekommt den Wert, TopicReaktion Topic und Wert. Leere Werte wie None oder [] in self brauchen auch einen Typ.
 Nie self.mqtt.publish, self.listen_event oder time.sleep benutzen.
 
 Eigene Texte, Topics, Namen und Kommentare sind zum Schutz der Privatsphäre durch Platzhalter wie teil1, text2, name3,

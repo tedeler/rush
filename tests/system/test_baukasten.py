@@ -68,6 +68,32 @@ async def test_erzeugter_test_besteht(name, nr, tmp_path, broker, skript, ohne, 
     assert lies_plan(x["skript"], x["datei"])["titel"] == name.replace("_", " ")
 
 
+ALT = '''"""einfach
+
+Wenn sensor/a ist ON, dann ON an licht/set."""
+from haus.regel import Regel
+
+
+class Einfach(Regel):
+    def start(self):
+        self.wenn("sensor/a", self.ausfuehren, gleich="ON")
+
+    def ausfuehren(self, wert=None):
+        self.sende("licht/set", "ON")
+
+
+Einfach()
+'''
+
+
+def test_skript_ohne_typen_oeffnet_weiter_im_baukasten():
+    """So hat der Baukasten geschrieben, bevor es Typen gab."""
+    x = erzeuge(plan("einfach"))
+    assert "def ausfuehren(self, wert: Wert = None) -> None:" in x["skript"]
+    alt = ALT + "\n" + x["skript"].rstrip().rpartition("\n")[2] + "\n"
+    assert lies_plan(alt, "einfach.py")["titel"] == "einfach"
+
+
 def test_von_hand_geaendert_oeffnet_nicht_im_baukasten():
     x = erzeuge(plan("einfach"))
     assert lies_plan(x["skript"], x["datei"])

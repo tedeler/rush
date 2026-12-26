@@ -401,7 +401,8 @@ async def code(anfrage):
         mehr["name"] = str(d.get("name", ""))
     antwort = await z.codehilfe.frage(art, text=text, pfad=pfad, **mehr)
     if art == "pruefe":
-        antwort = {"funde": antwort.get("funde", []) + await _unbekannte_topics(z, antwort.get("topics", []))}
+        antwort = {"funde": antwort.get("funde", []) + await _unbekannte_topics(z, antwort.get("topics", [])),
+                   "typen": antwort.get("typen", [])}
     return web.json_response(antwort)
 
 

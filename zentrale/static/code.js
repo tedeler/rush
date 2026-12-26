@@ -38,7 +38,7 @@ function aufruf(state, knoten) {
 /** Text eines Knotens, auch über eine Konstante: TOPIC = "haus/bad/temperatur" */
 function textVon(state, knoten) {
   const text = knoten && lies(state, knoten)
-  if (knoten?.name === "VariableName") return state.doc.toString().match(new RegExp(`^${text}\\s*=\\s*(["'])(.*?)\\1`, "m"))?.[2]
+  if (knoten?.name === "VariableName") return state.doc.toString().match(new RegExp(`^${text}\\s*(?::[^=\\n]+)?=\\s*(["'])(.*?)\\1`, "m"))?.[2]
   return knoten?.name === "String" ? text.replace(/^["']|["']$/g, "") : undefined
 }
 
@@ -129,7 +129,12 @@ const zeigen = pfad => hoverTooltip(async (ansicht, pos) => {
 // ---------- Fehler ----------
 const fehler = pfad => linter(async ansicht => {
   const laenge = ansicht.state.doc.length, r = await still(api("code/pruefe", {pfad, text: ansicht.state.doc.toString()}))
-  return (r?.funde || []).map(f => ({from: Math.min(f.von, laenge), to: Math.min(f.bis, laenge), severity: f.stufe, message: f.text}))
+  // Ergänzt gleich alle Typen, die der Server sicher kennt. Hat sich der Text inzwischen geändert, passen die Stellen nicht mehr.
+  const stand = ansicht.state.doc, ergaenze = {name: "Typen im Skript ergänzen", apply: a => {
+    if (a.state.doc.eq(stand)) a.dispatch({changes: r.typen.map(t => ({from: t.von, to: t.bis, insert: t.text})), userEvent: "input"})
+  }}
+  return (r?.funde || []).map(f => ({from: Math.min(f.von, laenge), to: Math.min(f.bis, laenge), severity: f.stufe, message: f.text,
+    actions: f.typ && r.typen?.length ? [ergaenze] : []}))
 }, {delay: 500})
 
 export const codehilfe = pfad => [

@@ -9,16 +9,16 @@ NACHLAUF = 5 * 60   # Sekunden
 
 
 class LichtNachBewegung(Regel):
-    def start(self):
+    def start(self) -> None:
         self.nachlauf = self.timer(NACHLAUF, self.aus)
         self.bei(BEWEGUNG, self.bewegt)
 
-    def bewegt(self, wert):
+    def bewegt(self, wert: str) -> None:
         if wert == "ON":
             self.sende(LICHT, "ON")
             self.nachlauf.starte()
 
-    def aus(self):
+    def aus(self) -> None:
         self.sende(LICHT, "OFF")
 
 

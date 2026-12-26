@@ -15,7 +15,7 @@ import threading
 from haus import influx
 
 
-def notausgang():
+def notausgang() -> None:
     """Braucht einen eigenen Faden. Den gewohnten Weg über einen Handler ginge Python erst, wenn der Hauptfaden weitermacht."""
     signal.sigwait({signal.SIGUSR2})
     try:
@@ -30,6 +30,6 @@ if __name__ == "__main__":
     threading.Thread(target=notausgang, name="notausgang", daemon=True).start()
     if os.environ.get("MQTT_UNGEPRUEFT") == "true":
         from HABApp.mqtt.connection import handler
-        handler.TLSParameters = functools.partial(handler.TLSParameters, cert_reqs=ssl.CERT_NONE)
+        handler.TLSParameters = functools.partial(handler.TLSParameters, cert_reqs=ssl.CERT_NONE)      # type: ignore[assignment, misc]
     importlib.import_module("haus.regel")      # merkt sich Werte, die der Broker gleich nach dem Verbinden schickt, vor den Skripten
     runpy.run_module("HABApp", run_name="__main__", alter_sys=True)
