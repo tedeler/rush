@@ -144,7 +144,7 @@ details.klein{margin-top:6px}details.klein summary{cursor:pointer}
 .block{border:0;margin:0;padding:0;display:grid;gap:16px}.block+.block{border-top:1px solid var(--linie);padding-top:20px}.block legend{float:left;width:100%;padding:0;font-size:18px;font-weight:650}
 
 .ablauf{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px;font-size:15px}.ablauf li{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:10px;align-items:start;overflow-wrap:anywhere}.ablauf svg{width:18px;margin-top:2px;color:var(--gut)}.ablauf .falsch{color:var(--schlecht);font-weight:600}.ablauf .falsch svg{color:inherit}.ablauf small{color:var(--leise);font-weight:400;font-variant-numeric:tabular-nums}
-.einst-test{flex:1 1 260px}.einst-test summary{cursor:pointer}.einst-test>p{margin-top:8px;color:var(--schlecht)}
+.einst-test{flex:1 1 260px}.einst-test summary{cursor:pointer}
 
 /* Dialog, Hinweise, Anmeldung */
 dialog{border:0;border-radius:14px;background:var(--grund);color:inherit;padding:0;width:min(640px,calc(100vw - 24px));max-height:calc(100dvh - 24px);box-shadow:0 24px 80px #0007}dialog::backdrop{background:#06151899}

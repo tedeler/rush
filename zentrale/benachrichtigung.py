@@ -6,7 +6,7 @@ import asyncio
 import time
 
 from zentrale.ablage import lies_json, schreibe_json
-from zentrale.kanaele import KANAELE, KanalFehler
+from zentrale.kanaele import KANAELE, stelle_zu
 
 TAKT = 15
 SAMMELN = 60                             # was so kurz nacheinander kommt, geht in eine Nachricht
@@ -15,12 +15,19 @@ PAUSE = 3600                             # dasselbe Problem frühestens danach w
 VERSUCH, VERSUCH_MAX = 60, 1800          # Abstand der Versuche, wenn kein Kanal geht
 
 
+JE_KANAL = 10                            # so viele Zustellungen bleiben zum Nachsehen
+
+
 def dauer(sekunden):
     for teiler, eins, viele in ((86400, "Tag", "Tagen"), (3600, "Stunde", "Stunden"), (60, "Minute", "Minuten")):
         if sekunden >= teiler:
             n = int(sekunden // teiler)
             return f"{n} {eins if n == 1 else viele}"
     return "weniger als einer Minute"
+
+
+def mit_praefix(praefix, betreff):
+    return f"{praefix} {betreff}".strip()
 
 
 def verfasse(neu, behoben, adresse, jetzt):
@@ -39,7 +46,7 @@ def verfasse(neu, behoben, adresse, jetzt):
     if behoben:
         teile.append("Wieder in Ordnung:\n" + "\n".join(
             f"- {g['titel']} (gemeldet vor {dauer(jetzt - g['zeit'])})" for g in behoben))
-    return f"RUSH: {' '.join(betreff.split())[:150]}", "\n\n".join(teile) + "\n"
+    return " ".join(betreff.split())[:150], "\n\n".join(teile) + "\n"
 
 
 class Benachrichtiger:
@@ -50,6 +57,11 @@ class Benachrichtiger:
             self.gemeldet = lies_json(datei)     # {Schlüssel: {"titel", "zeit", "stand": offen|behoben|zu}}
         except ValueError:
             self.gemeldet = {}
+        self.datei_zustellungen = datei.with_name("zustellungen.json")
+        try:
+            self.zustellungen = lies_json(self.datei_zustellungen)      # {Kanal: [Ergebnis von stelle_zu]}, neueste zuerst
+        except ValueError:
+            self.zustellungen = {}
         self.gesehen = {}                        # {Schlüssel: {"seit", "zuletzt"}}
         self.fehler, self.zuletzt = {}, None     # {Kanal: Grund}, Zeit der letzten Nachricht
         self._sammelt_seit, self._naechster, self._abstand = None, 0, VERSUCH
@@ -95,9 +107,10 @@ class Benachrichtiger:
         self._sammelt_seit = self._sammelt_seit or jetzt
         if jetzt - self._sammelt_seit < SAMMELN or jetzt < self._naechster:
             return
-        betreff, text = verfasse([lage[s] for s in neu], [self.gemeldet[s] for s in behoben],
-                                 self.einstellungen["benachrichtigung"]["adresse"], jetzt)
-        if not await self._sende(betreff, text):
+        e = self.einstellungen["benachrichtigung"]
+        betreff, text = verfasse([lage[s] for s in neu], [self.gemeldet[s] for s in behoben], e["adresse"], jetzt)
+        if not await self._sende(mit_praefix(e["praefix"], betreff), text):
+            self._melde(f"„{betreff}“ ging nicht hinaus. Nächster Versuch in {dauer(self._abstand)}", "WARNING")
             self._naechster, self._abstand = jetzt + self._abstand, min(self._abstand * 2, VERSUCH_MAX)
             return
         self._naechster, self._abstand, self._sammelt_seit, self.zuletzt = 0, VERSUCH, None, jetzt
@@ -113,11 +126,20 @@ class Benachrichtiger:
             return False
         return jetzt - self.gesehen[s]["seit"] >= p["warte"]
 
+    def _aussicht(self, s, p, jetzt):
+        """Wann eine Nachricht dazu kommt, für das Protokoll"""
+        rest = self.gemeldet[s]["zeit"] + p.get("pause", PAUSE) - jetzt if s in self.gemeldet else 0
+        if rest > max(p["warte"], SAMMELN):
+            return f". Schon einmal gemeldet, wieder frühestens in {dauer(rest)}"
+        return f". Nachricht folgt, wenn es {dauer(max(p['warte'], SAMMELN))} anhält"
+
     def _verfolge(self, lage, jetzt):
         """Merkt sich, seit wann etwas gestört ist. Kurze Lichtblicke und Unklares nach einem Neustart zählen nicht."""
         geaendert = False
         for s, p in lage.items():
             if p["zustand"] == "schlecht":
+                if s not in self.gesehen and self.gemeldet.get(s, {}).get("stand", "zu") == "zu":
+                    self._melde(f"Neues Problem: {p['titel']}" + self._aussicht(s, p, jetzt))
                 self.gesehen.setdefault(s, {"seit": jetzt})["zuletzt"] = jetzt
                 if self.gemeldet.get(s, {}).get("stand") == "behoben":     # die Entwarnung war noch nicht verschickt
                     self.gemeldet[s]["stand"], geaendert = "offen", True
@@ -130,6 +152,8 @@ class Benachrichtiger:
             if zustand in ("schlecht", "unklar") or jetzt - g["zuletzt"] < ABGEKLUNGEN:
                 continue
             del self.gesehen[s]
+            if s not in offen:
+                self._melde(f"Ohne neue Nachricht erledigt: {lage.get(s, self.gemeldet.get(s, {})).get('titel', s)}")
             if s in offen:
                 sagen = zustand == "gut" and self.einstellungen["benachrichtigung"]["behoben"]
                 self.gemeldet[s]["stand"], geaendert = "behoben" if sagen else "zu", True
@@ -141,21 +165,19 @@ class Benachrichtiger:
 
     async def _sende(self, betreff, text):
         """Über alle Kanäle zugleich. Einer genügt, damit die Nachricht als zugestellt gilt."""
-        async def einer(k):
-            try:
-                hinweis, ging = await self.kanaele[k].sende(self.einstellungen[k], betreff, text), True
-            except KanalFehler as fehler:
-                hinweis, ging = str(fehler), False
-            except Exception as fehler:          # ein Kanal darf den anderen nicht aufhalten
-                hinweis, ging = f"{type(fehler).__name__}: {fehler}", False
-            if hinweis and hinweis != self.fehler.get(k):
-                self._melde(f"Nachricht per {self.kanaele[k].name} kommt nicht an: {hinweis}", "WARNING")
-            self.fehler[k] = hinweis
-            return ging
-        ging = any(await asyncio.gather(*map(einer, self.aktive())))
-        if ging:
-            self._melde(f"Benachrichtigt: {betreff}")
-        return ging
+        ergebnisse = await asyncio.gather(*(self.stelle_zu(k, self.einstellungen[k], betreff, text) for k in self.aktive()))
+        return any(r["ging"] for r in ergebnisse)
+
+    async def stelle_zu(self, k, einstellung, betreff, text):
+        """Schickt über einen Kanal, merkt sich den Ablauf und schreibt ihn ins Protokoll."""
+        r, ablauf = await stelle_zu(self.kanaele[k], einstellung, betreff, text)
+        self.fehler[k] = r["grund"]
+        self.zustellungen[k] = [r, *self.zustellungen.get(k, [])][:JE_KANAL]
+        self._schreibe(self.datei_zustellungen, self.zustellungen)
+        kopf = f"„{betreff}“ per {self.kanaele[k].name} an {', '.join(r['an'])} " + (
+            "übergeben" if r["ging"] and not r["grund"] else "nur teilweise übergeben" if r["ging"] else "fehlgeschlagen")
+        self._melde(kopf + ablauf, "WARNING" if r["grund"] else "INFO")
+        return r
 
     def vergiss_fehler(self, kanal):
         """Nach neuen Einstellungen gleich wieder versuchen"""
@@ -163,7 +185,10 @@ class Benachrichtiger:
         self._naechster, self._abstand = 0, VERSUCH
 
     def _sichere(self):
+        self._schreibe(self.datei, self.gemeldet)
+
+    def _schreibe(self, datei, daten):
         try:
-            schreibe_json(self.datei, self.gemeldet)
+            schreibe_json(datei, daten)
         except OSError as fehler:
-            self._melde(f"Benachrichtigungen lassen sich nicht speichern: {fehler}", "WARNING")
+            self._melde(f"{datei.name} lässt sich nicht speichern: {fehler}", "WARNING")

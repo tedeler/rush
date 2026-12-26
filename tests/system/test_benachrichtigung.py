@@ -7,6 +7,7 @@ from aiohttp import web
 
 from zentrale.benachrichtigung import ABGEKLUNGEN, PAUSE, SAMMELN, Benachrichtiger
 from zentrale.kanaele import Email, KanalFehler, Signal
+from zentrale.kanaele import stelle_zu as stelle_zu_mit_text
 from zentrale.lage import lage, probleme
 
 
@@ -18,7 +19,8 @@ class Attrappe:
     def __init__(self, name):
         self.name, self.fehler, self.hinweis, self.nachrichten = name, None, None, []
 
-    async def sende(self, e, betreff, text):
+    async def sende(self, e, betreff, text, schritt):
+        schritt("los")
         if self.fehler:
             raise KanalFehler(self.fehler)
         self.nachrichten.append((betreff, text))
@@ -41,8 +43,8 @@ def b(tmp_path):
             await b.x.runde()
     b = SimpleNamespace(jetzt=1e6, lage={}, protokoll=[], neu=neu, warte=warte,
                         kanaele={"email": Attrappe("E-Mail"), "signal": Attrappe("Signal")},
-                        e={"email": {"an": True}, "signal": {"an": False},
-                           "benachrichtigung": {"behoben": True, "adresse": "https://rush.example.org"}})
+                        e={"email": {"an": True, "empfaenger": ["a@x"]}, "signal": {"an": False, "empfaenger": ["+49"]},
+                           "benachrichtigung": {"behoben": True, "praefix": "RUSH:", "adresse": "https://rush.example.org"}})
     b.mails, b.signale = b.kanaele["email"].nachrichten, b.kanaele["signal"].nachrichten
     neu()
     return b
@@ -131,15 +133,27 @@ async def test_ohne_entwarnung(b):
     assert len(b.mails) == 1
 
 
+@pytest.mark.parametrize("praefix,betreff", [("[Haus]", "[Haus] Keller ist nicht erreichbar"), ("", "Keller ist nicht erreichbar")])
+async def test_eigenes_praefix(b, praefix, betreff):
+    b.e["benachrichtigung"]["praefix"] = praefix
+    b.lage["dienst/a"] = punkt()
+    await b.warte(90)
+    assert b.mails[0][0] == betreff
+
+
 async def test_versucht_es_weiter_bis_ein_kanal_geht(b):
     b.kanaele["email"].fehler = "Der Postausgangsserver antwortet nicht"
     b.lage["dienst/a"] = punkt()
     await b.warte(600)
     assert b.mails == [] and b.x.stand()["kanaele"][0]["fehler"].startswith("Der Postausgang")
-    assert len(b.protokoll) == 1           # nicht bei jedem Versuch eine Zeile
+    assert "Neues Problem: Keller" in b.protokoll[0] and "wenn es 1 Minute anhält" in b.protokoll[0]
+    assert "fehlgeschlagen" in b.protokoll[1] and "FEHLER: Der Postausgangsserver antwortet nicht" in b.protokoll[1]
+    assert "Nächster Versuch in 1 Minute" in b.protokoll[2]
     b.kanaele["email"].fehler = None
     await b.warte(1800)
     assert len(b.mails) == 1 and b.x.stand()["kanaele"][0]["fehler"] is None
+    neueste, davor = b.neu().zustellungen["email"][:2]       # übersteht einen Neustart
+    assert neueste["ging"] and not davor["ging"] and [s["ok"] for s in davor["ablauf"]] == [True, False]
 
 
 async def test_ein_kanal_genuegt(b):
@@ -187,7 +201,19 @@ def test_ohne_broker_gilt_kein_geraet_als_kaputt():
     assert [p["titel"] for p in probleme(s)] == ["Keine Verbindung zum Broker", "dienst ist nicht erreichbar"]
 
 
+def test_stoerung_fuehrt_zur_passenden_einstellung():
+    s = zustand(mqtt={"eingerichtet": True, "verbunden": False, "fehler": "weg"},
+                influx={"eingerichtet": True, "fehler": "weg", "weitere": [{"name": "neu", "fehler": "weg"}]},
+                benachrichtigung={"kanaele": [{"kanal": "email", "name": "E-Mail", "fehler": "weg"}]})
+    assert [p["seite"] for p in probleme(s)] == [
+        "einstellungen/mqtt", "einstellungen/influx", "einstellungen/influx/neu", "einstellungen/email"]
+
+
 # ---- Kanäle ----
+
+async def stelle_zu(*was):
+    return (await stelle_zu_mit_text(*was))[0]
+
 
 MAIL = {"host": "smtp.example.org", "nutzer": "rush@example.org", "passwort": "geheim", "empfaenger": "a@example.org, b@example.org"}
 LEER = {"host": "", "passwort": ""}
@@ -197,9 +223,10 @@ def test_email_eingaben():
     e = Email.pruefe(MAIL, LEER)
     assert (e["port"], e["absender"], e["empfaenger"]) == (587, "rush@example.org", ["a@example.org", "b@example.org"])
     assert Email.pruefe({**MAIL, "passwort": None}, e)["passwort"] == "geheim"
-    assert Email.pruefe({**MAIL, "passwort": None, "host": "smtp.fremd.org"}, e)["passwort"] == ""
+    with pytest.raises(KanalFehler, match="fehlt das Passwort"):
+        Email.pruefe({**MAIL, "passwort": None, "host": "smtp.fremd.org"}, e)
     for falsch in ({"empfaenger": ""}, {"empfaenger": "a@x.org\nBcc: b@x.org"}, {"port": "x"}, {"host": "smtp://x"},
-                   {"sicherheit": "keine"}, {"nutzer": "rush"}):
+                   {"sicherheit": "keine"}, {"nutzer": "rush"}, {"passwort": ""}):
         with pytest.raises(KanalFehler):
             Email.pruefe({**MAIL, **falsch}, LEER)
 
@@ -231,13 +258,12 @@ async def signal_api():
 
 
 async def test_signal_senden(signal_api):
-    assert await Signal.sende(signal_api.ziel, "RUSH: Test", "Hallo") is None
+    r = await stelle_zu(Signal, signal_api.ziel, "RUSH: Test", "Hallo")
+    assert r["ging"] and r["grund"] is None and "201" in r["ablauf"][-1]["text"]
     assert signal_api.anfragen == [{"message": "RUSH: Test\n\nHallo", "number": "+491701234567", "recipients": ["+491711234567"]}]
     signal_api.antwort = ({"error": "Unregistered user"}, 400)
-    with pytest.raises(KanalFehler, match="Signal meldet: Unregistered user"):
-        await Signal.sende(signal_api.ziel, "a", "b")
-    with pytest.raises(KanalFehler, match="kein Signal-Container"):
-        await Signal.sende({**signal_api.ziel, "url": "http://127.0.0.1:1"}, "a", "b")
+    assert (await stelle_zu(Signal, signal_api.ziel, "a", "b"))["grund"] == "Signal meldet: Unregistered user"
+    assert "kein Signal-Container" in (await stelle_zu(Signal, {**signal_api.ziel, "url": "http://127.0.0.1:1"}, "a", "b"))["grund"]
 
 
 @pytest.fixture
@@ -250,6 +276,14 @@ async def postamt():
             if befehl == "DATA":
                 w.write(b"354 los\r\n")
                 post.briefe.append((await r.readuntil(b"\r\n.\r\n")).decode())
+                w.write(b"250 OK id=1tQabc-0001\r\n")
+                continue
+            if befehl == "EHLO":
+                w.write(b"250-test\r\n250 AUTH PLAIN\r\n")
+                continue
+            if befehl == "AUTH":
+                w.write(b"535 falsch: geheim\r\n")
+                continue
             if befehl == "RCPT" and any(x.encode() in zeile for x in post.unbekannt):
                 w.write(b"550 unbekannt\r\n")
             else:
@@ -264,15 +298,26 @@ async def postamt():
 
 
 async def test_email_senden(postamt):
-    assert await Email.sende(postamt.ziel, "RUSH: Zähler\ngestört", "Größe") is None
-    kopf = postamt.briefe[0]
-    assert "To: a@example.org, b@example.org" in kopf and "Auto-Submitted: auto-generated" in kopf and "Subject: " in kopf
+    async def sende(**anders):
+        return await stelle_zu(Email, {**postamt.ziel, **anders}, "RUSH: Zähler\ngestört", "Größe\n.\nEnde")
+    r = await sende()
+    texte = [s["text"] for s in r["ablauf"]]
+    assert r["ging"] and r["grund"] is None and all(s["ok"] for s in r["ablauf"])
+    assert "Mail vom Server angenommen: 250 OK id=1tQabc-0001" in texte and texte[-1].startswith("Message-ID <")
+    brief = postamt.briefe[0]
+    assert "To: a@example.org, b@example.org" in brief and "Auto-Submitted: auto-generated" in brief and brief.isascii()
+    assert "=C3=B6=C3=9Fe\r\n..\r\nEnde" in brief
     postamt.unbekannt = ["b@"]
-    assert "b@example.org" in await Email.sende(postamt.ziel, "x", "y") and len(postamt.briefe) == 2
+    r = await sende()
+    assert r["ging"] and "b@example.org" in r["grund"] and len(postamt.briefe) == 2
     postamt.unbekannt = ["a@", "b@"]
-    with pytest.raises(KanalFehler, match="nimmt nichts an für a@example.org"):
-        await Email.sende(postamt.ziel, "x", "y")
-    with pytest.raises(KanalFehler, match="Verschlüsselung oder Anmeldung"):      # nie unverschlüsselt weiter
-        await Email.sende({**postamt.ziel, "sicherheit": "starttls"}, "x", "y")
-    with pytest.raises(KanalFehler, match="kein Postausgangsserver"):
-        await Email.sende({**postamt.ziel, "port": 1}, "x", "y")
+    r = await sende()
+    assert not r["ging"] and "nimmt nichts an für a@example.org" in r["grund"]
+    assert "Empfänger a@example.org abgewiesen: 550 unbekannt" in [s["text"] for s in r["ablauf"]]
+    assert "Verschlüsselung oder Anmeldung" in (await sende(sicherheit="starttls"))["grund"]      # nie unverschlüsselt weiter
+    assert "kein Postausgangsserver" in (await sende(port=1))["grund"]
+
+
+async def test_passwort_steht_nie_im_ablauf(postamt):
+    r = await stelle_zu(Email, {**postamt.ziel, "nutzer": "rush", "passwort": "geheim"}, "x", "y")
+    assert not r["ging"] and "535 falsch: ***" in r["grund"] and "geheim" not in str(r)

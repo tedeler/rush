@@ -41,9 +41,9 @@ const block = (titel, ...felder) => h("fieldset", {class: "block"}, h("legend", 
 // ---------- Ablauf eines Verbindungstests: {zeit, grund, ablauf: [{text, ok, nach}]} ----------
 const sekunden = n => n.toLocaleString("de-DE", {minimumFractionDigits: 1, maximumFractionDigits: 1}) + " s"
 const ablauf = test => h("ol", {class: "ablauf"}, test.ablauf.map(x => h("li", {class: x.ok ? "" : "falsch"}, bild(x.ok ? "gut" : "schlecht"), h("span", {}, x.text), x.nach != null && h("small", {}, sekunden(x.nach)))))
-const letzterTest = (test, offen) => test && h("details", {class: "einst-test", open: offen}, h("summary", {}, `Letzter Test ${vor(test.zeit)}: `, test.grund ? "fehlgeschlagen" : "erfolgreich"), ablauf(test), test.grund && h("p", {class: "klein"}, test.grund))
+const letzterTest = (test, offen) => test && h("details", {class: "einst-test", open: offen}, h("summary", {}, `Letzter Test ${vor(test.zeit)}: `, test.grund ? "fehlgeschlagen" : "erfolgreich"), ablauf(test))
 const nachrichten = (liste, offen) => liste?.length > 0 && h("section", {class: "einst-mehr"}, h("h2", {}, "Letzte Nachrichten"), h("ul", {class: "liste"}, liste.map((n, i) =>
-  h("li", {}, h("details", {class: "einst-test", open: offen && !i}, h("summary", {}, h("b", {}, n.betreff), h("span", {class: "leise klein"}, ` ${vor(n.zeit)} an ${[n.an].flat().join(", ")}`)), ablauf(n), n.grund && h("p", {class: "klein"}, n.grund)), marke(...(n.ging ? ["gut", "Angenommen"] : ["schlecht", "Nicht verschickt"]))))))
+  h("li", {}, h("details", {class: "einst-test", open: offen && !i}, h("summary", {}, h("b", {}, n.betreff), h("span", {class: "leise klein"}, ` ${vor(n.zeit)} an ${[n.an].flat().join(", ")}`)), ablauf(n)), marke(...(!n.grund ? ["gut", "Angenommen"] : ["schlecht", n.ging ? "Nur teilweise" : "Nicht verschickt"]))))))
 
 let geradeGetestet = null      // Seite, deren Testablauf nach dem Speichern aufgeklappt erscheint
 
@@ -71,7 +71,7 @@ export async function einstellungen(e, s, wahl, name, {kopf, bereich, status, ho
       setze(fehler)
       let antwort
       try { antwort = await api("einstellungen/" + ziel, daten()) }
-      catch (x) { if (!(x instanceof Fehler)) throw x; setze(fehler, h("div", {class: "kasten schlecht"}, marke("schlecht", "Nicht gespeichert"), h("p", {}, x.message), x.daten.test && ablauf(x.daten.test))); return }
+      catch (x) { if (!(x instanceof Fehler)) throw x; setze(fehler, h("div", {class: "kasten schlecht"}, marke("schlecht", "Nicht gespeichert"), x.daten.test ? ablauf(x.daten.test) : h("p", {}, x.message))); return }
       hinweis(typeof gespeichert === "function" ? gespeichert() : gespeichert)
       const neu = danach?.()
       geradeGetestet = antwort.test ? neu?.replace("einstellungen/", "") || pfad : null
@@ -104,8 +104,8 @@ export async function einstellungen(e, s, wahl, name, {kopf, bereich, status, ho
       {test: "git/" + wahl, neben: g.url && trenne(`${titel} trennen?`, "Hier läuft alles weiter. Das Repository dort bleibt bestehen.", "git/" + wahl, {url: ""})})
   }
   const meldungen = () => {
-    const b = d.benachrichtigung, behoben = haken("Auch melden, wenn es wieder geht", b.behoben), praefix = text(b.praefix, {maxlength: 40})
-    return formular("benachrichtigung", [behoben, feld("Präfix", praefix, "Steht am Anfang jeder Nachricht, zum Beispiel zum Filtern im Postfach.")], () => ({behoben: behoben.eingabe.checked, praefix: praefix.value}), "Speichern", "Gespeichert")
+    const b = d.benachrichtigung, behoben = haken("Auch melden, wenn es wieder geht", b.behoben), praefix = text(b.praefix, {maxlength: 40, placeholder: "ohne"})
+    return formular("benachrichtigung", [behoben, feld("Präfix", praefix, "Steht am Anfang jeder Nachricht, bei E-Mails im Betreff. Zum Beispiel [RUSH].")], () => ({behoben: behoben.eingabe.checked, praefix: praefix.value}), "Speichern", "Gespeichert")
   }
   const weg = (titel, felder, werte, danach) => [formular("benachrichtigung/" + wahl, felder, () => ({an: true, ...werte()}), d[wahl].an ? "Testen und speichern" : "Testen und einschalten", `Testnachricht per ${titel} verschickt und gespeichert`,
     {neben: d[wahl].an && knopf("Ausschalten", ev => mache(ev, async () => { await api("einstellungen/benachrichtigung/" + wahl, {an: false}); hinweis(`${titel} ausgeschaltet`); await frisch() }))}),
@@ -115,7 +115,7 @@ export async function einstellungen(e, s, wahl, name, {kopf, bereich, status, ho
     const art = h("select", {onchange: () => { if (Object.values(PORT).includes(Number(port.value))) port.value = PORT[art.value] }}, [["starttls", "STARTTLS"], ["tls", "TLS"], ["keine", "Keine"]].map(([k, t]) => h("option", {value: k, selected: k === m.sicherheit}, t)))
     const von = text(m.absender, {type: "email", placeholder: "wie der Benutzer"}), an = text(m.empfaenger.join(", "), {required: true, placeholder: "name@example.org"})
     return weg("E-Mail", [block("Nachricht", zwei(feld("Empfänger", an, "Mehrere mit Komma trennen."), feld("Absender", von))), block("Postausgang (SMTP)", feld("Server", host), zwei(feld("Verschlüsselung", art), feld("Port", port)), zwei(feld("Benutzer", nutzer), feld("Passwort", pw, "Manche Anbieter verlangen ein eigenes App-Passwort.")))],
-      () => ({host: host.value, port: port.value, sicherheit: art.value, nutzer: nutzer.value, passwort: pw.value || null, absender: von.value, empfaenger: an.value}), "Der Server hat die Mail angenommen. Kommt sie nicht an, schau im Spam-Ordner nach.")
+      () => ({host: host.value, port: port.value, sicherheit: art.value, nutzer: nutzer.value, passwort: pw.value || null, absender: von.value, empfaenger: an.value}), "Der Server hat die Mail angenommen. Kommt sie nicht an, schau zuerst in den Spam-Ordner. Sonst hilft das Versandprotokoll beim Mailanbieter, die Kennung steht im Ablauf.")
   }
   const signal = () => {
     const g = d.signal, url = text(g.url, {required: true, placeholder: "http://signal-api:8080"}), von = text(g.absender, {required: true, inputmode: "tel", placeholder: "+491701234567"}), an = text(g.empfaenger.join(", "), {required: true, placeholder: "+491701234567"})
