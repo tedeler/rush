@@ -50,6 +50,15 @@ auf gleichem Stand. Der Ablauf bei jedem Abgleich:
 3. Live schalten. Nur die geänderten Skripte laden neu, Timer anderer Skripte laufen weiter.
 4. Den geprüften Stand an die Server übertragen.
 
+## Skripte im Editor schreiben
+
+Der Editor schlägt beim Tippen vor, was an dieser Stelle passt: die Befehle von RUSH mit ihrer Beschreibung, eigene
+Funktionen, die Topics vom Broker und aus den Tabellen mit ihrem letzten Wert und die Felder einer JSON-Nachricht.
+Tab oder Enter übernimmt, Strg+Leertaste öffnet die Vorschläge von Hand. In den Klammern eines Aufrufs stehen seine Parameter,
+beim Zeigen mit der Maus erscheint die Beschreibung, über einem Topic die letzte Nachricht. Fehler sind sofort
+unterstrichen, auch solche, die nur hier welche sind: ein vertippter Befehl, eine Funktion mit der falschen Zahl von
+Werten oder ein Topic, das es nicht gibt. Alles davon läuft auf dem eigenen Server, nichts geht ins Internet.
+
 ## Überwachung und Neustart des Brokers
 
 Eine Topic-Gruppe wie `shelly/status/#` gilt als gestört, wenn darunter zu lange nichts ankommt. Auf Wunsch startet RUSH
@@ -102,6 +111,7 @@ starten. Im Protokoll steht dann ein neuer Einrichtungscode.
 | `zentrale/` | Weboberfläche, Versionen, Autoupdate |
 | `habapp/` | Konfiguration und gemeinsamer Code der Skripte |
 | `tests/` | Tests für Tabellen, System und Vorlagen |
+| `werkzeuge/` | baut CodeMirror für den Editor neu: `npm ci && npm run baue` in `werkzeuge/codemirror` |
 | `neustart.py` | Helfer, der auf einem anderen Host den Broker neu startet |
 | `start.py` | startet alles und holt bei Problemen die vorige Version zurück |
 

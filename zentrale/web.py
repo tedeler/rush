@@ -303,6 +303,55 @@ async def vorlagen(_anfrage):
     return web.json_response(liste)
 
 
+# ---- Codehilfe im Editor ----
+
+async def _bekannte_topics(z):
+    """Alle Topics am Broker und in den Tabellen, dazu der letzte Wert, soweit bekannt"""
+    t = tabellen.lies(await z.repo.datei("main", tabellen.TOPICS))
+    return {*z.beobachter.topics, *(w["nach"] for w in t.get("werte") or []), *(b["von"] for b in t.get("befehle") or [])}
+
+
+@routen.get("/api/code/topics")
+async def code_topics(anfrage):
+    """Vorschläge für ein Topic: einheitliche zuerst, dann solche, die mit der Suche beginnen."""
+    z, suche = anfrage.app[Z], anfrage.query.get("suche", "").lower()
+    treffer = sorted((t for t in await _bekannte_topics(z) if all(w in t.lower() for w in suche.split())),
+                     key=lambda t: (not t.startswith("haus/"), not t.lower().startswith(suche), t))[:100]
+    werte = {t: z.beobachter.eintrag(t, kurz=True) for t in treffer}
+    return web.json_response([{"topic": t, "wert": e["wert"][:60] if (e := werte[t]) and not e["binaer"] else None}
+                              for t in treffer])
+
+
+@routen.post("/api/code/{art}")
+async def code(anfrage):
+    z, d, art = anfrage.app[Z], await _daten(anfrage, "pfad", "text"), anfrage.match_info["art"]
+    if art not in ("vervollstaendige", "beschreibe", "signatur", "doku", "pruefe"):
+        raise Meldung("Das gibt es nicht.", 404)
+    pfad, text = _pfad(d["pfad"]), d["text"]
+    if not pfad.endswith(".py") or not isinstance(text, str) or len(text) > 500_000:
+        raise Meldung("Ungültige Anfrage", 400)
+    mehr = {}
+    if art != "pruefe":
+        if type(d.get("stelle")) is not int or not 0 <= d["stelle"] <= 1_000_000:
+            raise Meldung("Ungültige Anfrage", 400)
+        mehr["stelle"] = d["stelle"]
+    if art == "beschreibe":
+        mehr["name"] = str(d.get("name", ""))
+    antwort = await z.codehilfe.frage(art, text=text, pfad=pfad, **mehr)
+    if art == "pruefe":
+        antwort = {"funde": antwort.get("funde", []) + await _unbekannte_topics(z, antwort.get("topics", []))}
+    return web.json_response(antwort)
+
+
+async def _unbekannte_topics(z, benutzt):
+    if not benutzt or not z.beobachter.verbunden:       # ohne Broker wäre jedes Topic unbekannt
+        return []
+    bekannt = await _bekannte_topics(z)
+    return [{"von": t["von"], "bis": t["bis"], "stufe": "info",
+             "text": "Zu diesem Topic kam noch keine Nachricht, und in den Tabellen steht es auch nicht. Vertippt?"}
+            for t in benutzt if t["topic"] not in bekannt]
+
+
 # ---- Topics und Tabellen ----
 
 @routen.get("/api/topics")

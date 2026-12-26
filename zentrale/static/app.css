@@ -124,6 +124,12 @@ details.klein{margin-top:6px}details.klein summary{cursor:pointer}
 .cm-scroller{font-family:var(--mono)!important;line-height:1.6!important}.cm-gutters{background:var(--feld)!important;color:var(--leise)!important;border:0!important}
 .cm-activeLine,.cm-activeLineGutter{background:light-dark(#10272b0a,#ffffff0a)!important}.cm-cursor{border-color:var(--tinte)!important}.cm-selectionBackground{background:light-dark(#bcdcd6,#2b5a5f)!important}
 .cm-panels,.cm-tooltip{background:var(--feld)!important;color:var(--tinte)!important;border-color:var(--linie)!important}.cm-panels button,.cm-panels input{min-height:0!important;width:auto!important;background-image:none!important}
+.cm-tooltip{border-radius:8px;box-shadow:0 8px 28px #0003;max-width:min(560px,calc(100vw - 24px));font-family:Figtree,system-ui,sans-serif}
+.cm-tooltip.cm-tooltip-autocomplete{overflow:visible}.cm-tooltip.cm-tooltip-autocomplete>ul{font-family:var(--mono)!important;max-height:16em!important;border-radius:7px}.cm-tooltip.cm-tooltip-autocomplete>ul>li{padding:4px 10px!important;line-height:1.5!important;overflow:hidden;text-overflow:ellipsis}
+.cm-tooltip.cm-tooltip-autocomplete>ul>li[aria-selected]{background:var(--feld2)!important;color:var(--tinte)!important}.cm-completionMatchedText{text-decoration:none!important;color:var(--akzent);font-weight:700}.cm-completionDetail{color:var(--leise);font-style:normal!important;font-size:12px;display:inline-block;max-width:260px;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
+.cm-completionIcon{opacity:.75!important}.cm-completionIcon-befehl::after{content:"▸";color:var(--akzent)}.cm-completionIcon-topic::after{content:"#"}
+.cm-tooltip.cm-completionInfo{padding:0!important}.cm-doku,.cm-signatur{padding:10px 12px;font-size:14px;line-height:1.45;display:grid;gap:6px;max-height:300px;overflow:auto;overflow-wrap:anywhere}.cm-doku p{white-space:pre-line}.cm-signatur p{color:var(--leise)}.cm-signatur b{color:var(--akzent)}
+.cm-diagnostic{padding:6px 10px!important}.cm-diagnostic-error{border-left-color:var(--schlecht)!important}.cm-diagnostic-warning{border-left-color:var(--achtung)!important}.cm-diagnostic-info{border-left-color:var(--leise)!important}
 .tests{list-style:none;margin:0;padding:0;display:grid;gap:12px}.tests pre{background:var(--grund);border-radius:8px;padding:10px 12px;margin-top:6px}
 
 /* Versionen */

@@ -384,7 +384,10 @@ class Regel(HABApp.Rule):
         Befehl(self, topic, wert, bestaetigung, feld, erwartet, toleranz, zeit, versuche, bei_erfolg, bei_fehler)
 
     def sende(self, topic, wert, behalten=False, nur_aenderung=False):
-        """nur_aenderung: nur, wenn dieses Skript zuletzt etwas anderes gesendet hat. Für berechnete Werte, nicht für Befehle:
+        """Sendet einen Wert an genau ein Topic.
+
+        behalten: Der Broker merkt sich den Wert (retained). Für Werte richtig, für Befehle nie.
+        nur_aenderung: nur, wenn dieses Skript zuletzt etwas anderes gesendet hat. Für berechnete Werte, nicht für Befehle:
         Ein von Hand geschaltetes Gerät bekäme den Befehl sonst nicht noch einmal."""
         if nur_aenderung:
             zuletzt = self._gesendet.get(topic, self._letzter(topic))
@@ -409,17 +412,19 @@ class Regel(HABApp.Rule):
         return Timer(self, sekunden, funktion)
 
     def alle(self, sekunden, funktion):
+        """Ruft funktion() immer wieder in diesem Abstand auf."""
         self.run.at(self.run.trigger.interval(sekunden, sekunden),
                     laeufe.als_aufruf(self, f"Alle {sekunden} Sekunden", funktion))
 
     def taeglich(self, uhrzeit, funktion):
-        """uhrzeit als '07:30'"""
+        """Ruft funktion() jeden Tag auf, uhrzeit als '07:30'."""
         self.run.at(self.run.trigger.time(uhrzeit + ":00" if uhrzeit.count(":") == 1 else uhrzeit),
                     laeufe.als_aufruf(self, f"Täglich {uhrzeit}", funktion))
 
     def bei_sonnenaufgang(self, funktion, versatz=0):
+        """Ruft funktion() bei Sonnenaufgang auf. versatz in Sekunden, negativ heißt vorher."""
         self.run.at(self.run.trigger.sunrise().offset(versatz), laeufe.als_aufruf(self, "Sonnenaufgang", funktion))
 
     def bei_sonnenuntergang(self, funktion, versatz=0):
-        """versatz in Sekunden, negativ heißt vorher"""
+        """Ruft funktion() bei Sonnenuntergang auf. versatz in Sekunden, negativ heißt vorher."""
         self.run.at(self.run.trigger.sunset().offset(versatz), laeufe.als_aufruf(self, "Sonnenuntergang", funktion))
