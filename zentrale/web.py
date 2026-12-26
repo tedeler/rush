@@ -220,6 +220,12 @@ async def motor_neustart(anfrage):
     return web.json_response({"ok": True})
 
 
+@routen.post("/api/alarme/zuruecksetzen")
+async def alarme_zuruecksetzen(anfrage):
+    anfrage.app[Z].alarme.setze_zurueck()
+    return web.json_response({"ok": True})
+
+
 # ---- Skripte ----
 
 def _pfad(text):

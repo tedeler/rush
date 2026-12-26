@@ -97,6 +97,9 @@ nach 10 Minuten, dann nach 20, 40 und so weiter, höchstens alle 6 Stunden.
 Dafür läuft auf dem Docker-Host des Brokers ein kleiner Helfer (`neustart.py`, gleiches Image). Er kann nur diesen einen
 Container neu starten. Den fertigen Stack mit Schlüssel zeigen die Einstellungen unter „Neustart des Brokers“.
 
+„Alarme zurücksetzen“ blendet auf der Seite „Überwachung“ vergangene Alarme aus. Was gerade gestört ist, bleibt stehen, und
+Mails, Tagesbericht und Home Assistant ändern sich dadurch nicht.
+
 ## Benachrichtigung
 
 Per E-Mail oder Signal meldet RUSH sofort

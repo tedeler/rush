@@ -179,7 +179,7 @@ async def test_bericht_einmal_am_tag(b):
     for _ in range(3):
         b.log("WARNING", "Zähler: gestört", "waechter")
     b.stand["wache"] = [{"art": "dienst", "name": "wiki", "ziel": "http://wiki/", "alarme": [
-        {"beginn": b.jetzt + 60, "ende": None, "grund": "HTTP 502"}]}]
+        {"beginn": b.jetzt + 60, "ende": None, "grund": "HTTP 502"}], "beginne": [b.jetzt + 60]}]
     await b.warte(19.9 * 3600)
     assert b.mails == []                   # 7:54 Uhr
     await b.warte(600)

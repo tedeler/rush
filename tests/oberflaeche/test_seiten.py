@@ -158,6 +158,15 @@ async def test_stack_fuer_den_ausfallwaechter(seite, rush):
     assert email["empfaenger"] == ["b@example.org", "c@example.org"]
 
 
+async def test_alarme_zuruecksetzen(seite, rush):
+    await seite.get_by_role("navigation", name="Bereiche").get_by_role("link", name="Überwachung").click()
+    await expect(seite.get_by_text("Alarme noch nie zurückgesetzt")).to_be_visible()
+    await seite.get_by_role("button", name="Alarme zurücksetzen").click()
+    await seite.get_by_role("dialog").get_by_role("button", name="Zurücksetzen").click()
+    await expect(seite.get_by_text(re.compile(r"Alarme zuletzt zurückgesetzt: \d+\. .* \d{4}.*\d\d:\d\d"))).to_be_visible()
+    assert rush.status()["alarme_zurueckgesetzt"] > 1e9
+
+
 async def test_ungespeichertes_geht_nicht_unbemerkt_verloren(seite):
     gefragt = asyncio.Event()
 
