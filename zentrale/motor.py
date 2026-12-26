@@ -32,9 +32,9 @@ class Protokoll:
 
 
 class Motor:
-    def __init__(self, protokoll, einstellungen, laeufe, alarme):
+    def __init__(self, protokoll, einstellungen, laeufe, alarme, laufzeit):
         self.protokoll, self.einstellungen = protokoll, einstellungen
-        self.laeufe, self.alarme = laeufe, alarme
+        self.laeufe, self.alarme, self.laufzeit = laeufe, alarme, laufzeit
         self.ordner = None            # Version, aus der HABApp läuft
         self.prozess = self._aufgabe = None
         self.zustand, self.seit, self.neustarts = "aus", time.time(), 0
@@ -81,6 +81,9 @@ class Motor:
                 self.fehler.pop(name, None)
 
     # ---- Prozess ----
+
+    def pid(self):
+        return self.prozess.pid if self.prozess and self.prozess.returncode is None else None
 
     async def starte(self, ordner):
         async with self._schloss:
@@ -129,6 +132,7 @@ class Motor:
         self.fehler.clear()
         self.geladen.clear()
         self.influx, self.still, self._spur, self._haengt = {}, {}, None, None
+        self.laufzeit.neustart()
         mqtt = self.einstellungen["mqtt"]
         (DATEN / "log").mkdir(exist_ok=True)
         self.prozess = await asyncio.create_subprocess_exec(
@@ -213,6 +217,8 @@ class Motor:
             self.laeufe.dazu(daten)
         elif art == "viele":
             self.laeufe.dazu_viele(daten)
+        elif art == "laufzeit":
+            self.laufzeit.dazu(daten)
 
     def _zeile(self, zeile):
         try:

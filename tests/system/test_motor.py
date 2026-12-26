@@ -46,7 +46,8 @@ async def test_haengendes_skript_wird_erkannt(tmp_path, monkeypatch, art):
     zeilen = []
     m = motor.Motor(SimpleNamespace(dazu=lambda stufe, quelle, text, *a, **k: zeilen.append((stufe, text, k.get("problem")))), {
         "mqtt": {"host": "", "port": 1883, "nutzer": "", "passwort": "", "tls": False, "ungeprueft": False, "nur_lesen": False},
-        "influx": {}, "influx_weitere": {}}, SimpleNamespace(dazu=lambda d: None, dazu_viele=lambda d: None), None)
+        "influx": {}, "influx_weitere": {}}, SimpleNamespace(dazu=lambda d: None, dazu_viele=lambda d: None), None,
+        SimpleNamespace(neustart=lambda: None, dazu=lambda d: None))
     await m.starte(ordner)
     try:
         ende = time.monotonic() + 60
