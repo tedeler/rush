@@ -1,7 +1,8 @@
 """Wege, auf denen RUSH den Nutzer erreicht: E-Mail und Signal.
 
-Ein Kanal hat einen Namen, pruefe(eingabe, bisher) für die Einstellungen und sende(einstellung, betreff, text). sende gibt
-None zurück oder einen Hinweis, falls nicht alle Empfänger erreicht wurden. Ging nichts hinaus, wirft es KanalFehler.
+Ein Kanal hat einen Namen, pruefe(eingabe, bisher) für die Einstellungen und sende(einstellung, betreff, text, schritt).
+sende gibt None zurück oder einen Hinweis, falls nicht alle Empfänger erreicht wurden. Ging nichts hinaus, wirft es
+KanalFehler. Mit schritt(text, ok=True) hält es fest, was der Reihe nach geschah.
 """
 import asyncio
 import json
@@ -10,9 +11,13 @@ import smtplib
 import socket
 import ssl
 from email.message import EmailMessage
+from email.policy import SMTP
 from email.utils import formatdate, make_msgid
 
 import aiohttp
+from yarl import URL
+
+from zentrale.verbindung import Ablauf, loese_auf
 
 PORTS = {"starttls": 587, "tls": 465, "keine": 25}
 
@@ -24,6 +29,22 @@ class KanalFehler(Exception):
 def _liste(wert):
     teile = wert if isinstance(wert, list) else re.split(r"[,;\n]", str(wert or ""))
     return [t for t in (str(x).strip() for x in teile) if t]
+
+
+def _antwort(code, text):
+    text = text.decode("utf-8", "replace") if isinstance(text, bytes) else str(text)
+    return f"{code} {' '.join(text.split())[:300]}"
+
+
+async def stelle_zu(kanal, e, betreff, text):
+    """Schickt eine Nachricht. Gibt Ergebnis und Ablauf zurück."""
+    ablauf = Ablauf(e.get("passwort"))
+    try:
+        grund, ging = await kanal.sende(e, betreff, text, ablauf.schritt), True
+    except Exception as fehler:          # auch ein Programmfehler in einem Kanal darf die anderen nicht aufhalten
+        grund, ging = str(fehler) if isinstance(fehler, KanalFehler) else f"{type(fehler).__name__}: {fehler}", False
+        ablauf.schritt(grund, False)
+    return ablauf.ergebnis(grund, betreff=betreff, an=e["empfaenger"], ging=ging), ablauf.als_text()
 
 
 class Email:
@@ -47,6 +68,8 @@ class Email:
         passwort = d.get("passwort")
         if passwort is None:
             passwort = bisher["passwort"] if host == bisher["host"] and nutzer else ""
+        if nutzer and not passwort:
+            raise KanalFehler("Zu diesem Benutzer fehlt das Passwort.")
         if passwort and sicherheit == "keine":
             raise KanalFehler("Ohne Verschlüsselung schickt RUSH kein Passwort. Bitte STARTTLS oder TLS wählen.")
         absender = str(d.get("absender") or "").strip() or nutzer
@@ -60,41 +83,65 @@ class Email:
                 "absender": absender, "empfaenger": empfaenger}
 
     @staticmethod
-    def _sende(e, betreff, text):
+    def _sende(e, betreff, text, schritt):
         n = EmailMessage()
         n["Subject"], n["From"], n["To"] = " ".join(betreff.split())[:200], e["absender"], ", ".join(e["empfaenger"])
         n["Date"], n["Message-ID"] = formatdate(localtime=True), make_msgid(domain=e["absender"].rpartition("@")[2])
         n["Auto-Submitted"] = "auto-generated"          # sonst antworten Abwesenheitsnotizen
-        n.set_content(text)
+        n.set_content(text, cte="quoted-printable")
         kontext = ssl.create_default_context()
         verbinde = (lambda: smtplib.SMTP_SSL(e["host"], e["port"], timeout=20, context=kontext)) \
             if e["sicherheit"] == "tls" else (lambda: smtplib.SMTP(e["host"], e["port"], timeout=20))
         with verbinde() as s:
+            schritt(f"Verbunden mit {s.sock.getpeername()[0]}")
             if e["sicherheit"] == "starttls":
                 s.starttls(context=kontext)
-            if e["nutzer"] and e["passwort"]:
-                s.login(e["nutzer"], e["passwort"])
-            abgewiesen = s.send_message(n)
+            schritt("Unverschlüsselt" if e["sicherheit"] == "keine" else f"Verschlüsselt mit {s.sock.version()}, Zertifikat geprüft")
+            if e["nutzer"]:
+                schritt(f"Angemeldet als {e['nutzer']}: {_antwort(*s.login(e['nutzer'], e['passwort']))}")
+            else:
+                schritt("Ohne Anmeldung")
+                s.ehlo_or_helo_if_needed()
+            # Einzeln statt mit send_message, denn das verschweigt die Antworten des Servers
+            code, antwort = s.mail(e["absender"])
+            if code != 250:
+                raise smtplib.SMTPSenderRefused(code, antwort, e["absender"])
+            schritt(f"Absender {e['absender']} angenommen: {_antwort(code, antwort)}")
+            abgewiesen = {}
+            for adresse in e["empfaenger"]:
+                code, antwort = s.rcpt(adresse)
+                if code in (250, 251):
+                    schritt(f"Empfänger {adresse} angenommen: {_antwort(code, antwort)}")
+                else:
+                    abgewiesen[adresse] = code, antwort
+                    schritt(f"Empfänger {adresse} abgewiesen: {_antwort(code, antwort)}", False)
+            if len(abgewiesen) == len(e["empfaenger"]):
+                raise smtplib.SMTPRecipientsRefused(abgewiesen)
+            code, antwort = s.data(n.as_bytes(policy=SMTP))
+            if code != 250:
+                raise smtplib.SMTPDataError(code, antwort)
+            schritt(f"Mail vom Server angenommen: {_antwort(code, antwort)}")
+            schritt(f"Message-ID {n['Message-ID']}")
         return f"Nicht angenommen für {', '.join(abgewiesen)}" if abgewiesen else None
 
     @classmethod
-    async def sende(cls, e, betreff, text):
+    async def sende(cls, e, betreff, text, schritt):
+        await loese_auf(e["host"], e["port"], schritt)
         try:
-            return await asyncio.to_thread(cls._sende, e, betreff, text)
-        except smtplib.SMTPAuthenticationError:
-            grund = "Benutzer oder Passwort stimmt nicht. Manche Anbieter verlangen ein eigenes App-Passwort"
+            return await asyncio.to_thread(cls._sende, e, betreff, text, schritt)
+        except smtplib.SMTPAuthenticationError as fehler:
+            grund = "Benutzer oder Passwort stimmt nicht. Manche Anbieter verlangen ein eigenes App-Passwort. " \
+                    f"Der Server antwortet: {_antwort(fehler.smtp_code, fehler.smtp_error)}"
         except smtplib.SMTPNotSupportedError:
             grund = "Der Server bietet diese Verschlüsselung oder Anmeldung nicht an"
         except smtplib.SMTPRecipientsRefused as fehler:
             grund = f"Der Server nimmt nichts an für {', '.join(fehler.recipients)}"
-        except smtplib.SMTPSenderRefused:
-            grund = f"Der Server lässt {e['absender']} nicht als Absender zu"
+        except smtplib.SMTPSenderRefused as fehler:
+            grund = f"Der Server lässt {e['absender']} nicht als Absender zu: {_antwort(fehler.smtp_code, fehler.smtp_error)}"
         except smtplib.SMTPServerDisconnected:
             grund = "Der Server hat die Verbindung beendet. Passen Port und Verschlüsselung zusammen?"
         except smtplib.SMTPResponseException as fehler:
-            roh = fehler.smtp_error
-            antwort = roh.decode("utf-8", "replace") if isinstance(roh, bytes) else str(roh)
-            grund = f"Der Server antwortet: {fehler.smtp_code} {' '.join(antwort.split())[:200]}"
+            grund = f"Der Server antwortet: {_antwort(fehler.smtp_code, fehler.smtp_error)}"
         except ssl.SSLCertVerificationError:
             grund = "Das Zertifikat des Servers passt nicht zu dieser Adresse oder ist nicht vertrauenswürdig"
         except ssl.SSLError:
@@ -131,14 +178,18 @@ class Signal:
         return {"url": url, "absender": absender, "empfaenger": empfaenger}
 
     @staticmethod
-    async def sende(e, betreff, text):
+    async def sende(e, betreff, text, schritt):
+        ziel = URL(e["url"])
+        await loese_auf(ziel.host, ziel.port, schritt)
+        schritt(f"Sende an {e['url']} mit {e['absender']} als Absender")
         try:       # signal-cli braucht für die erste Nachricht nach dem Start oft lange
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as s, s.post(
                     e["url"] + "/v2/send", allow_redirects=False,
                     json={"message": f"{betreff}\n\n{text}", "number": e["absender"], "recipients": e["empfaenger"]}) as a:
-                if a.status in (200, 201):
-                    return None
                 roh = (await a.content.read(4000)).decode("utf-8", "replace")
+                if a.status in (200, 201):
+                    schritt(f"Vom Signal-Container verschickt: {_antwort(a.status, roh)}")
+                    return None
         except TimeoutError:
             raise KanalFehler("Der Signal-Container antwortet nicht") from None
         except (aiohttp.ClientError, OSError, ValueError):
