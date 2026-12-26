@@ -1,4 +1,9 @@
 """Datenpunkte lesen und setzen, Szenen speichern, herstellen und wieder verlassen"""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 from ruamel.yaml import YAML
 
@@ -265,3 +270,16 @@ async def test_neue_szene_kennt_den_zustand_sofort(lade, broker):
     assert broker.werte("haus/szene/film") == ["OFF"]
     await schalte(broker, "ON")
     assert broker.werte("haus/szene/film/vorher") == ['{"lampe":"OFF","lampe_hell":200,"rollo":80}']
+
+
+def test_gespeicherte_werte_gehen_beim_start_nicht_verloren():
+    """Der Broker schickt sie gleich nach dem Verbinden, oft bevor HABApp das erste Skript lädt."""
+    code = ("import runpy, sys; echt = runpy.run_module\n"
+            "def lauf(name, **_):\n"
+            "    from HABApp.mqtt.connection.messages import MessagesHandler as m\n"
+            "    print(name, m.msg_to_event.__module__)\n"
+            "runpy.run_module = lauf; echt('haus.start', run_name='__main__')")
+    lib = Path(__file__).parents[2] / "habapp/lib"
+    aus = subprocess.run([sys.executable, "-c", code], env={"PATH": os.environ["PATH"], "PYTHONPATH": str(lib)},
+                         capture_output=True, text=True, timeout=60)
+    assert aus.stdout.split() == ["HABApp", "haus.regel"], aus.stderr
