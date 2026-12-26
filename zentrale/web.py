@@ -12,7 +12,7 @@ from aiohttp import web
 from haus import influx
 from haus.tabellen import TabellenFehler
 
-from zentrale import baukasten, laeufe, mqtt, tabellen
+from zentrale import baukasten, hochladen, laeufe, mqtt, tabellen
 from zentrale.ablage import QUELLE, WURZEL, aktiv
 from zentrale.ablauf import SERVER, Meldung, git_klartext
 from zentrale.motor import SYSTEMREGEL
@@ -305,6 +305,22 @@ async def speichern(anfrage):
         "angelegt" if all(b is None for b in stand.values()) else "geändert"
     nachricht = " ".join(str(d.get("nachricht") or "").split())[:200] or f"{namen} {verb}"
     return web.json_response(await anfrage.app[Z].aendere(inhalte, nachricht, stand))
+
+
+@routen.post("/api/hochladen")
+async def lade_hoch(anfrage):
+    """Sagt, was aus einer Datei oder einem Zip-Archiv würde. Gespeichert wird erst mit /api/speichern."""
+    z, name = anfrage.app[Z], Path(anfrage.query.get("name", "")).name
+    ergebnis = await asyncio.to_thread(hochladen.lies, name, await anfrage.read())
+    vorhanden = await z.repo.dateien("main", "skripte")
+    dateien = []
+    for pfad, inhalt in sorted(ergebnis["dateien"].items()):
+        alt = await z.repo.datei("main", pfad) if pfad in vorhanden else None
+        inhalt = inhalt.replace("\r\n", "\n").rstrip() + "\n"
+        dateien.append({"pfad": pfad, "inhalt": inhalt, "blob": vorhanden.get(pfad), "titel": _beschreibung(inhalt)[0],
+                        "stand": "neu" if alt is None else "gleich" if alt == inhalt else "ersetzt"})
+    return web.json_response({"dateien": dateien, "uebergangen": ergebnis["uebergangen"],
+                              "getestet": [p for p in vorhanden if p.startswith("skripte/tests/")]})
 
 
 @routen.post("/api/skripte/schalten")

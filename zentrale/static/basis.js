@@ -36,7 +36,7 @@ export class Fehler extends Error { constructor(text, daten, code) { super(text)
 export async function api(pfad, daten) {
   let r
   try {
-    r = await fetch("api/" + pfad, daten === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json", "X-Zentrale": "1"}, body: JSON.stringify(daten)})
+    r = await fetch("api/" + pfad, daten === undefined ? {} : daten instanceof Blob ? {method: "POST", headers: {"Content-Type": "application/octet-stream", "X-Zentrale": "1"}, body: daten} : {method: "POST", headers: {"Content-Type": "application/json", "X-Zentrale": "1"}, body: JSON.stringify(daten)})
   } catch { throw new Fehler("Keine Verbindung zu RUSH", {}, 0) }
   const antwort = await r.json().catch(() => ({}))
   if (!r.ok) {

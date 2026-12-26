@@ -164,29 +164,40 @@ const bild_z = art => h("span", {class: "z " + art}, bild(art))
 
 // ---------- Skripte ----------
 const schalte = (k, an) => mache(null, async () => { const a = await api("skripte/schalten", {datei: k.datei, an}); fertig(a, `${k.titel} ${an ? "eingeschaltet" : "ausgeschaltet"}`); await hole(); seite.neu?.() })
-/** Übernimmt fertige Skripte und ihre Tests vom Rechner, alle zusammen in einer Version. */
-async function fuegeHinzu(dateien) {
-  const aenderungen = [], ersetzt = []
-  for (const d of dateien) {
-    if (!/^[a-z][a-z0-9_]*\.py$/.test(d.name)) throw new Error(d.name.endsWith(".zip") ? `Bitte ${d.name} zuerst entpacken und die Dateien daraus nehmen.` : `${d.name}: Erlaubt sind Dateien mit der Endung .py, der Name aus Kleinbuchstaben, Ziffern und _`)
-    const pfad = `skripte/${d.name.startsWith("test_") ? "tests" : "regeln"}/${d.name}`, alt = await api("datei?pfad=" + pfad), inhalt = await d.text()
-    if (alt.inhalt != null && alt.inhalt !== inhalt) ersetzt.push(d.name)
-    aenderungen.push({pfad, inhalt, blob: alt.blob})
+/** Übernimmt fertige Skripte mit ihren Tests vom Rechner, einzeln oder als Zip, alle zusammen in einer Version. */
+async function fuegeHinzu(gewaehlt) {
+  const alle = {}, uebergangen = []; let getestet = []
+  for (const d of gewaehlt) {
+    const r = await api("hochladen?name=" + encodeURIComponent(d.name), d)
+    for (const x of r.dateien) { if (alle[x.pfad]) throw new Error(`${x.pfad.split("/").pop()} ist mehrmals dabei.`); alle[x.pfad] = x }
+    uebergangen.push(...r.uebergangen); getestet = r.getestet
   }
-  const los = async () => { hinweis("Tests laufen"); fertig(await api("speichern", {aenderungen}), mehrzahl(aenderungen.length, "Datei", "Dateien") + " übernommen"); await hole() }
-  return ersetzt.length ? void frage("Vorhandene Dateien ersetzen?", `${ersetzt.join(", ")} gibt es schon mit anderem Inhalt. Der bisherige Stand bleibt unter Versionen erhalten.`, "Ersetzen", los) : los()
+  const dateien = Object.values(alle), name = x => x.pfad.split("/").pop(), stand = {neu: ["gut", "Neu"], ersetzt: ["achtung", "Ersetzt"], gleich: ["ruhig", "Unverändert"]}
+  const liste = (titel, art, zeile) => { const l = dateien.filter(x => x.pfad.startsWith(`skripte/${art}/`)); return l.length > 0 && h("div", {}, h("h3", {}, titel), h("ul", {class: "liste"}, l.map(x => h("li", {}, h("div", {class: "haupt-text"}, zeile(x)), marke(...stand[x.stand]))))) }
+  const hatTest = x => { const t = "skripte/tests/test_" + name(x); return alle[t] || getestet.includes(t) }
+  const inhalt = [!dateien.length && h("p", {}, "Hier ist kein Skript dabei."),
+    liste("Skripte", "regeln", x => [h("b", {}, x.titel || name(x)), h("span", {}, name(x) + (hatTest(x) ? "" : ", ohne eigenen Test"))]),
+    liste("Tests", "tests", x => h("b", {class: "mono"}, name(x))), liste("Tabellen", "tabellen", x => h("b", {class: "mono"}, name(x))),
+    dateien.some(x => x.stand === "ersetzt") && h("p", {class: "hilfe"}, "Was ersetzt wird, bleibt unter Versionen erhalten."),
+    uebergangen.length > 0 && h("details", {open: !dateien.length}, h("summary", {class: "klein"}, mehrzahl(uebergangen.length, "Datei", "Dateien") + " übergangen"), h("ul", {class: "klein"}, uebergangen.map(u => h("li", {}, `${u.name}: ${u.grund}`))))]
+  const neu = dateien.filter(x => x.stand !== "gleich")
+  if (!neu.length) return void dialog(dateien.length ? "Alles schon vorhanden" : "Nichts zu übernehmen", inhalt, {ja: "Schließen", nur: true, tun: () => true})
+  dialog("Dateien übernehmen", inhalt, {ja: "Testen und live schalten", tun: async () => {
+    const r = await api("speichern", {aenderungen: neu.map(x => ({pfad: x.pfad, inhalt: x.inhalt, blob: x.blob}))})
+    fertig(r, mehrzahl(neu.length, "Datei", "Dateien") + " übernommen"); await hole()
+  }})
 }
 BAU.skripte = async (e, s, datei) => {
   if (datei) return editorSeite(e, s, datei)
-  const dateien = h("input", {type: "file", multiple: true, accept: ".py", hidden: true, "aria-label": "Skripte und Tests auswählen", onchange: ev => { const gewaehlt = [...dateien.files]; dateien.value = ""; if (gewaehlt.length) mache(ev, () => fuegeHinzu(gewaehlt)) }})
+  const dateien = h("input", {type: "file", multiple: true, accept: ".py,.zip,.yml", hidden: true, "aria-label": "Skripte und Tests auswählen", onchange: ev => { const gewaehlt = [...dateien.files]; dateien.value = ""; if (gewaehlt.length) mache(ev, () => fuegeHinzu(gewaehlt)) }})
   const liste = bereich(() => status.skripte, () => status.skripte.length ? h("ul", {class: "liste"}, status.skripte.map(k => h("li", {},
     h("input", {type: "checkbox", role: "switch", class: "schalter", checked: k.an, "aria-label": `${k.titel} einschalten`, onchange: ev => { ev.target.disabled = true; schalte(k, ev.target.checked).then(() => { ev.target.disabled = false; ev.target.checked = status.skripte.find(x => x.datei === k.datei)?.an }) }}),
     h("a", {class: "haupt-text", href: "#skripte/" + k.datei}, h("b", {}, k.titel), h("span", {}, k.zustand === "fehler" ? k.fehler.text : k.text || k.datei)),
     !k.getestet && h("span", {class: "leise klein"}, "Ohne eigenen Test"), h("a", {class: "klein", href: "#protokoll/" + k.datei, title: "Ablauf ansehen"}, k.zuletzt ? "Zuletzt " + vor(k.zuletzt) : "Ablauf"), skriptMarke(k))))
     : h("div", {class: "leer"}, h("h2", {}, "Noch keine Skripte"), h("p", {}, "Stelle eines aus echten Nachrichten zusammen, wähle eine Vorlage oder lass Claude ein Skript in dein Repository legen."), h("a", {class: "knopf haupt", href: "#live"}, "Zusammenstellen")))
-  setze(e, kopf("Skripte", "Jedes Skript wird vor dem Einschalten getestet.", h("a", {class: "knopf haupt", href: "#live"}, "Zusammenstellen"), knopf("Aus Vorlage", neuesSkript), knopf("Dateien hinzufügen", () => dateien.click(), {titel: "Oder die Dateien auf diese Seite ziehen"})), dateien, liste)
+  setze(e, kopf("Skripte", "Jedes Skript wird vor dem Einschalten getestet.", h("a", {class: "knopf haupt", href: "#live"}, "Zusammenstellen"), knopf("Aus Vorlage", neuesSkript), knopf("Dateien hinzufügen", () => dateien.click(), {titel: "Skripte, Tests oder ein Zip. Du kannst sie auch auf diese Seite ziehen."})), dateien, liste)
   // Dateien dürfen irgendwo auf die Seite fallen, sonst öffnet der Browser sie
-  const ziel = h("div", {class: "ablage", hidden: true}, h("p", {}, "Skripte und Tests hier loslassen")), ende = new AbortController(), hoere = (name, tun) => window.addEventListener(name, ev => { if (ev.dataTransfer?.types.includes("Files")) { ev.preventDefault(); tun(ev) } }, {signal: ende.signal})
+  const ziel = h("div", {class: "ablage", hidden: true}, h("p", {}, "Skripte, Tests oder Zip hier loslassen")), ende = new AbortController(), hoere = (name, tun) => window.addEventListener(name, ev => { if (ev.dataTransfer?.types.includes("Files")) { ev.preventDefault(); tun(ev) } }, {signal: ende.signal})
   e.append(ziel)
   hoere("dragover", () => { ziel.hidden = false })
   hoere("dragleave", ev => { if (!ev.relatedTarget) ziel.hidden = true })
