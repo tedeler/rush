@@ -634,11 +634,24 @@ async def setze_influx(anfrage):
 @routen.post("/api/einstellungen/benachrichtigung")
 async def setze_benachrichtigung(anfrage):
     z, d = anfrage.app[Z], await _daten(anfrage, "behoben", "praefix")
-    praefix = " ".join(str(d["praefix"]).split())
+    e = z.einstellungen["benachrichtigung"]
+    praefix, um = " ".join(str(d["praefix"]).split()), str(d.get("bericht_um", e["bericht_um"]))
+    if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", um):
+        raise Meldung("Die Uhrzeit hat die Form 08:00.", 400)
     if len(praefix) > 40:
         raise Meldung("Das Präfix hat höchstens 40 Zeichen.", 400)
-    z.einstellungen["benachrichtigung"].update(behoben=bool(d["behoben"]), praefix=praefix)
+    e.update(behoben=bool(d["behoben"]), praefix=praefix, bericht=bool(d.get("bericht", e["bericht"])), bericht_um=um)
     z.einstellungen.sichern()
+    return web.json_response({"ok": True})
+
+
+@routen.post("/api/einstellungen/bericht")
+async def bericht_jetzt(anfrage):
+    b = anfrage.app[Z].benachrichtiger
+    if not b.aktive():
+        raise Meldung("Bitte zuerst E-Mail oder Signal einrichten.", 400)
+    if not await b.bericht_jetzt():
+        raise Meldung(next(filter(None, b.fehler.values()), "Der Bericht ging nicht hinaus."), 400)
     return web.json_response({"ok": True})
 
 

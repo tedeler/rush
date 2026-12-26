@@ -39,7 +39,8 @@ def w(monkeypatch):
     monkeypatch.setattr(waechter, "rufe", ruf)
     b = SimpleNamespace(gruppen={}, verbunden=True, verbunden_seit=1000.0, sende=sende, beobachte=lambda f: None)
     e = {"mqtt": {"host": "x", "nur_lesen": False}, "neustart": {"an": True}}
-    w = Waechter(SimpleNamespace(dazu=lambda *a: None), e, b, lies, lambda: zeit.jetzt)
+    w = Waechter(SimpleNamespace(dazu=lambda *a, **k: w.zeilen.append((*a, k.get("problem")))), e, b, lies, lambda: zeit.jetzt)
+    w.zeilen = []
     w.gesendet, w.rufe, w.antwort, w.b, w.e = gesendet, rufe_, None, b, e
 
     async def warte(sekunden, lebt=()):
@@ -91,6 +92,29 @@ async def test_nach_dem_neustart_zaehlt_die_zeit_neu(w):
     assert w.grund(1120.0) is not None      # bleibt gestört, bis wirklich etwas ankommt
     await w.warte(5, ["shelly/#"])
     assert w.grund(1125.0) is None
+
+
+async def test_topic_bleibt_trotz_neustart_aus(w):
+    def fehler():
+        return [(text, problem) for stufe, _, text, problem in w.zeilen if stufe == "ERROR"]
+    await w.warte(65, ["zaehler/#"])
+    assert len(w.rufe) == 1
+    w.b.verbunden_seit = 1070.0
+    await w.warte(50, ["zaehler/#"])
+    assert fehler() == []
+    await w.warte(1000, ["zaehler/#"])     # auch ein zweiter Neustart meldet es nicht noch einmal
+    assert len(w.rufe) == 2
+    assert fehler() == [("shelly: auch nach dem Neustart des Brokers kommt nichts unter shelly/#", "gruppe/shelly")]
+    await w.warte(5, ["shelly/#", "zaehler/#"])
+    assert w.zeilen[-1][0] == "INFO" and w.zeilen[-1][-1] == "gruppe/shelly"
+
+
+async def test_broker_bleibt_trotz_neustart_weg(w):
+    w.b.verbunden = False
+    await w.warte(150)
+    assert len(w.rufe) == 1 and not [x for x in w.zeilen if x[0] == "ERROR"]
+    await w.warte(200)
+    assert [x[2:] for x in w.zeilen if x[0] == "ERROR"] == [("Auch nach dem Neustart keine Verbindung zum Broker", "broker")]
 
 
 async def test_nur_zuhoeren_und_abgeschaltet(w):
@@ -159,7 +183,7 @@ async def test_helfer(tmp_path):
     ("status 21", ["shelly/status/a"]), ("tele/bad", ["tele/bad/SENSOR"]), ("tele/#/x", [])])
 async def test_live_filter(suche, treffer):
     e = {"mqtt": {"host": "", "nur_lesen": False}}
-    b = Beobachter(SimpleNamespace(dazu=lambda *a: None), e)
+    b = Beobachter(SimpleNamespace(dazu=lambda *a, **k: None), e)
     for nr, (topic, roh) in enumerate([("shelly/status/a", b"21"), ("tele/bad/SENSOR", b"5")], 1):
         b.verlauf.append((nr, 1.0, topic, roh, len(roh), False))
     gefunden = [n["topic"] for n in b.nachrichten(0, suche)["nachrichten"]]

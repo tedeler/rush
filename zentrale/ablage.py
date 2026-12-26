@@ -54,7 +54,8 @@ class Einstellungen:
             "neustart": {"an": False, "url": "", "container": "mosquitto", "schluessel": secrets.token_hex(16)},
             "influx": {"url": "", "org": "", "bucket": "", "token": ""},
             "influx_weitere": {},        # {Name: wie influx}
-            "benachrichtigung": {"behoben": True, "praefix": "RUSH:", "adresse": ""},   # adresse: der Oberfläche, für Links
+            "benachrichtigung": {"behoben": True, "praefix": "RUSH:", "bericht": True, "bericht_um": "08:00",
+                                 "adresse": ""},             # der Oberfläche, für Links
             "email": {"an": False, "host": "", "port": 587, "sicherheit": "starttls", "nutzer": "", "passwort": "",
                       "absender": "", "empfaenger": []},
             "signal": {"an": False, "url": "", "absender": "", "empfaenger": []},

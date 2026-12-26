@@ -14,6 +14,7 @@ from zentrale.mqtt import BASIS
 
 TAKT = 5
 OHNE_BROKER = 60                      # so lange darf die Verbindung fehlen
+NACH_NEUSTART = 300                   # so lange dürfen Topics nach einem Neustart des Brokers höchstens fehlen
 PAUSE, PAUSE_MAX = 600, 6 * 3600      # Abstand zwischen zwei Neustarts, verdoppelt sich, solange es nicht hilft
 
 
@@ -39,6 +40,7 @@ class Waechter:
         self.gruppen, self.stand = [], {}
         self.getrennt_seit = None
         self.neustart = {"letzter": None, "naechster": 0, "pause": PAUSE, "fehler": None}
+        self._vergeblich = set()              # Neustart hat nicht geholfen, schon gemeldet
         self._gemeldet, self._verbindung, self._aufgabe = {}, None, None
 
     async def starte(self):
@@ -84,11 +86,19 @@ class Waechter:
             if zustand != alt["zustand"]:
                 if zustand == "gestört" or alt["zustand"] == "gestört":
                     self.protokoll.dazu("WARNING" if stumm else "INFO", "waechter", f"{g['name']}: {zustand}" + (
-                        f" (seit {g['stumm_nach']} s keine Nachricht unter {g['topic']})" if stumm else ""))
+                        f" (seit {g['stumm_nach']} s keine Nachricht unter {g['topic']})" if stumm else ""),
+                        problem=None if stumm else f"gruppe/{g['name']}")
                 alt = {"zustand": zustand, "zeit": jetzt}
             neu[g["name"]] = alt
             if self.alarme and zustand != "unbekannt":
                 self.alarme.setze(f"gruppe/{g['name']}", stumm, f"{g['stumm_nach']} s keine Nachricht")
+            if zustand == "ok":
+                self._vergeblich.discard(g["name"])
+            elif g.get("neustart") and zustand == "gestört" and g["name"] not in self._vergeblich and (
+                    self.neustart["letzter"] or jetzt) < self.beobachter.verbunden_seit <= jetzt - min(g["stumm_nach"], NACH_NEUSTART):
+                self._vergeblich.add(g["name"])
+                self.protokoll.dazu("ERROR", "waechter", f"{g['name']}: auch nach dem Neustart des Brokers kommt nichts unter "
+                                    f"{g['topic']}", problem=f"gruppe/{g['name']}")
         self.stand = neu
 
     async def _veroeffentliche(self):
@@ -131,9 +141,15 @@ class Waechter:
                     self.stand[g["name"]]["zustand"] == "ok" for g in self.gruppen if g.get("neustart")):
                 n["pause"] = PAUSE
             return
+        if self.getrennt_seit is None:
+            self._vergeblich.discard("")
+        elif n["letzter"] and jetzt - max(n["letzter"], self.getrennt_seit) >= 2 * OHNE_BROKER and "" not in self._vergeblich:
+            self._vergeblich.add("")
+            self.protokoll.dazu("ERROR", "waechter", "Auch nach dem Neustart keine Verbindung zum Broker", problem="broker")
         if not e["an"] or self.einstellungen["mqtt"]["nur_lesen"] or jetzt < n["naechster"]:
             return
         self.protokoll.dazu("WARNING", "waechter", f"Starte den Broker neu: {grund}")
+        self.beobachter.neustart_bis = time.time() + 2 * OHNE_BROKER
         n["fehler"] = await rufe(e, "POST")
         if n["fehler"]:
             self.protokoll.dazu("ERROR", "waechter", f"Neustart des Brokers fehlgeschlagen: {n['fehler']}")

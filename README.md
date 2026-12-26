@@ -60,10 +60,15 @@ Container neu starten. Den fertigen Stack mit Schlüssel zeigen die Einstellunge
 
 ## Benachrichtigung
 
-RUSH meldet per E-Mail oder Signal, was auf der Übersicht unter „Das braucht Aufmerksamkeit“ steht: gestörte Dienste und
-Geräte, Fehler in Skripten, abgelehnte Versionen, ein fehlender Broker. Was sich oft von selbst erledigt, muss erst einige
-Minuten anhalten. Gleichzeitige Probleme kommen in einer Nachricht, dasselbe Problem höchstens einmal in der Stunde
-(Fehler in Skripten alle sechs Stunden). Geht gerade kein Weg, versucht RUSH es weiter. Das Präfix am Anfang
+Per E-Mail oder Signal meldet RUSH sofort
+
+- jeden Fehler (`ERROR`) aus dem Protokoll. Mehrere kurz nacheinander kommen in einer Nachricht, derselbe Fehler
+  höchstens alle sechs Stunden.
+- ein Topic mit „Dann den Broker neu starten“, unter dem auch nach dem Neustart nichts ankommt.
+
+Einmal am Tag, von Haus aus um 8:00 Uhr, kommt ein Bericht mit dem Zustand von RUSH, seinen Skripten, Diensten und Geräten,
+dazu alle Fehler und Warnungen seit dem letzten Bericht. Ein nicht erreichbarer Dienst ist eine Warnung und steht nur dort.
+Geht gerade kein Weg, versucht RUSH es weiter. Das Präfix am Anfang
 jeder Nachricht ist frei wählbar.
 
 Jeder Versand steht mit allen Schritten und den Antworten des Servers in den Einstellungen unter „Letzte Nachrichten“ und im

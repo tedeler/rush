@@ -1,18 +1,17 @@
 """Wann RUSH sich meldet, über welche Kanäle und was in der Nachricht steht."""
 import asyncio
+import datetime
+import zoneinfo
 from types import SimpleNamespace
 
 import pytest
 from aiohttp import web
 
-from zentrale.benachrichtigung import ABGEKLUNGEN, PAUSE, SAMMELN, Benachrichtiger
+from zentrale.benachrichtigung import Benachrichtiger
 from zentrale.kanaele import Email, KanalFehler, Signal
 from zentrale.kanaele import stelle_zu as stelle_zu_mit_text
 from zentrale.lage import lage, probleme
-
-
-def punkt(zustand="schlecht", titel="Keller ist nicht erreichbar", warte=0, **mehr):
-    return {"zustand": zustand, "titel": titel, "text": "HTTP 502", "seite": "ueberwachung", "warte": warte, **mehr}
+from zentrale.motor import Protokoll
 
 
 class Attrappe:
@@ -28,156 +27,200 @@ class Attrappe:
 
 
 @pytest.fixture
-def b(tmp_path):
+def b(tmp_path, monkeypatch):
+    monkeypatch.setenv("TZ", "Europe/Berlin")
+
     def neu():
-        x = Benachrichtiger(tmp_path / "b.json", b.e, lies, lambda *a: b.protokoll.append(a[0]), lambda: b.jetzt, b.kanaele)
-        b.x = x
-        return x
+        b.x = Benachrichtiger(tmp_path / "b.json", b.e, lies, protokoll.dazu_eigenes, lambda: b.jetzt, b.kanaele)
+        protokoll.hoerer = b.x.hoere
+        return b.x
 
     async def lies():
-        return b.lage
+        return b.stand, lage(b.stand)
 
     async def warte(sekunden):
-        for _ in range(int(sekunden // 15)):
-            b.jetzt += 15
+        for _ in range(int(sekunden // 5)):
+            b.jetzt += 5
             await b.x.runde()
-    b = SimpleNamespace(jetzt=1e6, lage={}, protokoll=[], neu=neu, warte=warte,
+
+    def log(stufe, text, quelle="zentrale", problem=None):
+        b.jetzt += 0.001
+        for zeile in text.splitlines():
+            protokoll.dazu(stufe, quelle, zeile, b.jetzt, problem)
+    protokoll = Protokoll()
+    protokoll.dazu_eigenes = lambda text, stufe="INFO": protokoll.dazu(stufe, "benachrichtigung", text, b.jetzt)
+    beginn = datetime.datetime(2026, 1, 5, 12, tzinfo=zoneinfo.ZoneInfo("Europe/Berlin")).timestamp()
+    b = SimpleNamespace(jetzt=beginn, stand=zustand(), protokoll=protokoll, neu=neu, warte=warte, log=log,
                         kanaele={"email": Attrappe("E-Mail"), "signal": Attrappe("Signal")},
                         e={"email": {"an": True, "empfaenger": ["a@x"]}, "signal": {"an": False, "empfaenger": ["+49"]},
-                           "benachrichtigung": {"behoben": True, "praefix": "RUSH:", "adresse": "https://rush.example.org"}})
+                           "benachrichtigung": {"behoben": True, "praefix": "RUSH:", "bericht": True, "bericht_um": "08:00",
+                                                "adresse": "https://rush.example.org"}})
     b.mails, b.signale = b.kanaele["email"].nachrichten, b.kanaele["signal"].nachrichten
     neu()
     return b
 
 
-async def test_problem_und_entwarnung(b):
-    b.lage["dienst/keller"] = punkt(zeit=b.jetzt - 600)
-    await b.warte(SAMMELN + 30)
+TRACEBACK = """Error in nachricht: division by zero
+Traceback (most recent call last):
+  File "/data/lauf/regeln/licht.py", line 12, in f
+    1 / 0
+ZeroDivisionError: division by zero"""
+
+
+async def test_fehler_kommt_sofort(b):
+    b.log("ERROR", TRACEBACK, "HABApp.Rule")
+    await b.warte(15)
     betreff, text = b.mails[0]
-    assert betreff == "RUSH: Keller ist nicht erreichbar"
-    assert "HTTP 502\nSeit 11 Minuten\nhttps://rush.example.org/#ueberwachung" in text
-    await b.warte(4 * PAUSE)
-    assert len(b.mails) == 1               # kein zweites Mal, solange es anhält
-    b.lage["dienst/keller"] = punkt("gut")
-    await b.warte(ABGEKLUNGEN - 30)
-    assert len(b.mails) == 1
-    await b.warte(SAMMELN + 60)
-    assert b.mails[1][0] == "RUSH: Wieder in Ordnung: Keller ist nicht erreichbar" and len(b.mails) == 2
+    assert betreff == "RUSH: licht.py: ZeroDivisionError: division by zero" and len(b.mails) == 1
+    assert "12:00:00 HABApp.Rule\nlicht.py: ZeroDivisionError: division by zero\nTraceback" in text
+    assert "line 12" in text and "https://rush.example.org/#protokoll/system" in text
 
 
-async def test_was_sich_selbst_erledigt_wird_nicht_gemeldet(b):
-    b.lage["broker"] = punkt(warte=300)
-    await b.warte(240)
-    b.lage["broker"] = punkt("gut", warte=300)
-    await b.warte(600)
-    b.lage["dienst/keller"] = punkt()      # beim Sammeln schon wieder gut
-    await b.warte(30)
-    b.lage["dienst/keller"] = punkt("gut")
-    await b.warte(600)
+async def test_warnung_und_info_kommen_nicht_sofort(b):
+    b.log("WARNING", "Zähler: gestört")
+    b.log("INFO", "RUSH startet")
+    await b.warte(3600)
     assert b.mails == []
 
 
-async def test_neustart_in_schleife_zaehlt_durchgehend(b):
-    for _ in range(8):                     # abgestürzt, startet, abgestürzt ...
-        b.lage["motor"] = punkt(warte=300)
-        await b.warte(30)
-        b.lage["motor"] = punkt("unklar", warte=300)
-        await b.warte(30)
-    b.lage["motor"] = punkt(warte=300)
-    await b.warte(90)
+async def test_derselbe_fehler_wird_zusammengefasst(b):
+    for n in range(60):                    # alle zwei Minuten, mit wechselnden Zahlen
+        b.log("ERROR", f"Abgleich: Zeitlimit nach {n} s")
+        await b.warte(120)
     assert len(b.mails) == 1
+    await b.warte(5 * 3600)
+    b.log("ERROR", "Abgleich: Zeitlimit nach 7 s")
+    await b.warte(60)
+    assert len(b.mails) == 2 and "Schon 59-mal seit der letzten Nachricht" in b.mails[1][1]
 
 
-async def test_gleichzeitiges_in_einer_nachricht(b):
-    b.lage = {"dienst/a": punkt(titel="a ist nicht erreichbar")}
+async def test_verschiedene_fehler_zugleich_in_einer_nachricht(b):
+    b.log("ERROR", "Erster Fehler")
+    await b.warte(5)
+    b.log("ERROR", "Zweiter Fehler", "mqtt")
     await b.warte(30)
-    b.lage["dienst/b"] = punkt(titel="b ist nicht erreichbar")
-    await b.warte(120)
-    assert [m[0] for m in b.mails] == ["RUSH: 2 Probleme"] and "a ist nicht" in b.mails[0][1] and "b ist nicht" in b.mails[0][1]
+    assert [m[0] for m in b.mails] == ["RUSH: 2 Fehler"] and "Erster Fehler" in b.mails[0][1] and "Zweiter Fehler" in b.mails[0][1]
 
 
-async def test_flattern_meldet_hoechstens_stuendlich(b):
-    for _ in range(12):                    # zwei Stunden lang fünf Minuten kaputt, fünf Minuten gut
-        b.lage["dienst/a"] = punkt()
-        await b.warte(300)
-        b.lage["dienst/a"] = punkt("gut")
-        await b.warte(300)
-    assert sum("Wieder" not in betreff for betreff, _ in b.mails) == 2
+async def test_fehlerflut_wird_gebremst(b):
+    for n in range(120):                   # jede halbe Minute ein anderer Fehler, eine Stunde lang
+        b.log("ERROR", "Fehler " + "x" * n)
+        await b.warte(30)
+    assert len(b.mails) <= 12
 
 
-async def test_neustart_von_rush_meldet_nichts_doppelt(b):
-    b.lage["dienst/a"] = punkt()
-    await b.warte(90)
-    b.neu()
-    b.lage["dienst/a"] = punkt("unklar")
-    await b.warte(600)
-    b.lage["dienst/a"] = punkt()
-    await b.warte(600)
-    assert len(b.mails) == 1
-
-
-async def test_geloeschtes_verschwindet_ohne_entwarnung(b):
-    b.lage["skript/a.py"] = punkt()
-    await b.warte(90)
-    b.lage.clear()
-    await b.warte(900)
-    assert len(b.mails) == 1 and b.x.gemeldet["skript/a.py"]["stand"] == "zu"
-
-
-async def test_ohne_entwarnung(b):
+async def test_wieder_in_ordnung(b):
+    b.log("INFO", "Verbunden mit broker", "mqtt", "broker")      # war nie gestört
+    b.log("ERROR", "Broker weg", "mqtt", "broker")
+    await b.warte(20)
+    b.log("INFO", "Verbunden mit broker nach 20 s", "mqtt", "broker")
+    await b.warte(20)
+    assert [m[0] for m in b.mails] == ["RUSH: Broker weg", "RUSH: Wieder in Ordnung: Broker weg"]
     b.e["benachrichtigung"]["behoben"] = False
-    b.lage["dienst/a"] = punkt()
-    await b.warte(90)
-    b.lage["dienst/a"] = punkt("gut")
-    await b.warte(900)
-    assert len(b.mails) == 1
+    await b.warte(6 * 3600)
+    b.log("ERROR", "Broker weg", "mqtt", "broker")
+    await b.warte(20)
+    b.log("INFO", "Verbunden mit broker", "mqtt", "broker")
+    await b.warte(20)
+    assert len(b.mails) == 3
 
 
-@pytest.mark.parametrize("praefix,betreff", [("[Haus]", "[Haus] Keller ist nicht erreichbar"), ("", "Keller ist nicht erreichbar")])
-async def test_eigenes_praefix(b, praefix, betreff):
-    b.e["benachrichtigung"]["praefix"] = praefix
-    b.lage["dienst/a"] = punkt()
-    await b.warte(90)
-    assert b.mails[0][0] == betreff
-
-
-async def test_versucht_es_weiter_bis_ein_kanal_geht(b):
+async def test_versand_meldet_sich_nie_selbst(b):
     b.kanaele["email"].fehler = "Der Postausgangsserver antwortet nicht"
-    b.lage["dienst/a"] = punkt()
+    b.log("ERROR", "Erster Fehler")
     await b.warte(600)
     assert b.mails == [] and b.x.stand()["kanaele"][0]["fehler"].startswith("Der Postausgang")
-    assert "Neues Problem: Keller" in b.protokoll[0] and "wenn es 1 Minute anhält" in b.protokoll[0]
-    assert "fehlgeschlagen" in b.protokoll[1] and "FEHLER: Der Postausgangsserver antwortet nicht" in b.protokoll[1]
-    assert "Nächster Versuch in 1 Minute" in b.protokoll[2]
+    texte = [z["text"] for z in b.protokoll.zeilen if z["quelle"] == "benachrichtigung"]
+    assert "fehlgeschlagen" in texte[0] and "FEHLER: Der Postausgangsserver antwortet nicht" in texte[0]
+    assert "Nächster Versuch in 1 Minute" in texte[1]
+    b.neu()                                # was wartet, übersteht einen Neustart
     b.kanaele["email"].fehler = None
     await b.warte(1800)
-    assert len(b.mails) == 1 and b.x.stand()["kanaele"][0]["fehler"] is None
-    neueste, davor = b.neu().zustellungen["email"][:2]       # übersteht einen Neustart
+    assert [m[0] for m in b.mails] == ["RUSH: Erster Fehler"]
+    neueste, davor = b.neu().zustellungen["email"][:2]
     assert neueste["ging"] and not davor["ging"] and [s["ok"] for s in davor["ablauf"]] == [True, False]
 
 
 async def test_ein_kanal_genuegt(b):
     b.e["signal"]["an"], b.kanaele["email"].fehler = True, "kaputt"
-    b.lage["dienst/a"] = punkt()
+    b.log("ERROR", "x")
     await b.warte(900)
     assert len(b.signale) == 1 and b.mails == []
 
 
 async def test_ausgeschaltet(b):
     b.e["email"]["an"] = False
-    b.lage["dienst/a"] = punkt()
+    b.log("ERROR", "alt")
     await b.warte(900)
-    b.e["email"]["an"] = True              # was noch immer kaputt ist, kommt nach dem Einschalten
+    b.e["email"]["an"] = True
+    await b.warte(900)
     assert b.mails == []
-    await b.warte(90)
+
+
+@pytest.mark.parametrize("praefix,betreff", [("[Haus]", "[Haus] Fehler"), ("", "Fehler")])
+async def test_eigenes_praefix(b, praefix, betreff):
+    b.e["benachrichtigung"]["praefix"] = praefix
+    b.log("ERROR", "Fehler")
+    await b.warte(30)
+    assert b.mails[0][0] == betreff
+
+
+async def test_alte_datei_stoert_nicht(b, tmp_path):
+    (tmp_path / "b.json").write_text('{"broker": {"titel": "x", "zeit": 1, "stand": "offen"}}')
+    b.neu()
+    b.log("ERROR", "x")
+    await b.warte(30)
     assert len(b.mails) == 1
+
+
+# ---- Tagesbericht ----
+
+async def test_bericht_einmal_am_tag(b):
+    for _ in range(3):
+        b.log("WARNING", "Zähler: gestört", "waechter")
+    b.stand["wache"] = [{"art": "dienst", "name": "wiki", "ziel": "http://wiki/", "alarme": [
+        {"beginn": b.jetzt + 60, "ende": None, "grund": "HTTP 502"}]}]
+    await b.warte(19.9 * 3600)
+    assert b.mails == []                   # 7:54 Uhr
+    await b.warte(600)
+    betreff, text = b.mails[0]
+    assert betreff == "RUSH: Tagesbericht: 1 Problem, 1 Warnung"
+    assert "Vom 05.01. 12:00 bis 06.01. 08:00" in text and "- Zähler: gestört (waechter, 3-mal, zuletzt 12:00)" in text
+    assert "- wiki ist nicht erreichbar: http://wiki/, HTTP 502, seit 19 Stunden" in text and "- wiki: 1-mal gestört" in text
+    b.neu()
+    b.stand["wache"] = []
+    await b.warte(23.8 * 3600)
+    assert len(b.mails) == 1
+    await b.warte(1800)
+    assert b.mails[1][0] == "RUSH: Tagesbericht: alles in Ordnung" and "Keine Warnungen" in b.mails[1][1]
+
+
+async def test_bericht_ausgeschaltet_oder_von_hand(b):
+    b.e["benachrichtigung"]["bericht"] = False
+    b.log("WARNING", "gestern")
+    await b.warte(24 * 3600)
+    assert b.mails == []
+    b.log("WARNING", "heute")
+    b.jetzt += 5
+    assert await b.x.bericht_jetzt()
+    assert "heute" in b.mails[0][1] and "gestern" not in b.mails[0][1]
+
+
+async def test_bericht_wird_nachgeholt(b):
+    b.kanaele["email"].fehler = "kaputt"
+    b.log("WARNING", "wichtig")
+    await b.warte(20.5 * 3600)
+    b.kanaele["email"].fehler = None
+    await b.warte(3600)
+    assert len(b.mails) == 1 and "wichtig" in b.mails[0][1]
 
 
 # ---- Was als Problem gilt ----
 
 def zustand(**mehr):
-    return {"motor": {"zustand": "läuft", "systemfehler": None}, "influx": {"eingerichtet": False, "weitere": []},
-            "mqtt": {"eingerichtet": True, "verbunden": True, "fehler": None}, "skripte": [], "wache": [], "server": {},
+    return {"version": "0.42", "motor": {"zustand": "läuft", "seit": 0, "systemfehler": None},
+            "influx": {"eingerichtet": False, "weitere": []},
+            "mqtt": {"eingerichtet": True, "verbunden": True, "fehler": None, "topics": 5}, "skripte": [], "wache": [], "server": {},
             "quelle": {"zustand": "ok", "text": ""}, "benachrichtigung": {"kanaele": []}, **mehr}
 
 

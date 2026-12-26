@@ -97,32 +97,31 @@ async def stand(z):
 
 def lage(s):
     """{Schlüssel: Punkt} aus stand(). zustand ist schlecht, gut oder unklar, etwa solange nach einem Neustart noch nichts
-    gemeldet wurde. warte: Sekunden, die etwas anhalten muss, bevor es eine Nachricht wert ist. Vieles behebt RUSH in
-    dieser Zeit selbst."""
+    gemeldet wurde."""
     punkte = {}
 
-    def punkt(schluessel, zustand, titel, text="", seite="uebersicht", warte=0, **mehr):
-        punkte[schluessel] = {"zustand": zustand, "titel": titel, "text": text or "", "seite": seite, "warte": warte, **mehr}
+    def punkt(schluessel, zustand, titel, text="", seite="uebersicht", **mehr):
+        punkte[schluessel] = {"zustand": zustand, "titel": titel, "text": text or "", "seite": seite, **mehr}
 
     m, b = s["motor"], s["mqtt"]
     punkt("motor", {"abgestürzt": "schlecht", "läuft": "gut"}.get(m["zustand"], "unklar"), "Die Skripte laufen nicht",
-          "HABApp wurde unerwartet beendet und startet gleich neu.", "protokoll/system", 300)
+          "HABApp wurde unerwartet beendet und startet gleich neu.", "protokoll/system")
     if m["systemfehler"]:
         punkt("system", "schlecht", "Vereinheitlichung oder Überwachung meldet einen Fehler", m["systemfehler"]["text"],
               "protokoll/system")
     if b["eingerichtet"]:
         punkt("broker", "gut" if b["verbunden"] else "schlecht" if b["fehler"] else "unklar",
-              "Keine Verbindung zum Broker", b["fehler"], "einstellungen", 300)
+              "Keine Verbindung zum Broker", b["fehler"], "einstellungen")
     ziele = [("InfluxDB", s["influx"])] if s["influx"]["eingerichtet"] else []
     for titel, i in ziele + [(f"InfluxDB {i['name']}", i) for i in s["influx"]["weitere"]]:
         wartend = i.get("wartend", 0)
         punkt(f"influx/{i.get('name', '')}", "schlecht" if i.get("fehler") else "gut" if i.get("zuletzt") else "unklar",
               f"{titel} nimmt keine Werte an", f"{i.get('fehler')}. {wartend} {'Wert wartet' if wartend == 1 else 'Werte warten'}"
-              ", bis es wieder geht.", "einstellungen", 900)
+              ", bis es wieder geht.", "einstellungen")
     for k in s["skripte"]:
         if k["zustand"] == "fehler":      # ob es behoben ist, zeigt erst der nächste Auslöser, deshalb nie „gut“
             punkt(f"skript/{k['datei']}", "schlecht", f"{k['titel']} meldet einen Fehler", k["fehler"]["text"],
-                  f"skripte/{k['datei']}", pause=6 * 3600)
+                  f"skripte/{k['datei']}")
     for w in s["wache"]:
         # Die Liste der Alarme stimmt auch ohne Broker und bei „Nur zuhören“, die Meldungen per MQTT nicht
         alarm = next((a for a in w["alarme"][:1] if a["ende"] is None), None)
@@ -131,14 +130,13 @@ def lage(s):
         zustand = "unklar" if not dienst and not b["verbunden"] else "schlecht" if alarm else "gut"
         punkt(f"{w['art']}/{w['name']}", zustand,
               f"{w['name']} ist nicht erreichbar" if dienst else f"{w['name']} meldet sich nicht mehr",
-              ", ".join(filter(None, (w["ziel"], alarm and alarm["grund"]))), "ueberwachung", 0 if dienst else 300,
+              ", ".join(filter(None, (w["ziel"], alarm and alarm["grund"]))), "ueberwachung",
               zeit=alarm and alarm["beginn"])
     for k, v in {"rush": {"name": "RUSH", "eingerichtet": True, **s["quelle"]}, **s["server"]}.items():
         if v["eingerichtet"]:
             zustand = v.get("zustand")
             punkt(f"server/{k}", "unklar" if not zustand else "gut" if zustand in ("ok", "verfuegbar") else "schlecht",
-                  f"{v['name']}: {v.get('text')}", "Der bisherige Stand läuft weiter.", "versionen",
-                  3600 if zustand == "fehler" else 0)
+                  f"{v['name']}: {v.get('text')}", "Der bisherige Stand läuft weiter.", "versionen")
     for k in s["benachrichtigung"]["kanaele"]:
         if k["fehler"]:
             punkt(f"kanal/{k['kanal']}", "schlecht", f"Zustellung per {k['name']} gestört", k["fehler"], "einstellungen")
