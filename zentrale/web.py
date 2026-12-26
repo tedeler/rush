@@ -1,5 +1,4 @@
 """HTTP-Schnittstelle und Auslieferung der Oberfläche."""
-import ast
 import asyncio
 import hashlib
 import hmac
@@ -12,10 +11,9 @@ from aiohttp import web
 
 from haus import influx
 from haus.tabellen import TabellenFehler
-from zentrale import baukasten, hochladen, laeufe, mqtt, tabellen
-from zentrale.ablage import QUELLE, WURZEL, aktiv
-from zentrale.ablauf import SERVER, Meldung, git_klartext
-from zentrale.motor import SYSTEMREGEL
+from zentrale import baukasten, hochladen, kanaele, laeufe, lage, mqtt, tabellen
+from zentrale.ablage import QUELLE, SERVER
+from zentrale.ablauf import Meldung, git_klartext
 from zentrale.repo import GitFehler
 from zentrale.waechter import rufe
 
@@ -159,56 +157,8 @@ async def abmelden(anfrage):
 
 @routen.get("/api/status")
 async def status(anfrage):
-    z = anfrage.app[Z]
-    meldungen = z.beobachter.ueberwachung()
-    skripte = await _skripte(z)
-    topics = tabellen.lies(await z.repo.datei("main", tabellen.TOPICS))
-    dienste = tabellen.lies(await z.repo.datei("main", tabellen.DIENSTE))
-    wache, b = [], z.beobachter
-
-    def alarm(zustand, beginn, frist):
-        return beginn + frist if b.verbunden and beginn and zustand != "gestört" else None
-
-    for d in dienste.get("dienste") or []:
-        wache.append({"art": "dienst", "name": d["name"], "ziel": d.get("http") or d.get("tcp"),
-                      **(m := meldungen.get(f"dienst/{d['name']}", {"zustand": "unbekannt", "zeit": None}))})
-        p, versuche = z.motor.dienste.get(d["name"]), d.get("fehlversuche", 3)
-        if p:
-            wache[-1].update(geprueft=p["zeit"], fehler=p["fehler"], fehlversuche=versuche, grund=p["grund"],
-                             alarm_um=p["zeit"] + (versuche - p["fehler"]) * d.get("alle", 60)
-                             if p["fehler"] and m["zustand"] != "gestört" else None)
-    for g in dienste.get("gruppen") or []:
-        wache.append({"art": "gruppe", "name": g["name"], "ziel": g["topic"], "stumm_nach": g["stumm_nach"],
-                      "neustart": g.get("neustart", False),
-                      **(m := z.waechter.stand.get(g["name"], {"zustand": "unbekannt", "zeit": None})),
-                      "alarm_um": alarm(m["zustand"], max(b.gruppen.get(g["topic"]) or 0, b.verbunden_seit),
-                                        g["stumm_nach"])})
-    for e in topics.get("werte") or []:
-        if "stumm_nach" in e:
-            name = e["nach"].removeprefix("haus/")
-            wache.append({"art": "geraet", "name": name, "ziel": e["von"], "stumm_nach": e["stumm_nach"],
-                          **(m := meldungen.get(f"geraet/{name}", {"zustand": "unbekannt", "zeit": None})),
-                          "alarm_um": alarm(m["zustand"], z.motor.geraete.get(name), e["stumm_nach"])})
-    for w in wache:
-        w.update(z.alarme.stand(f"{w['art']}/{w['name']}"))
-    m = z.einstellungen["mqtt"]
-    return web.json_response({
-        "version": z.nummer, "sha": aktiv()["aktiv"], "lauf": WURZEL.name, "vorgang": z.vorgang,
-        "startet_neu": z.neustart.is_set() or bool(aktiv().get("probe")),
-        "motor": {"zustand": z.motor.zustand, "seit": z.motor.seit, "neustarts": z.motor.neustarts,
-                  "systemfehler": z.motor.fehler.get(SYSTEMREGEL)},
-        "mqtt": {"eingerichtet": bool(m["host"]), "host": m["host"], "verbunden": z.beobachter.verbunden,
-                 "fehler": z.beobachter.fehler, "topics": len(z.beobachter.topics), "nur_lesen": m["nur_lesen"]},
-        "influx": {"eingerichtet": bool(z.einstellungen["influx"]["url"]), **z.motor.influx.get("", {}),
-                   "weitere": [{"name": n, **z.motor.influx.get(n, {})} for n in z.einstellungen["influx_weitere"]]},
-        "jetzt": time.time(), "wache": wache, "skripte": skripte, "uebersetzt": len(topics.get("werte") or []),
-        "server": {k: {"name": n, "eingerichtet": bool(z.einstellungen["git"][k]["url"]),
-                       **{x: y for x, y in z.server.get(k, {}).items() if x != "pruefung"}}
-                   for k, n in SERVER.items()},
-        "neustart": {"an": z.einstellungen["neustart"]["an"], "letzter": z.waechter.neustart["letzter"],
-                     "fehler": z.waechter.neustart["fehler"]},
-        "quelle": z.quelle, "update": z.einstellungen["update"], "letzter_abgleich": z.letzter_abgleich,
-        "image_neu_bauen": z.image_veraltet(), "protokoll": z.protokoll.nummer, "laeufe": z.laeufe.stand})
+    s = await lage.stand(anfrage.app[Z])
+    return web.json_response({**s, "probleme": lage.probleme(s)})
 
 
 @routen.get("/api/protokoll")
@@ -249,38 +199,6 @@ async def motor_neustart(anfrage):
 
 
 # ---- Skripte ----
-
-def _beschreibung(quelltext):
-    try:
-        text = ast.get_docstring(ast.parse(quelltext)) or ""
-    except SyntaxError:
-        text = ""
-    titel, _, rest = text.partition("\n")
-    return titel.strip().rstrip("."), " ".join(rest.split())
-
-
-async def _skripte(z):
-    dateien = await z.repo.dateien("main", "skripte")
-    aus = set(tabellen.lies(await z.repo.datei("main", tabellen.AUS)) or [])
-    liste = []
-    for pfad, blob in dateien.items():
-        if not pfad.startswith("skripte/regeln/") or not pfad.endswith(".py"):
-            continue
-        name = Path(pfad).name
-        if (merker := _GELESEN.get(blob)) is None:
-            merker = _GELESEN[blob] = _beschreibung(await z.repo.datei("main", pfad))
-        fehler = z.motor.fehler.get(name)
-        frisch = fehler and (name not in z.motor.geladen or time.time() - fehler["zeit"] < 3600)
-        zustand = "aus" if name in aus else "fehler" if frisch else "läuft" if name in z.motor.geladen else "wartet"
-        liste.append({"datei": name, "titel": merker[0] or name, "text": merker[1], "an": name not in aus,
-                      "zustand": zustand, "fehler": fehler, "geladen": z.motor.geladen.get(name),
-                      "zuletzt": z.laeufe.zuletzt.get(name),
-                      "getestet": f"skripte/tests/test_{name}" in dateien})
-    return sorted(liste, key=lambda s: s["titel"].lower())
-
-
-_GELESEN = {}
-
 
 def _pfad(text):
     if not isinstance(text, str) or not ERLAUBT.fullmatch(text):
@@ -339,7 +257,7 @@ async def lade_hoch(anfrage):
     for pfad, inhalt in sorted(ergebnis["dateien"].items()):
         alt = await z.repo.datei("main", pfad) if pfad in vorhanden else None
         inhalt = inhalt.replace("\r\n", "\n").rstrip() + "\n"
-        dateien.append({"pfad": pfad, "inhalt": inhalt, "blob": vorhanden.get(pfad), "titel": _beschreibung(inhalt)[0],
+        dateien.append({"pfad": pfad, "inhalt": inhalt, "blob": vorhanden.get(pfad), "titel": lage.beschreibung(inhalt)[0],
                         "stand": "neu" if alt is None else "gleich" if alt == inhalt else "ersetzt"})
     return web.json_response({"dateien": dateien, "uebergangen": ergebnis["uebergangen"],
                               "getestet": [p for p in vorhanden if p.startswith("skripte/tests/")]})
@@ -376,7 +294,7 @@ async def vorlagen(_anfrage):
         if d.name.startswith("test_"):
             continue
         quelle = d.read_text("utf-8")
-        titel, text = _beschreibung(quelle)
+        titel, text = lage.beschreibung(quelle)
         liste.append({"name": d.stem, "titel": titel, "text": text, "inhalt": quelle,
                       "test": d.with_name(f"test_{d.name}").read_text("utf-8")})
     return web.json_response(liste)
@@ -546,7 +464,9 @@ async def einstellungen(anfrage):
         "git": {k: {"url": g["url"], "hat_token": bool(g["token"])} for k, g in e["git"].items()},
         "influx": _influx_ohne_schluessel(e["influx"]),
         "influx_weitere": {n: _influx_ohne_schluessel(i) for n, i in e["influx_weitere"].items()},
-        "neustart": e["neustart"], "update": e["update"]})
+        "neustart": e["neustart"], "update": e["update"], "benachrichtigung": e["benachrichtigung"],
+        "email": {**{k: v for k, v in e["email"].items() if k != "passwort"}, "hat_passwort": bool(e["email"]["passwort"])},
+        "signal": e["signal"]})
 
 
 def _mqtt_eingabe(z, d):
@@ -669,6 +589,41 @@ async def setze_influx(anfrage):
         weitere.pop(name, None)
     z.einstellungen.sichern()
     await z.starte_skripte()
+    return web.json_response({"ok": True})
+
+
+@routen.post("/api/einstellungen/benachrichtigung")
+async def setze_benachrichtigung(anfrage):
+    z, d = anfrage.app[Z], await _daten(anfrage, "behoben")
+    z.einstellungen["benachrichtigung"]["behoben"] = bool(d["behoben"])
+    z.einstellungen.sichern()
+    return web.json_response({"ok": True})
+
+
+@routen.post("/api/einstellungen/benachrichtigung/{kanal}")
+async def setze_kanal(anfrage):
+    """Speichert einen Kanal erst, wenn eine Testnachricht darüber hinausging. Ausschalten geht immer."""
+    z, d, kennung = anfrage.app[Z], await _daten(anfrage, "an"), anfrage.match_info["kanal"]
+    if kennung not in kanaele.KANAELE:
+        raise Meldung("Diesen Weg gibt es nicht.", 404)
+    kanal, alt = kanaele.KANAELE[kennung], z.einstellungen[kennung]
+    if not d["an"]:
+        neu = {**alt, "an": False}
+    else:
+        try:
+            neu = {"an": True, **kanal.pruefe(d, alt)}
+            hinweis = await kanal.sende(neu, "RUSH: Testnachricht", "Das hat geklappt. Ab jetzt meldet sich RUSH hier, wenn "
+                                        "etwas deine Aufmerksamkeit braucht.\n")
+        except kanaele.KanalFehler as fehler:
+            raise Meldung(str(fehler), 400) from None
+        if hinweis:
+            raise Meldung(hinweis, 400)
+        # Der Browser nennt die Adresse, unter der RUSH erreichbar ist. Sie kommt als Link in die Nachrichten.
+        if re.fullmatch(r"https?://[A-Za-z0-9.:\[\]-]+", herkunft := anfrage.headers.get("Origin", "")):
+            z.einstellungen["benachrichtigung"]["adresse"] = herkunft
+    z.einstellungen.daten[kennung] = neu
+    z.einstellungen.sichern()
+    z.benachrichtiger.vergiss_fehler(kennung)
     return web.json_response({"ok": True})
 
 
