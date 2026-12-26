@@ -151,3 +151,28 @@ async def test_ungespeichertes_geht_nicht_unbemerkt_verloren(seite):
     await asyncio.wait_for(gefragt.wait(), 10)
     await expect(seite).to_have_url(re.compile("#einstellungen/mqtt$"))
     await expect(seite.get_by_label("Adresse des Brokers")).to_have_value("broker.example.org")
+
+
+async def test_vereinheitlichen_liegt_im_menue(seite):
+    topic = {"topic": "alt/bad", "wert": "21.5", "zeit": 1, "anzahl": 2, "retained": False, "binaer": False}
+    await seite.route("**/api/topics?*", lambda r: r.fulfill(json={"gesamt": 1, "treffer": 1, "topics": [topic]}))
+    await seite.route("**/api/topic?*", lambda r: r.fulfill(json=topic))
+    await seite.get_by_role("navigation", name="Bereiche").get_by_role("link", name="Topics").click()
+    await expect(seite.get_by_role("tab")).to_have_text(["Am Broker", "Statistik"])
+
+    await seite.get_by_role("button", name="alt/bad 21.5").click()
+    await expect(seite.get_by_role("button", name="Nachricht senden")).to_be_visible()
+    await expect(seite.get_by_text(re.compile("vereinheitlich", re.I))).to_have_count(0)
+    await seite.get_by_role("button", name="Mehr zu alt/bad").click()
+    await seite.get_by_role("menuitem", name="Topic vereinheitlichen").click()
+    dialog = seite.get_by_role("dialog", name="Topic vereinheitlichen")
+    await expect(dialog.get_by_label("Altes Topic")).to_have_value("alt/bad")
+    await dialog.get_by_role("button", name="Abbrechen").click()
+
+    for punkt, reiter in (("Vereinheitlichte Topics", "Vereinheitlicht"), ("Befehle an Geräte", "Befehle")):
+        await seite.get_by_role("button", name="Mehr zu Topics").click()
+        await seite.get_by_role("menuitem", name=punkt).click()
+        await expect(seite.get_by_role("heading", name="Vereinheitlichen", level=1)).to_be_visible()
+        await expect(seite.get_by_role("tab", name=reiter, selected=True)).to_be_visible()
+        await seite.get_by_role("link", name="Alle Topics").click()
+        await expect(seite.get_by_role("heading", name="Topics", level=1)).to_be_visible()

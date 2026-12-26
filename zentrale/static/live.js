@@ -33,11 +33,12 @@ export function oeffne(plan, datei, blob) {
 }
 
 let zu = () => {}
-/** Schließt selbst: Beim automatischen Schließen verhalten sich die Browser nach einem Rechtsklick verschieden. */
-function menue(x, y, n, punkte) {
+/** Menü an einer Stelle, bei einer Nachricht mit ihrem Inhalt darüber.
+    Schließt selbst: Beim automatischen Schließen verhalten sich die Browser nach einem Rechtsklick verschieden. */
+export function menue(x, y, n, punkte) {
   zu()
   const m = h("div", {class: "menue", popover: "manual", role: "menu", "aria-label": n.topic},
-    h("div", {class: "menue-kopf"}, h("b", {class: "mono"}, n.topic), h("pre", {}, n.wert.slice(0, 2000))),
+    n.wert != null && h("div", {class: "menue-kopf"}, h("b", {class: "mono"}, n.topic), h("pre", {}, n.wert.slice(0, 2000))),
     punkte.filter(Boolean).map(([text, tun]) => h("button", {type: "button", role: "menuitem", onclick: () => { zu(); tun() }}, text)))
   const vorher = document.activeElement, daneben = e => { if (!m.contains(e.target)) zu() }
   zu = () => { zu = () => {}; document.removeEventListener("pointerdown", daneben, true); const drin = m.contains(document.activeElement); m.remove(); if (drin && vorher?.isConnected) vorher.focus({preventScroll: true}) }
@@ -71,9 +72,9 @@ export async function live(e, s, {filter, kopf, status, hole, uebersetze, sende,
       !n.binaer && ["Als Bedingung verwenden", () => dazu("bedingungen", vergleich(n, true))],
       !n.binaer && ["Als Aktion verwenden", () => dazu("aktionen", {art: "senden", topic: n.topic, wert: n.wert, behalten: n.retained})],
       ["Nur dieses Topic zeigen", () => { suche.value = n.topic; neuLaden() }],
-      !n.binaer && !n.topic.startsWith("haus/") && ["Topic vereinheitlichen", () => uebersetze({von: n.topic, roh: n.wert}, async () => {})],
       !n.binaer && ["Nachricht senden", () => sende(n.topic, n.wert)],
-      ["Topic kopieren", () => kopiere(n.topic)], !n.binaer && ["Inhalt kopieren", () => kopiere(n.wert)]]) }
+      ["Topic kopieren", () => kopiere(n.topic)], !n.binaer && ["Inhalt kopieren", () => kopiere(n.wert)],
+      !n.binaer && !n.topic.startsWith("haus/") && ["Topic vereinheitlichen", () => uebersetze({von: n.topic, roh: n.wert}, async () => {})]]) }
     const mehr = h("button", {type: "button", class: "mehr", "aria-haspopup": "menu", "aria-label": `Menü zu ${n.topic}`, onclick: ev => { ev.stopPropagation(); const r = mehr.getBoundingClientRect(); auf(r.right - 260, r.bottom + 4) }}, "⋯")
     return h("div", {class: "strom-zeile", oncontextmenu: ev => { ev.preventDefault(); auf(ev.clientX, ev.clientY) }, onclick: ev => {
       // Mit der Maus wählt ein Klick nur aus, auf dem Touchscreen gibt es keinen Rechtsklick
