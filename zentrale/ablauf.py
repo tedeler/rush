@@ -11,6 +11,7 @@ from zentrale.ablage import DATEN, IMAGE, QUELLE, REPO, SERVER, VERSIONEN, WURZE
 from zentrale.alarme import Alarme
 from zentrale.benachrichtigung import Benachrichtiger
 from zentrale.laeufe import Laeufe
+from zentrale.meldung import Meldung
 from zentrale.motor import Motor, Protokoll
 from zentrale.mqtt import Beobachter
 from zentrale.pruefung import pruefe
@@ -23,20 +24,23 @@ ERSTER_COMMIT = "2026-12-26T12:00:00+0000"
 NEUSTART = 42
 
 
-class Meldung(Exception):
-    """Fehler mit verständlichem Text für die Oberfläche."""
-
-    def __init__(self, text, code=409, **mehr):
-        super().__init__(text)
-        self.code, self.mehr = code, mehr
-
-
 def ist_system(pfade):
     return any(p.startswith("zentrale/") or p == "requirements.txt" for p in pfade)
 
 
 def nur_skripte(pfade):
     return all(p.startswith("skripte/") for p in pfade)
+
+
+def _pruefe_namen(vorhanden, aenderungen):
+    """Ein Skript heißt überall nach seiner Datei, deshalb darf es sie in keinem zweiten Ordner geben."""
+    def skripte(pfade):
+        return [p for p in pfade if p.startswith("skripte/regeln/") and p.endswith(".py")]
+    neu = skripte(p for p, inhalt in aenderungen.items() if inhalt is not None)
+    for pfad in neu:
+        for anderer in {*skripte(vorhanden), *neu} - {pfad}:
+            if Path(anderer).name == Path(pfad).name and aenderungen.get(anderer, "") is not None:
+                raise Meldung(f"{Path(pfad).name} gibt es schon als {anderer.removeprefix('skripte/regeln/')}.", 400)
 
 
 class Zentrale:
@@ -198,8 +202,9 @@ class Zentrale:
         self.nummer = await self.repo.nummer(sha)
         self.melde(f"Version {self.nummer} ist live")
 
-    async def aendere(self, aenderungen, nachricht, stand=None, nur_pruefen=False):
-        """Prüft Änderungen {Pfad: Inhalt|None} und schaltet sie live. stand: {Pfad: Blob}, auf dem sie beruhen."""
+    async def aendere(self, aenderungen, nachricht, stand=None, nur_pruefen=False, umzug=None):
+        """Prüft Änderungen {Pfad: Inhalt|None} und schaltet sie live. stand: {Pfad: Blob}, auf dem sie beruhen.
+        umzug: {alter Pfad: neuer Pfad}"""
         async with self._exklusiv():
             main = await self.repo.kopf()
             if stand:
@@ -207,7 +212,8 @@ class Zentrale:
                 for pfad, blob in stand.items():
                     if jetzt.get(pfad) != blob:
                         raise Meldung(f"{Path(pfad).name} wurde inzwischen an anderer Stelle geändert.", konflikt=pfad)
-            sha = await self.repo.aendere(main, aenderungen, nachricht)
+                _pruefe_namen(jetzt, aenderungen)
+            sha = await self.repo.aendere(main, aenderungen, nachricht, umzug)
             if sha is None:
                 if not nur_pruefen:
                     return {"ok": True, "unveraendert": True, "version": self.nummer}

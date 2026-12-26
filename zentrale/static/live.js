@@ -1,5 +1,5 @@
 /** Live-Ansicht aller Nachrichten und der Baukasten, der aus ihnen Skripte macht. */
-import {h, setze, bild, marke, knopf, api, hinweis, mache, frage, feld, haken, uhr, mehrzahl, fertig} from "./basis.js"
+import {h, setze, bild, marke, knopf, api, hinweis, mache, frage, feld, haken, uhr, mehrzahl, fertig, skriptPfad} from "./basis.js"
 
 const SPEICHER = "baukasten", ZEILEN = 400
 const SCHALT = /^(on|off|true|false|an|aus|ein|open|closed|offen|zu|online|offline|yes|no|ja|nein)$/i
@@ -163,7 +163,7 @@ export async function live(e, s, {filter, kopf, status, hole, uebersetze, sende,
   const weg = () => { plan = leer(); merke(plan); setze(satz); baue() }
   const speichere = ev => mache(ev, async () => {
     const r = await erzeuge(), b = plan.blob || {}
-    const a = await api("speichern", {aenderungen: [{pfad: "skripte/regeln/" + r.datei, inhalt: r.skript, blob: b.skript ?? null}, {pfad: "skripte/tests/test_" + r.datei, inhalt: r.test, blob: b.test ?? null}]})
+    const a = await api("speichern", {aenderungen: [{pfad: skriptPfad(status(), r.datei), inhalt: r.skript, blob: b.skript ?? null}, {pfad: "skripte/tests/test_" + r.datei, inhalt: r.test, blob: b.test ?? null}]})
     if (!fertig(a, plan.titel + " gespeichert")) return
     localStorage.removeItem("entwurf:" + r.datei); weg(); await hole(); location.hash = "skripte"
   })
