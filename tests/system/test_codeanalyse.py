@@ -46,10 +46,11 @@ def test_benannte_parameter_und_module():
     assert "influx" in {n["name"] for n in codeanalyse.vervollstaendige(text, PFAD, stelle)["namen"]}
 
 
-async def test_eigener_prozess_kennt_die_fixtures():
+async def test_eigener_prozess_kennt_die_fixtures(tmp_path, monkeypatch):
     """Wie im Betrieb: Der Prozess startet bei Bedarf, übersteht seinen Abbruch und endet."""
     text, stelle = an("|", "async def test_a(broker):\n    broker.", "\n")
     gemeldet = []
+    monkeypatch.setattr(codehilfe, "DATEN", tmp_path)      # im Image ist der eigene Ordner nicht beschreibbar
     hilfe = codehilfe.Codehilfe(lambda text, stufe: gemeldet.append(text))
     try:
         for _ in range(2):
