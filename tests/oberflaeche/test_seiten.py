@@ -106,6 +106,24 @@ async def test_texte_aus_skripten_werden_nicht_als_html_gelesen(seite, rush):
     await expect(seite.get_by_text("<img src=x onerror=alert(1)>")).to_be_visible()
 
 
+async def test_doku_der_befehle(seite, rush):
+    await seite.get_by_role("navigation", name="Bereiche").get_by_role("link", name="Skripte").click()
+    await seite.get_by_role("link", name="Doku", exact=True).click()
+    await expect(seite).to_have_title("Doku für Skripte – RUSH")
+    await expect(seite.locator(".doku-schritt").first).to_contain_text("from haus.regel import Regel")
+    artikel = seite.locator("article:visible")
+    alle = await artikel.count()
+    await seite.get_by_label("Doku durchsuchen").fill("influxdb")
+    await expect(artikel).to_have_count(1)
+    await expect(artikel).to_contain_text("self.influx(")
+    await seite.get_by_label("Doku durchsuchen").fill("gibtesnicht")
+    await expect(seite.get_by_text("Dazu gibt es keinen Befehl.")).to_be_visible()
+    await seite.get_by_label("Doku durchsuchen").fill("")
+    await expect(artikel).to_have_count(alle)
+    await seite.get_by_role("navigation", name="Inhalt der Doku").get_by_role("link", name="gebuendelt").click()
+    await expect(seite.locator("#doku-gebuendelt")).to_be_in_viewport()
+
+
 async def test_skripte_in_ordnern(seite, rush):
     assert rush.speichere("flur.py", SKRIPT.format(titel="Flurlicht"))["ok"]
     await seite.get_by_role("navigation", name="Bereiche").get_by_role("link", name="Skripte").click()
