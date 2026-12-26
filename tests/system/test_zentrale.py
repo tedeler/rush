@@ -153,12 +153,16 @@ def test_benachrichtigung_einstellen(z):
     assert z.status()["benachrichtigung"]["kanaele"] == [] and z.status()["probleme"] == []
     signal = {"an": True, "url": "http://127.0.0.1:1", "absender": "+491701234567", "empfaenger": "+491711234567"}
     # Ohne geglückte Testnachricht wird nichts gespeichert
-    assert "kein Signal-Container" in z.api("einstellungen/benachrichtigung/signal", signal)["fehler"]
+    antwort = z.api("einstellungen/benachrichtigung/signal", signal)
+    assert "kein Signal-Container" in antwort["fehler"] and [s["ok"] for s in antwort["test"]["ablauf"]] == [True, True, False]
+    assert z.api("einstellungen")["zustellungen"]["signal"][0]["betreff"] == "RUSH: Testnachricht"
+    assert any(e["quelle"] == "benachrichtigung" and "Testnachricht" in e["text"] for e in z.api("protokoll"))
     assert z.api("einstellungen")["signal"]["url"] == "" and z.api("einstellungen/benachrichtigung/fax", {"an": True})["code"] == 404
     assert z.api("einstellungen/benachrichtigung/signal", {"an": False})["ok"]
-    assert z.api("einstellungen/benachrichtigung", {"behoben": False})["ok"]
+    assert z.api("einstellungen/benachrichtigung", {"behoben": False, "praefix": " [Haus]\n"})["ok"]
+    assert z.api("einstellungen/benachrichtigung", {"behoben": False, "praefix": "x" * 41})["code"] == 400
     e = z.api("einstellungen")
-    assert e["benachrichtigung"]["behoben"] is False and "passwort" not in e["email"]
+    assert e["benachrichtigung"]["behoben"] is False and e["benachrichtigung"]["praefix"] == "[Haus]" and "passwort" not in e["email"]
 
 
 def test_tabelle_behaelt_kommentare(z):

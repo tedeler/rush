@@ -10,11 +10,14 @@ from pathlib import Path
 from aiohttp import web
 from haus import influx
 from haus.tabellen import TabellenFehler
+from yarl import URL
 
 from zentrale import baukasten, hochladen, kanaele, laeufe, lage, mqtt, tabellen
 from zentrale.ablage import QUELLE, SERVER
 from zentrale.ablauf import Meldung, git_klartext
+from zentrale.benachrichtigung import mit_praefix
 from zentrale.repo import GitFehler
+from zentrale.verbindung import loese_auf
 from zentrale.waechter import rufe
 
 STATIC = Path(__file__).with_name("static")
@@ -451,6 +454,14 @@ async def abgleich_details(anfrage):
 
 # ---- Einstellungen ----
 
+async def _teste(z, schluessel, name, pruefung, *geheim):
+    """Bricht mit dem Ablauf ab, wenn die Verbindung nicht geht. Gespeichert wird also nur, was geprüft ist."""
+    test = await z.tests.laufe(schluessel, name, pruefung, *geheim)
+    if test["grund"]:
+        raise Meldung(test["grund"], 400, test=test)
+    return test
+
+
 def _influx_ohne_schluessel(i):
     return {**{k: v for k, v in i.items() if k != "token"}, "hat_token": bool(i["token"])}
 
@@ -465,7 +476,8 @@ async def einstellungen(anfrage):
         "influx_weitere": {n: _influx_ohne_schluessel(i) for n, i in e["influx_weitere"].items()},
         "neustart": e["neustart"], "update": e["update"], "benachrichtigung": e["benachrichtigung"],
         "email": {**{k: v for k, v in e["email"].items() if k != "passwort"}, "hat_passwort": bool(e["email"]["passwort"])},
-        "signal": e["signal"]})
+        "signal": e["signal"], "tests": anfrage.app[Z].tests.letzte,
+        "zustellungen": anfrage.app[Z].benachrichtiger.zustellungen})
 
 
 def _mqtt_eingabe(z, d):
@@ -491,13 +503,15 @@ def _mqtt_eingabe(z, d):
 async def setze_mqtt(anfrage):
     z, d = anfrage.app[Z], await _daten(anfrage, "host")
     neu = _mqtt_eingabe(z, d)
-    if neu["host"] and (fehler := await mqtt.teste(neu)):
-        raise Meldung(fehler, 400)
+    if neu["host"]:
+        test = await _teste(z, "mqtt", "MQTT-Broker", lambda schritt: mqtt.teste(neu, schritt), neu["passwort"])
+    else:
+        test = z.tests.vergiss("mqtt")
     z.einstellungen.daten["mqtt"] = neu
     z.einstellungen.sichern()
     await z.beobachter.starte()
     await z.starte_skripte()
-    return web.json_response({"ok": True})
+    return web.json_response({"ok": True, "test": test})
 
 
 @routen.post("/api/einstellungen/git/{server}")
@@ -519,12 +533,24 @@ async def setze_git(anfrage):
                           "Für deine Skripte bitte ein eigenes, privates Repository eintragen.", 400)
     # Ein gespeicherter Schlüssel geht nie an eine andere Adresse
     token = d.get("token") if d.get("token") is not None else (alt["token"] if url == alt["url"] else "")
-    if url:
+    token = str(token).strip()
+
+    async def pruefung(schritt):
+        await loese_auf(URL(url).host, URL(url).port, schritt)
         try:
-            await z.repo.git("ls-remote", "--heads", url, token=str(token).strip(), zeitlimit=20)
+            zweige = [z.split("refs/heads/")[-1] for z in (
+                await z.repo.git("ls-remote", "--heads", url, token=token, zeitlimit=20)).splitlines()]
         except GitFehler as fehler:
-            raise Meldung(git_klartext(str(fehler)), 400) from None
-    z.einstellungen["git"][kennung] = {"url": url, "token": str(token).strip() if url else ""}
+            schritt(f"Git meldet: {' '.join(str(fehler).split())[:500]}", False)
+            return git_klartext(str(fehler))
+        schritt(f"{'Mit' if token else 'Ohne'} Schlüssel gelesen: " + (
+            f"Zweige {', '.join(zweige[:5])}" if zweige else "das Repository ist noch leer"))
+        schritt("Ob der Schlüssel dort auch schreiben darf, zeigt der Abgleich, der jetzt beginnt")
+    if url:
+        test = await _teste(z, f"git/{kennung}", SERVER[kennung], pruefung, token)
+    else:
+        test = z.tests.vergiss(f"git/{kennung}")
+    z.einstellungen["git"][kennung] = {"url": url, "token": token if url else ""}
     z.einstellungen.sichern()
     z.server.pop(kennung, None)
     try:
@@ -532,7 +558,7 @@ async def setze_git(anfrage):
     except GitFehler:
         pass
     z.stosse_abgleich_an()
-    return web.json_response({"ok": True})
+    return web.json_response({"ok": True, "test": test})
 
 
 @routen.post("/api/einstellungen/neustart")
@@ -545,14 +571,20 @@ async def setze_neustart(anfrage):
         raise Meldung("Bitte den Namen des Broker-Containers eintragen.", 400)
     if neu["url"] and not re.fullmatch(r"https?://[^\s/@]+(/[^\s@]*)?", neu["url"]):
         raise Meldung("Die Adresse hat die Form http://name:5001", 400)
+    test = None
     if neu["an"]:
         if not neu["url"]:
             raise Meldung("Bitte die Adresse des Helfers eintragen.", 400)
-        if fehler := await rufe(neu):
-            raise Meldung(fehler, 400)
+
+        async def pruefung(schritt):
+            await loese_auf(URL(neu["url"]).host, URL(neu["url"]).port, schritt)
+            if fehler := await rufe(neu):
+                return fehler
+            schritt("Der Helfer antwortet, nimmt den Schlüssel an und findet seinen Container. Neu gestartet wurde nichts")
+        test = await _teste(z, "neustart", "Neustart des Brokers", pruefung, neu["schluessel"])
     z.einstellungen.daten["neustart"] = neu
     z.einstellungen.sichern()
-    return web.json_response({"ok": True})
+    return web.json_response({"ok": True, "test": test})
 
 
 @routen.post("/api/einstellungen/influx")
@@ -570,7 +602,7 @@ async def setze_influx(anfrage):
     # Ein gespeicherter Schlüssel geht nie an eine andere Adresse
     neu["token"] = str(d["token"]).strip() if d.get("token") else alt["token"] if neu["url"] == alt["url"] else ""
     if not neu["url"]:
-        neu = leer
+        neu, test = leer, z.tests.vergiss(f"influx/{name}")
     else:
         if not re.fullmatch(r"https?://[^\s/@?#]+(/[^\s@?#]*)?", neu["url"]):
             raise Meldung("Die Adresse hat die Form http://name:8086", 400)
@@ -578,8 +610,16 @@ async def setze_influx(anfrage):
             raise Meldung("Bitte Organisation, Bucket und Schlüssel eintragen.", 400)
         if not neu["token"].isascii():
             raise Meldung("Der Schlüssel enthält ungültige Zeichen.", 400)
-        if fehler := await asyncio.to_thread(influx.teste, neu):
-            raise Meldung(fehler, 400)
+
+        async def pruefung(schritt):
+            await loese_auf(URL(neu["url"]).host, URL(neu["url"]).port, schritt)
+            if fassung := await asyncio.to_thread(influx.fassung, neu["url"]):
+                schritt(f"InfluxDB {fassung} antwortet")
+            if fehler := await asyncio.to_thread(influx.teste, neu):
+                return fehler
+            schritt(f"Der Schlüssel darf in Organisation {neu['org']}, Bucket {neu['bucket']} schreiben. "
+                    "Geschrieben wurde beim Test nichts")
+        test = await _teste(z, f"influx/{name}", f"InfluxDB {name}".strip(), pruefung, neu["token"])
     if not name:
         z.einstellungen.daten["influx"] = neu
     elif neu["url"]:
@@ -588,13 +628,16 @@ async def setze_influx(anfrage):
         weitere.pop(name, None)
     z.einstellungen.sichern()
     await z.starte_skripte()
-    return web.json_response({"ok": True})
+    return web.json_response({"ok": True, "test": test})
 
 
 @routen.post("/api/einstellungen/benachrichtigung")
 async def setze_benachrichtigung(anfrage):
-    z, d = anfrage.app[Z], await _daten(anfrage, "behoben")
-    z.einstellungen["benachrichtigung"]["behoben"] = bool(d["behoben"])
+    z, d = anfrage.app[Z], await _daten(anfrage, "behoben", "praefix")
+    praefix = " ".join(str(d["praefix"]).split())
+    if len(praefix) > 40:
+        raise Meldung("Das Präfix hat höchstens 40 Zeichen.", 400)
+    z.einstellungen["benachrichtigung"].update(behoben=bool(d["behoben"]), praefix=praefix)
     z.einstellungen.sichern()
     return web.json_response({"ok": True})
 
@@ -611,19 +654,22 @@ async def setze_kanal(anfrage):
     else:
         try:
             neu = {"an": True, **kanal.pruefe(d, alt)}
-            hinweis = await kanal.sende(neu, "RUSH: Testnachricht", "Das hat geklappt. Ab jetzt meldet sich RUSH hier, wenn "
-                                        "etwas deine Aufmerksamkeit braucht.\n")
         except kanaele.KanalFehler as fehler:
             raise Meldung(str(fehler), 400) from None
-        if hinweis:
-            raise Meldung(hinweis, 400)
+        betreff = mit_praefix(z.einstellungen["benachrichtigung"]["praefix"], "Testnachricht")
+        zustellung = await z.benachrichtiger.stelle_zu(kennung, neu, betreff, "Das hat geklappt. Ab jetzt meldet sich RUSH "
+                                                       "hier, wenn etwas deine Aufmerksamkeit braucht.\n")
+        if zustellung["grund"]:
+            z.benachrichtiger.vergiss_fehler(kennung)      # es gelten weiter die bisherigen Einstellungen
+            raise Meldung(zustellung["grund"], 400, test=zustellung)
         # Der Browser nennt die Adresse, unter der RUSH erreichbar ist. Sie kommt als Link in die Nachrichten.
         if re.fullmatch(r"https?://[A-Za-z0-9.:\[\]-]+", herkunft := anfrage.headers.get("Origin", "")):
             z.einstellungen["benachrichtigung"]["adresse"] = herkunft
     z.einstellungen.daten[kennung] = neu
     z.einstellungen.sichern()
     z.benachrichtiger.vergiss_fehler(kennung)
-    return web.json_response({"ok": True})
+    z.melde(f"Benachrichtigung per {kanal.name} {'eingeschaltet' if d['an'] else 'ausgeschaltet'}")
+    return web.json_response({"ok": True, "test": zustellung if d["an"] else None})
 
 
 @routen.post("/api/einstellungen/update")
