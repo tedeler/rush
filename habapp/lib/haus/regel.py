@@ -2,17 +2,35 @@
 import datetime
 import json
 import logging
+import re
 
 import HABApp
 from HABApp.core.errors import ItemNotFoundException
+from HABApp.core.events import EventFilter
 from HABApp.mqtt.connection.messages import MessagesHandler
 from HABApp.mqtt.events import MqttValueUpdateEventFilter
 from HABApp.mqtt.items import MqttItem
 
+from haus import influx
 from haus.wandeln import FeldFehlt, feld_lesen, zahl
 
 _original = MessagesHandler.msg_to_event
 _empfang = {"gespeichert": False}
+_muster = {}      # {Topic-Filter: passender regulärer Ausdruck}
+
+
+class MusterEvent:
+    """Eine neue Nachricht, deren Topic zu einem Filter mit + oder # passt."""
+
+    def __init__(self, topic, value):
+        self.topic, self.value = topic, value
+
+
+def _als_ausdruck(filter_):
+    teile = ["[^/]*" if t == "+" else re.escape(t) for t in filter_.removesuffix("/#").split("/")]
+    if filter_ == "#":
+        return re.compile(r"[^$].*", re.S)
+    return re.compile("/".join(teile) + ("(/.*)?" if filter_.endswith("/#") else ""), re.S)
 
 
 def _msg_to_event(self, topic, payload, retain):
@@ -22,6 +40,10 @@ def _msg_to_event(self, topic, payload, retain):
         _original(self, topic, payload, retain)
     finally:
         _empfang["gespeichert"] = False
+    if not retain:
+        for filter_, ausdruck in list(_muster.items()):
+            if ausdruck.fullmatch(topic):
+                self._event_bus.post_event(filter_, MusterEvent(topic, payload))
 
 
 MessagesHandler.msg_to_event = _msg_to_event
@@ -104,6 +126,11 @@ class Regel(HABApp.Rule):
     def bei(self, topic, funktion):
         """Ruft funktion(wert) bei jeder Nachricht auf."""
         self.listen_event(topic, lambda e: funktion(e.value), MqttValueUpdateEventFilter())
+
+    def bei_allen(self, filter_, funktion):
+        """Ruft funktion(topic, wert) bei jeder neuen Nachricht auf, deren Topic passt: 'tele/+/SENSOR', 'zigbee2mqtt/#'."""
+        _muster[filter_] = _als_ausdruck(filter_)
+        self.listen_event(filter_, lambda e: funktion(e.topic, e.value), EventFilter(MusterEvent))
 
     def bei_aenderung(self, topic, funktion):
         """Ruft funktion(wert) auf, wenn sich der Wert ändert. Der erste Wert nach dem Start zählt mit."""
@@ -188,6 +215,10 @@ class Regel(HABApp.Rule):
 
     def sende(self, topic, wert, behalten=False):
         self.mqtt.publish(topic, wert, retain=behalten)
+
+    def influx(self, messung, tags, felder):
+        """Schreibt Messwerte mit der jetzigen Uhrzeit nach InfluxDB: influx("Klima", {"raum": "bad"}, {"Temperatur": 21.5})"""
+        influx.schreibe(messung, tags, felder)
 
     def timer(self, sekunden, funktion):
         """Timer anlegen. Er läuft erst mit starte()."""

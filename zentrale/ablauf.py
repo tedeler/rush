@@ -225,7 +225,10 @@ class Zentrale:
                 try:
                     zustand = await self._hole_rush(jetzt and name is None)
                 except (GitFehler, Meldung) as fehler:
-                    zustand = {"zustand": "fehler", "text": git_klartext(str(fehler))}
+                    text = git_klartext(str(fehler))
+                    if "Zugangsschlüssel" in text:      # RUSH meldet sich dort nie an
+                        text = "Das Repository von RUSH ist nicht öffentlich lesbar"
+                    zustand = {"zustand": "fehler", "text": text}
                 if zustand["zustand"] != "ok" and zustand["text"] != self.quelle.get("text"):
                     self.melde(f"RUSH: {zustand['text']}", "WARNING")
                 self.quelle = zustand

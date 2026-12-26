@@ -35,6 +35,7 @@ class Motor:
         self.bereit = asyncio.Event()
         self.fehler = {}              # Skript → letzter Fehler
         self.geladen = {}             # Skript → Zeitpunkt
+        self.influx = {}              # letzter Stand der Übertragung nach InfluxDB
         self._letzter = None          # Skript, zu dem gerade ein Traceback durchläuft
         self._schloss = asyncio.Lock()
 
@@ -116,6 +117,7 @@ class Motor:
         self._setze("startet")
         self.fehler.clear()
         self.geladen.clear()
+        self.influx = {}
         mqtt = self.einstellungen["mqtt"]
         (DATEN / "log").mkdir(exist_ok=True)
         self.prozess = await asyncio.create_subprocess_exec(
@@ -127,7 +129,8 @@ class Motor:
                 "MQTT_HOST": mqtt["host"], "MQTT_PORT": str(mqtt["port"]), "MQTT_USER": mqtt["nutzer"],
                 "MQTT_PASS": mqtt["passwort"], "MQTT_TLS": str(bool(mqtt["tls"])).lower(),
                 "MQTT_UNGEPRUEFT": str(bool(mqtt["tls"] and mqtt["ungeprueft"])).lower(),
-                "NUR_LESEN": str(bool(mqtt["nur_lesen"])).lower()},
+                "NUR_LESEN": str(bool(mqtt["nur_lesen"])).lower(),
+                **{"INFLUX_" + k.upper(): v for k, v in self.einstellungen["influx"].items()}},
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
             limit=1 << 20)
         while True:
@@ -147,6 +150,9 @@ class Motor:
         except (ValueError, KeyError, TypeError):
             if zeile.strip() and not re.search(r"[|_]{2}|\x1b\[|^\s+[\d.]+$", zeile):   # ohne das Startlogo von HABApp
                 self.protokoll.dazu("INFO", "HABApp", zeile)
+            return
+        if quelle == "haus.influx.stand":
+            self.influx = json.loads(text)
             return
         if "does not exist (yet)! self.listen_event" in text:   # bei reinen MQTT-Topics normal
             return

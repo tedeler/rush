@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from aiohttp import web
+from haus import influx
 from haus.tabellen import TabellenFehler
 
 from zentrale import baukasten, mqtt, tabellen
@@ -184,6 +185,7 @@ async def status(anfrage):
                   "systemfehler": z.motor.fehler.get(SYSTEMREGEL)},
         "mqtt": {"eingerichtet": bool(m["host"]), "host": m["host"], "verbunden": z.beobachter.verbunden,
                  "fehler": z.beobachter.fehler, "topics": len(z.beobachter.topics), "nur_lesen": m["nur_lesen"]},
+        "influx": {"eingerichtet": bool(z.einstellungen["influx"]["url"]), **z.motor.influx},
         "wache": wache, "skripte": skripte, "uebersetzt": len(topics.get("werte") or []),
         "server": {k: {"name": n, "eingerichtet": bool(z.einstellungen["git"][k]["url"]),
                        **{x: y for x, y in z.server.get(k, {}).items() if x != "pruefung"}}
@@ -482,6 +484,7 @@ async def einstellungen(anfrage):
     return web.json_response({
         "mqtt": {**{k: v for k, v in e["mqtt"].items() if k != "passwort"}, "hat_passwort": bool(e["mqtt"]["passwort"])},
         "git": {k: {"url": g["url"], "hat_token": bool(g["token"])} for k, g in e["git"].items()},
+        "influx": {**{k: v for k, v in e["influx"].items() if k != "token"}, "hat_token": bool(e["influx"]["token"])},
         "neustart": e["neustart"], "update": e["update"]})
 
 
@@ -569,6 +572,31 @@ async def setze_neustart(anfrage):
             raise Meldung(fehler, 400)
     z.einstellungen.daten["neustart"] = neu
     z.einstellungen.sichern()
+    return web.json_response({"ok": True})
+
+
+@routen.post("/api/einstellungen/influx")
+async def setze_influx(anfrage):
+    z, d = anfrage.app[Z], await _daten(anfrage, "url", "org", "bucket")
+    alt = z.einstellungen["influx"]
+    neu = {k: str(d[k]).strip() for k in ("url", "org", "bucket")}
+    neu["url"] = neu["url"].rstrip("/")
+    # Ein gespeicherter Schlüssel geht nie an eine andere Adresse
+    neu["token"] = str(d["token"]).strip() if d.get("token") else alt["token"] if neu["url"] == alt["url"] else ""
+    if not neu["url"]:
+        neu = dict.fromkeys(alt, "")
+    else:
+        if not re.fullmatch(r"https?://[^\s/@?#]+(/[^\s@?#]*)?", neu["url"]):
+            raise Meldung("Die Adresse hat die Form http://name:8086", 400)
+        if not neu["org"] or not neu["bucket"] or not neu["token"]:
+            raise Meldung("Bitte Organisation, Bucket und Schlüssel eintragen.", 400)
+        if not neu["token"].isascii():
+            raise Meldung("Der Schlüssel enthält ungültige Zeichen.", 400)
+        if fehler := await asyncio.to_thread(influx.teste, neu):
+            raise Meldung(fehler, 400)
+    z.einstellungen.daten["influx"] = neu
+    z.einstellungen.sichern()
+    await z.motor.starte(z.motor.ordner)
     return web.json_response({"ok": True})
 
 

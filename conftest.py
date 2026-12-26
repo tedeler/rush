@@ -57,6 +57,14 @@ def skript(rule_testing):
 
 
 @pytest.fixture
+def influx(monkeypatch):
+    """Sammelt, was ein Skript nach InfluxDB schreibt: [(Messung, Tags, Felder)]"""
+    liste = []
+    monkeypatch.setattr("haus.influx.schreibe", lambda *werte: liste.append(werte))
+    return liste
+
+
+@pytest.fixture
 def ohne(monkeypatch):
     """Schaltet Befehle von Regel ab, damit ein Test nicht von der Uhrzeit abhängt: ohne("taeglich", "alle")"""
     def schalte_ab(*befehle):

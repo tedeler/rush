@@ -30,6 +30,17 @@ jobs:
           test "$(stat -c %u data/repo)" = 1000
           docker compose restart && docker compose up -d --wait --wait-timeout 90
           docker compose down
+      - name: Echte InfluxDB
+        run: |
+          docker run -d --name influx -e DOCKER_INFLUXDB_INIT_MODE=setup -e DOCKER_INFLUXDB_INIT_USERNAME=ci \
+            -e DOCKER_INFLUXDB_INIT_PASSWORD=ci-geheim -e DOCKER_INFLUXDB_INIT_ORG=ci -e DOCKER_INFLUXDB_INIT_BUCKET=roh \
+            -e DOCKER_INFLUXDB_INIT_ADMIN_TOKEN=ci-token influxdb:2.7
+          for i in $(seq 60); do docker exec influx influx bucket list -o ci -t ci-token >/dev/null 2>&1 && break; sleep 1; done
+          docker run --rm --network container:influx -v "$PWD/.github/influx_probe.py:/probe.py" -e PYTHONPATH=/app/habapp/lib \
+            ghcr.io/${{ github.repository }}:latest python /probe.py
+          docker exec influx influx query -o ci -t ci-token --raw 'from(bucket:"roh") |> range(start:-1h)' | tee werte.csv
+          grep -q "231.5,Spannung,SmartSteckdosen,test" werte.csv
+          docker rm -f influx
       - name: Autoupdate im Container
         run: |
           git clone -q --bare . quelle.git

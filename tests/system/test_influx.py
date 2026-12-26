@@ -1,0 +1,124 @@
+"""Schreiben nach InfluxDB: Format, Prüfung der Einstellungen, Ausfall und Wiederkehr."""
+import http.server
+import json
+import threading
+import time
+
+import pytest
+
+from haus import influx
+from haus.regel import Regel
+
+
+class Attrappe:
+    """Antwortet wie /api/v2/write von InfluxDB 2."""
+
+    def __init__(self):
+        self.zeilen, self.status, self.anfragen = [], None, []
+        aussen = self
+
+        class Antwort(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                text = self.rfile.read(int(self.headers["Content-Length"])).decode()
+                aussen.anfragen.append((self.path, self.headers["Authorization"]))
+                code, meldung = aussen.status or ((204, "") if text else (400, "writing requires points"))
+                if code == 204:
+                    aussen.zeilen += text.splitlines()
+                koerper = json.dumps({"code": "invalid", "message": meldung}).encode() if code != 204 else b""
+                self.send_response(code)
+                if code == 302:
+                    self.send_header("Location", "/anderswo")
+                self.send_header("Content-Length", str(len(koerper)))
+                self.end_headers()
+                self.wfile.write(koerper)
+
+            def log_message(self, *_):
+                pass
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Antwort)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.ziel = {"url": f"http://127.0.0.1:{self.server.server_port}", "org": "Zuhause", "bucket": "Roh daten",
+                     "token": "geheim"}
+
+
+@pytest.fixture
+def datenbank():
+    a = Attrappe()
+    yield a
+    a.server.shutdown()
+    a.server.server_close()
+
+
+def warte_bis(bedingung, sekunden=8):
+    ende = time.monotonic() + sekunden
+    while not bedingung():
+        assert time.monotonic() < ende, "Zeit abgelaufen"
+        time.sleep(0.02)
+
+
+def test_zeile():
+    assert influx.zeile("Smart Dosen", {"geraet": "küche, links=1", "leer": ""},
+                        {"a": 230, "b": 1.5, "c": True, "d": 'x"y', "e": None}, 1700000000000) == \
+        'Smart\\ Dosen,geraet=küche\\,\\ links\\=1 a=230.0,b=1.5,c=true,d="x\\"y" 1700000000000'
+    assert influx.zeile("m", {}, {"a": None, "b": float("nan")}, 1) is None
+
+
+def test_pruefung_schreibt_nichts(datenbank):
+    assert influx.teste(datenbank.ziel) is None
+    assert datenbank.zeilen == []
+    assert datenbank.anfragen == [("/api/v2/write?org=Zuhause&bucket=Roh+daten&precision=ms", "Token geheim")]
+
+
+@pytest.mark.parametrize("status,text", [((401, "unauthorized access"), "Schlüssel"), ((404, 'bucket "x" not found'), "Bucket"),
+                                         ((302, ""), "302"), ((500, "kaputt"), "500")])
+def test_pruefung_erklaert_fehler(datenbank, status, text):
+    datenbank.status = status
+    assert text in influx.teste(datenbank.ziel)
+    assert len(datenbank.anfragen) == 1       # folgt keiner Umleitung
+
+
+def test_nicht_erreichbar():
+    assert "nicht erreichbar" in influx.teste({"url": "http://127.0.0.1:9", "org": "a", "bucket": "b", "token": "c"})
+
+
+def test_ausfall_verliert_nichts(datenbank, monkeypatch):
+    monkeypatch.setattr(influx, "PAUSEN", [0.05])
+    s = influx.Schreiber(datenbank.ziel)
+    datenbank.status = (503, "")
+    s.dazu("m a=1.0 1")
+    s.dazu("m a=2.0 2")
+    warte_bis(lambda: s.fehler)
+    s.dazu("m a=3.0 3")
+    datenbank.status = None
+    warte_bis(lambda: len(datenbank.zeilen) == 3 and s.fehler is None)
+    assert datenbank.zeilen == ["m a=1.0 1", "m a=2.0 2", "m a=3.0 3"]
+    # Werte, die InfluxDB grundsätzlich ablehnt, halten die übrigen nicht auf
+    datenbank.status = (422, "field type conflict")
+    bisher = len(datenbank.anfragen)
+    s.dazu("m a=falsch 4")
+    warte_bis(lambda: not s.wartend and len(datenbank.anfragen) > bisher)
+    datenbank.status = None
+    s.dazu("m a=5.0 5")
+    warte_bis(lambda: datenbank.zeilen[-1] == "m a=5.0 5")
+
+
+def test_nur_zuhoeren_schreibt_nicht(datenbank, monkeypatch):
+    for k, v in datenbank.ziel.items():
+        monkeypatch.setenv("INFLUX_" + k.upper(), v)
+    monkeypatch.setenv("NUR_LESEN", "true")
+    monkeypatch.setattr(influx, "_schreiber", None)
+    influx.schreibe("m", {}, {"a": 1})
+    assert influx._schreiber is None
+
+
+async def test_bei_allen(broker):
+    gesehen = []
+
+    class R(Regel):
+        def start(self):
+            self.bei_allen("tele/+/SENSOR", lambda t, w: gesehen.append((t, w)))
+            self.bei_allen("zigbee/#", lambda t, w: gesehen.append((t, w)))
+    R()
+    for topic in ("tele/a/SENSOR", "tele/a/b/SENSOR", "tele/a/STATE", "zigbee", "zigbee/x/y", "zigbee2/x"):
+        await broker.empfange(topic, "5")
+    await broker.empfange("tele/alt/SENSOR", "5", gespeichert=True)
+    assert gesehen == [("tele/a/SENSOR", 5), ("zigbee", 5), ("zigbee/x/y", 5)]

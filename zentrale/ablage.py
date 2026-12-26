@@ -51,6 +51,7 @@ class Einstellungen:
                      "tls": umgebung.get("MQTT_TLS") == "true", "ungeprueft": False, "nur_lesen": False},
             "git": {"github": {"url": "", "token": ""}, "gitea": {"url": "", "token": ""}},
             "neustart": {"an": False, "url": "", "container": "mosquitto", "schluessel": secrets.token_hex(16)},
+            "influx": {"url": "", "org": "", "bucket": "", "token": ""},
             "update": {"an": True, "minuten": 5},
         }
         for name, wert in lies_json(self.DATEI).items():
