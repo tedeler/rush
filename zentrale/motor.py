@@ -61,8 +61,10 @@ class Motor:
         quelle = ordner / "skripte"
         for datei in quelle.glob("tabellen/*.yml"):
             _schreibe(LAUF / "tabellen" / datei.name, datei.read_text("utf-8"))
+        # Alle Skripte kommen in einen Ordner. Wo sie im Repository liegen, ist für HABApp egal: Wer eines verschiebt,
+        # ändert hier nichts, und seine Timer laufen weiter. Dass kein Name doppelt vorkommt, prüfen die Tests.
         aus = ausgeschaltet(quelle / "tabellen/ausgeschaltet.yml")
-        soll = {d.name: d.read_text("utf-8") for d in quelle.glob("regeln/*.py") if d.name not in aus}
+        soll = {d.name: d.read_text("utf-8") for d in quelle.glob("regeln/**/*.py") if d.name not in aus}
         # HABApp lädt eine Datei nur bei neuem Inhalt. Die Prüfsumme sorgt dafür, dass neue Tabellen ankommen.
         summe = hashlib.sha256()
         for datei in sorted((LAUF / "tabellen").iterdir()):

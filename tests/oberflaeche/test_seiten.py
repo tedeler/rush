@@ -67,6 +67,49 @@ async def test_texte_aus_skripten_werden_nicht_als_html_gelesen(seite, rush):
     await expect(seite.get_by_text("<img src=x onerror=alert(1)>")).to_be_visible()
 
 
+async def test_skripte_in_ordnern(seite, rush):
+    assert rush.speichere("flur.py", SKRIPT.format(titel="Flurlicht"))["ok"]
+    await seite.get_by_role("navigation", name="Bereiche").get_by_role("link", name="Skripte").click()
+    await seite.get_by_role("button", name="Neuer Ordner").click()
+    await seite.get_by_role("dialog").get_by_label("Name").fill("Licht")
+    await seite.get_by_role("button", name="Anlegen").click()
+    licht = seite.locator('[data-ordner="Licht"]')
+    await expect(licht).to_contain_text("leer", timeout=60000)
+
+    # mit der Maus hinein, per Dialog in einen neuen Ordner
+    await seite.locator("li", has=seite.get_by_text("Flurlicht", exact=True)).last.drag_to(licht)
+    await expect(licht.get_by_text("Flurlicht", exact=True)).to_be_visible(timeout=60000)
+    assert rush.api("datei?pfad=skripte/regeln/Licht/flur.py")["blob"]
+    await seite.get_by_role("button", name="Flurlicht in einen Ordner verschieben").click()
+    await seite.get_by_role("dialog").locator("select").select_option(label="Neuer Ordner …")
+    await seite.get_by_label("Name des neuen Ordners").fill("Küche")
+    await seite.get_by_role("button", name="Verschieben", exact=True).click()
+    kueche = seite.locator('[data-ordner="Küche"]')
+    await expect(kueche.get_by_text("Flurlicht", exact=True)).to_be_visible(timeout=60000)
+
+    # Ordner in Ordner, zugeklappt bleibt zugeklappt
+    await seite.get_by_role("button", name="Ordner Küche ändern").click()
+    await seite.get_by_label("Liegt in").select_option("Licht")
+    await seite.get_by_role("button", name="Speichern").click()
+    tief = licht.locator('[data-ordner="Licht/Küche"]')
+    await expect(tief.get_by_text("Flurlicht", exact=True)).to_be_visible(timeout=60000)
+    await tief.locator(".ordner-name").click()
+    await expect(tief.get_by_text("Flurlicht", exact=True)).to_have_count(0)
+    await seite.reload()
+    await expect(tief.locator(".ordner-name")).to_have_attribute("aria-expanded", "false")
+
+    # Bearbeiten und Speichern im Ordner
+    await tief.locator(".ordner-name").click()
+    await tief.get_by_role("link", name="Flurlicht").click()
+    await expect(seite.locator("main")).to_contain_text("Licht / Küche")
+    await seite.locator(".cm-content").first.click()
+    await seite.keyboard.press("Control+End")
+    await seite.keyboard.type("# neu")
+    await seite.get_by_role("button", name="Testen und live schalten").click()
+    await expect(seite.locator("main")).to_contain_text(re.compile(r"Alle \d+ Tests grün"), timeout=60000)
+    assert rush.api("datei?pfad=skripte/regeln/Licht/K%C3%BCche/flur.py")["inhalt"].endswith("# neu\n")
+
+
 async def test_credits_nennen_autor_und_projekt(seite):
     await seite.get_by_role("link", name="Credits").click()
     await expect(seite).to_have_title("Credits – RUSH")
