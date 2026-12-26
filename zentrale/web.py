@@ -15,7 +15,7 @@ from haus import datenpunkte as dp
 from haus import influx
 from haus import tabellen as haus
 from haus.tabellen import TabellenFehler
-from zentrale import baukasten, hochladen, kanaele, laeufe, lage, mqtt, ordner, tabellen, vorschlaege
+from zentrale import baukasten, hochladen, kanaele, laeufe, lage, laufzeit, mqtt, ordner, tabellen, vorschlaege
 from zentrale.ablage import QUELLE, SERVER
 from zentrale.ablauf import Meldung, git_klartext
 from zentrale.benachrichtigung import mit_praefix
@@ -194,6 +194,22 @@ async def laeufe_als_text(anfrage):
                  for g in v["gruppen"]]
         alle.sort(key=lambda lauf: -lauf["zeit"])
     return web.json_response({"text": laeufe.als_text(alle)})
+
+
+def _stunden(anfrage):
+    if (stunden := anfrage.query.get("stunden", "24")) not in map(str, laufzeit.STUNDEN):
+        raise Meldung("Diesen Zeitraum gibt es nicht.", 400)
+    return int(stunden)
+
+
+@routen.get("/api/laufzeit")
+async def zeige_laufzeit(anfrage):
+    return web.json_response(anfrage.app[Z].laufzeit.auswertung(_stunden(anfrage)))
+
+
+@routen.get("/api/laufzeit/skript")
+async def laufzeit_eines_skripts(anfrage):
+    return web.json_response(anfrage.app[Z].laufzeit.skript(anfrage.query.get("datei", ""), _stunden(anfrage)))
 
 
 @routen.post("/api/motor/neustart")

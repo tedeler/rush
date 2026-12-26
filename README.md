@@ -6,6 +6,8 @@ Python-Skripte für die Hausautomation über MQTT, mit Weboberfläche. Ersatz f�
 - **Befehle mit Bestätigung**: `self.befehl(...)` prüft, ob das Gerät reagiert hat, und versucht es sonst noch einmal.
 - **Ablaufprotokoll**: Wann welches Skript mit welchem Wert ausgelöst wurde und was es wohin gesendet hat, 30 Tage zurück.
 - **Szenen** speichern, wie mehrere Geräte stehen, und stellen es auf Knopfdruck, per MQTT oder aus einem Skript wieder her.
+- **Laufzeit**: Speicher, CPU, Nachrichten und Aufrufe über den letzten Tag, dazu je Skript alle Auslöser und Timer mit Anzahl,
+  Dauer und nächstem Lauf.
 - **Topics** ansehen und uneinheitliche Topics und Formate nach `haus/...` übersetzen (im Menü „⋯“).
 - **Live-Ansicht** aller Nachrichten. Das Kontextmenü einer Nachricht macht sie zum Auslöser, zur Bedingung oder zur Aktion,
   der Baukasten daneben setzt daraus ein Skript mit Test zusammen.
@@ -163,6 +165,6 @@ in Dockge einen bestimmten Stand festhält, schaltet zusätzlich das Autoupdate 
 
 Einige Ideen stammen aus [she – smart home engine](https://github.com/hobbyquaker/she) von Sebastian Raff
 ([hobbyquaker](https://github.com/hobbyquaker)), GPL-3.0: Befehle mit Bestätigung, gebündelte Meldungen, das Alter eines
-Werts, Senden nur bei Änderung, Zeitfenster mit Sonnenstand, Ordner für Skripte und Szenen, die sich als Topic speichern,
-prüfen und wiederherstellen lassen. Sie sind hier neu geschrieben, Code aus she ist nicht enthalten. Die Weboberfläche nennt
-alle Projekte unter „Credits“.
+Werts, Senden nur bei Änderung, Zeitfenster mit Sonnenstand, Ordner für Skripte, die Seite Laufzeit und Szenen, die sich als
+Topic speichern, prüfen und wiederherstellen lassen. Sie sind hier neu geschrieben, Code aus she ist nicht enthalten. Die
+Weboberfläche nennt alle Projekte unter „Credits“.

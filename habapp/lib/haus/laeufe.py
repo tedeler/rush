@@ -11,6 +11,8 @@ import time
 from collections import deque
 from pathlib import Path
 
+from haus import laufzeit
+
 EIGENE = Path(__file__).parent
 GRENZE = 500      # Zeichen je Wert
 _lauf = contextvars.ContextVar("lauf", default=None)
@@ -102,6 +104,8 @@ def _beginne(regel, anlass, topic=None, wert=None):
 
 def schritt(regel, art, **daten):
     """Was ein Skript tut. Gehört zum laufenden Aufruf."""
+    if art == "fehler":
+        laufzeit.fehler(regel)
     if isinstance(lauf := _lauf.get(), Still):
         lauf.schritt(art, daten)
         return
@@ -112,54 +116,62 @@ def _fehler(regel, fehler):
     schritt(regel, "fehler", text=f"{type(fehler).__name__}: {fehler}")
 
 
-def rufe(regel, anlass, funktion, *werte, topic=None, wert=None, still=False):
-    """Führt funktion(*werte) als neuen Aufruf aus. still: je Topic zusammenfassen, einzeln nur Fehler"""
+def rufe(regel, anlass, funktion, *werte, topic=None, wert=None, still=False, ausloeser=None):
+    """Führt funktion(*werte) als neuen Aufruf aus. still: je Topic zusammenfassen, einzeln nur Fehler
+
+    ausloeser: aus haus.laufzeit, dort zählen Anzahl und Dauer."""
     if anlass == "Start":
         with _schloss:
             _viele.pop(regel.datei, None)
     marke = _lauf.set(Still(regel, anlass, topic, wert) if still else _beginne(regel, anlass, topic, wert))
     try:
-        return funktion(*werte)
-    except Exception as fehler:
-        if still:
-            _lauf.set(_beginne(regel, anlass, topic, wert))
-        _fehler(regel, fehler)
-        raise
+        with laufzeit.messe(regel, ausloeser):
+            try:
+                return funktion(*werte)
+            except Exception as fehler:
+                if still:
+                    _lauf.set(_beginne(regel, anlass, topic, wert))
+                _fehler(regel, fehler)
+                raise
     finally:
         _lauf.reset(marke)
 
 
-def als_aufruf(regel, anlass, funktion):
+def als_aufruf(regel, anlass, funktion, ausloeser=None):
     """Macht aus einer Funktion ohne Werte eine, die bei jedem Ablauf der Uhr einen neuen Aufruf meldet."""
     if inspect.iscoroutinefunction(funktion):
         @functools.wraps(funktion)
         async def spaeter():
             marke = _lauf.set(_beginne(regel, anlass))
             try:
-                return await funktion()
-            except Exception as fehler:
-                _fehler(regel, fehler)
-                raise
+                with laufzeit.messe(regel, ausloeser):
+                    try:
+                        return await funktion()
+                    except Exception as fehler:
+                        _fehler(regel, fehler)
+                        raise
             finally:
                 _lauf.reset(marke)
         return spaeter
 
     def jetzt():
-        return rufe(regel, anlass, funktion)
+        return rufe(regel, anlass, funktion, ausloeser=ausloeser)
     return jetzt
 
 
 def fortsetzung(regel, funktion):
     """Nach einer Pause gehört alles weiter zum selben Aufruf."""
-    lauf = _lauf.get()
+    lauf, ausloeser = _lauf.get(), laufzeit.aktueller()
 
     def weiter():
         marke = _lauf.set(lauf)
         try:
-            return funktion()
-        except Exception as fehler:
-            _fehler(regel, fehler)
-            raise
+            with laufzeit.messe(regel, ausloeser, neu=False):
+                try:
+                    return funktion()
+                except Exception as fehler:
+                    _fehler(regel, fehler)
+                    raise
         finally:
             _lauf.reset(marke)
     return weiter

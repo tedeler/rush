@@ -7,6 +7,7 @@
   --gut:light-dark(#0b6b57,#5fd0b1);--schlecht:light-dark(#b3261e,#ff9d94);--schlecht-feld:light-dark(#fbe9e7,#3a1613);
   --achtung:light-dark(#8a5300,#f3bd63);--achtung-feld:light-dark(#fdf1dc,#33240a);
   --code-wort:light-dark(#0e5f86,#7cc7ea);--code-text:light-dark(#0b6b57,#79d3b8);--code-zahl:light-dark(#a13a14,#ffab8a);--code-name:light-dark(#6a3b8f,#cfa8ec);
+  --kurve1:light-dark(#1f7fae,#3f93c4);--kurve2:light-dark(#c8431a,#e06a3f);
   --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
@@ -128,6 +129,19 @@ pre{font-family:var(--mono);font-size:13px;line-height:1.55;overflow:auto;margin
 .tabelle{overflow-x:auto}.tabelle table{border-collapse:collapse;width:100%;font-size:15px}.tabelle th{text-align:left;font-weight:600;color:var(--leise);font-size:14px;padding:0 16px 8px 4px;white-space:nowrap}
 .tabelle td{border-top:1px solid var(--linie);padding:10px 16px 10px 4px;vertical-align:top;min-width:88px}.tabelle .zahl{text-align:right;font-variant-numeric:tabular-nums}.tabelle td.zahl{white-space:nowrap}
 details.klein{margin-top:6px}details.klein summary{cursor:pointer}
+/* Laufzeit */
+.karten-lz{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:16px}.karte-lz{border:1px solid var(--linie);border-radius:12px;padding:18px;display:flex;flex-direction:column;gap:4px}.karte-lz .diagramm{margin-top:auto;padding-top:12px}
+.karte-lz .wert{font-size:32px;font-weight:700;line-height:1.15}.legende{display:flex;gap:16px;margin-top:4px}.legende span{display:inline-flex;align-items:center;gap:6px}
+.skripte{--f:var(--kurve1)}.rush{--f:var(--kurve2)}.fehler{--f:var(--schlecht)}.farbe{display:inline-block;width:14px;height:3px;border-radius:2px;background:var(--f);vertical-align:middle}
+.achse{display:flex;justify-content:space-between;color:var(--leise);font-size:13px;font-variant-numeric:tabular-nums}
+.flaeche{position:relative;height:88px;margin:3px 0 5px;border:solid var(--linie);border-width:1px 0;touch-action:pan-y}.flaeche svg{display:block;width:100%;height:100%;overflow:visible}
+.flaeche path{fill:none;stroke:var(--f);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}.flaeche rect{fill:var(--f)}
+.flaeche .punkt{position:absolute;width:12px;height:12px;margin:-6px;border-radius:50%;background:var(--f);border:2px solid var(--grund)}.flaeche .strich{position:absolute;top:0;bottom:0;width:1px;background:var(--leise);pointer-events:none}
+.flaeche .info .farbe{margin-right:6px}
+.flaeche .info{position:absolute;bottom:calc(100% + 4px);z-index:5;background:var(--grund);border:1px solid var(--linie);border-radius:8px;padding:6px 10px;font-size:14px;white-space:nowrap;pointer-events:none;box-shadow:0 6px 20px #0003}.flaeche .info time{color:var(--leise);font-size:13px}
+.knopf[aria-pressed=true]{background:var(--feld2);border-color:var(--tinte)}.falsch{color:var(--schlecht)}
+.skript-lz{border-bottom:1px solid var(--linie)}.skript-lz>summary{cursor:pointer;padding:12px 4px;min-height:44px}.skript-lz>summary b{margin-right:12px}.skript-lz>summary .falsch{margin-left:12px;font-weight:600}.skript-lz>:not(summary){margin:4px 4px 16px}
+.skript-lz .art{display:inline-block;background:var(--feld2);border-radius:5px;padding:0 7px;margin-right:8px;font-size:13px;font-weight:600}.skript-lz .tabelle td:first-child{min-width:260px}
 
 /* Editor */
 .editor{border:1px solid var(--linie);border-radius:10px;overflow:hidden;background:var(--grund)}
