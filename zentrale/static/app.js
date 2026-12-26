@@ -6,6 +6,7 @@ import {flach, live, menue, oeffne} from "./live.js"
 import {szenen} from "./szenen.js"
 import {ordnerDialog, ordnerWahl, skriptBaum} from "./ordner.js"
 import {frageKi} from "./ki.js"
+import {verlauf} from "./verlauf.js"
 
 const app = document.getElementById("app")
 let status = null, getrennt = false, seite = null, verlassen = null
@@ -174,7 +175,7 @@ async function fuegeHinzu(gewaehlt) {
   const inhalt = [!dateien.length && h("p", {}, "Hier ist kein Skript dabei."),
     liste("Skripte", "regeln", x => [h("b", {}, x.titel || name(x)), h("span", {}, x.pfad.replace("skripte/regeln/", "") + (hatTest(x) ? "" : ", ohne eigenen Test"))]),
     liste("Tests", "tests", x => h("b", {class: "mono"}, name(x))), liste("Tabellen", "tabellen", x => h("b", {class: "mono"}, name(x))),
-    dateien.some(x => x.stand === "ersetzt") && h("p", {class: "hilfe"}, "Was ersetzt wird, bleibt unter Versionen erhalten."),
+    dateien.some(x => x.stand === "ersetzt") && h("p", {class: "hilfe"}, "Was ersetzt wird, bleibt unter Versionen erhalten, Tabellen im Änderungsverlauf unter Einstellungen."),
     uebergangen.length > 0 && h("details", {open: !dateien.length}, h("summary", {class: "klein"}, mehrzahl(uebergangen.length, "Datei", "Dateien") + " übergangen"), h("ul", {class: "klein"}, uebergangen.map(u => h("li", {}, `${u.name}: ${u.grund}`))))]
   const neu = dateien.filter(x => x.stand !== "gleich")
   if (!neu.length) return void dialog(dateien.length ? "Alles schon vorhanden" : "Nichts zu übernehmen", inhalt, {ja: "Schließen", nur: true, tun: () => true})
@@ -517,24 +518,14 @@ BAU.versionen = async (e, s) => {
       q.zustand === "ok" ? marke("gut", "Aktuell") : q.zustand === "verfuegbar" ? marke("achtung", "Update verfügbar") : marke("schlecht", q.zustand === "abgelehnt" ? "Abgelehnt" : "Fehler")))
     return [rush, gitServer(da)]
   })
-  const liste = h("div"), mehr = knopf("Ältere anzeigen", ev => mache(ev, () => lade(true))); let stand, n = 0
-  const zeile = v => {
-    const ort = h("div", {class: "diff", hidden: true})
-    const zeig = knopf("Änderungen", ev => mache(ev, async () => { if (ort.hidden && !ort.childElementCount) { const d = await api("versionen/" + v.sha); setze(ort, h("pre", {}, faerbe(d.unterschied), d.gekuerzt && "\n(gekürzt)")) } ort.hidden = !ort.hidden; zeig.setAttribute("aria-expanded", !ort.hidden) }))
-    return h("div", {class: "version"}, h("span", {class: "nr"}, v.nummer), h("div", {}, h("b", {}, v.betreff), h("div", {class: "leise klein"}, `${v.autor}, ${datum(v.zeit)}`)),
-      h("div", {class: "reihe"}, v.sha === status.sha ? marke("gut", "Live") : knopf("Wiederherstellen", () => frage(`Zurück zu Version ${v.nummer}?`, "Es entsteht eine neue Version mit genau diesem Inhalt. Nichts geht verloren, auch diese Aktion lässt sich rückgängig machen.", "Testen und wiederherstellen", async () => { fertig(await api(`versionen/${v.sha}/herstellen`, {}), "Wiederhergestellt"); await hole(); seite.neu?.() })), zeig), ort)
-  }
-  async function lade(weiter) { const v = await api("versionen?ab=" + (weiter ? n : 0)); if (seite !== s) return; if (!weiter) { setze(liste); n = 0 } n += v.length; liste.append(...v.map(zeile)); mehr.hidden = v.length < 30; stand = status.sha }
-  setze(e, kopf("Versionen", "Jede Änderung ist eine Version. Jede lässt sich wiederherstellen.", knopf("Jetzt abgleichen", ev => abgleiche(ev), {art: "haupt"})), server, h("section", {class: "abschnitt"}, h("h2", {}, "Verlauf"), liste, h("div", {style: "margin-top:16px"}, mehr)))
-  s.neu = () => { server.neu(); if (stand !== status.sha) lade().catch(() => {}) }
-  await lade()
+  const v = verlauf({
+    pfad: "versionen", stand: () => status.sha, aktuell: () => seite === s, danach: async () => { await hole(); seite.neu?.() },
+    kopf: x => h("span", {class: "nr"}, x.nummer), marke: x => x.live && marke("gut", "Live"),
+    frage: x => [`Zurück zu Version ${x.nummer}?`, "Es entsteht eine neue Version, in der RUSH und die Skripte wieder so sind wie damals. Szenen, Datenpunkte, Topics, Überwachung und die Schalter der Skripte bleiben, wie sie jetzt sind. Auch diese Aktion lässt sich rückgängig machen."]})
+  setze(e, kopf("Versionen", ["Jede Änderung an RUSH und den Skripten ist eine Version. Szenen, Topics und Überwachung stehen im ", h("a", {href: "#einstellungen/aenderungen"}, "Änderungsverlauf"), "."], knopf("Jetzt abgleichen", ev => abgleiche(ev), {art: "haupt"})), server, h("section", {class: "abschnitt"}, h("h2", {}, "Verlauf"), v.element))
+  s.neu = () => { server.neu(); v.neu() }
+  await v.lade()
 }
-const faerbe = t => t.split("\n").flatMap(z => {
-  if (z.startsWith("diff --git")) return h("span", {class: "datei"}, z.replace(/.* b\//, ""))
-  if (/^(index|---|\+\+\+|new file|deleted file|similarity|old mode|new mode)/.test(z)) return []
-  return h("span", {class: z[0] === "+" ? "plus" : z[0] === "-" ? "minus" : z.startsWith("@@") ? "ort" : ""}, z + "\n")
-})
-
 // ---------- Protokoll ----------
 BAU.protokoll = async (e, s, teil, suchtext = "") => {
   const system = teil === "system"

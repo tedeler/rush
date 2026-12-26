@@ -386,3 +386,25 @@ async def test_regel_zeigt_erst_ihre_treffer(seite, rush):
     await expect(seite.get_by_role("button", name="laeden q/([^/]+)")).to_be_visible(timeout=60000)
     d = rush.api("szenen")
     assert d["muster"][0]["setzen"] == r"q/\1/set" and d["muster"][0]["faktor"] == 100 and "bad" in [p["name"] for p in d["datenpunkte"]]
+
+
+async def test_gepflegtes_steht_nicht_unter_versionen(seite, rush):
+    dienst = {"name": "Probedienst", "tcp": "127.0.0.1:1"}
+    version = rush.status()["version"]
+    assert rush.api("tabellen/dienste", {"eintrag": dienst})["ok"]
+    assert rush.api("tabellen/dienste", {"eintrag": None, "alt": "Probedienst"})["ok"]
+    await seite.get_by_role("navigation", name="Bereiche").get_by_role("link", name="Versionen").click()
+    await expect(seite.locator(".version").first).to_contain_text(version)
+    await expect(seite.locator(".version").first).to_contain_text("Live")
+    await expect(seite.locator(".version", has_text="Probedienst")).to_have_count(0)
+
+    await seite.locator("main").get_by_role("link", name="Änderungsverlauf").click()
+    await expect(seite.locator(".version").first).to_contain_text("Probedienst gelöscht")
+    await expect(seite.locator(".version").first).to_contain_text("Aktuell")
+    dazu = seite.locator(".version", has_text="Probedienst hinzugefügt")
+    await dazu.get_by_role("button", name="Änderungen").click()
+    await expect(dazu.locator(".plus").first).to_be_visible()
+    await dazu.get_by_role("button", name="Wiederherstellen").click()
+    await seite.get_by_role("button", name="Testen und wiederherstellen").click()
+    await expect(seite.locator(".version").first).to_contain_text("Überwachung zurück auf den Stand", timeout=60000)
+    assert rush.api("tabellen")["dienste"] == [dienst] and rush.status()["version"] == version

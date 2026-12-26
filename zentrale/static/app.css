@@ -204,3 +204,5 @@ dialog form{padding:24px;display:grid;gap:18px}dialog .fuss{display:flex;flex-wr
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}.dreher{animation-duration:3s}}
 .ki-antwort{white-space:pre-line}
+.einst-verlauf .version{grid-template-columns:92px minmax(0,1fr) auto}
+@media(max-width:700px){.einst-verlauf .version{grid-template-columns:minmax(0,1fr)}.einst-verlauf .version>.reihe{grid-column:1}}

@@ -20,7 +20,7 @@ from zentrale.meldung import Meldung
 from zentrale.motor import Motor, Protokoll
 from zentrale.mqtt import Beobachter
 from zentrale.pruefung import pruefe
-from zentrale.repo import GitFehler, Repo
+from zentrale.repo import TABELLEN, GitFehler, Repo
 from zentrale.tabellen import DATENPUNKTE, DIENSTE
 from zentrale.ueberwachung import Ueberwachung
 from zentrale.verbindung import Verbindungstests
@@ -36,6 +36,10 @@ def ist_system(pfade):
 
 def nur_skripte(pfade):
     return all(p.startswith("skripte/") for p in pfade)
+
+
+def nur_tabellen(pfade):
+    return all(p.startswith(TABELLEN + "/") for p in pfade)
 
 
 def _pruefe_namen(vorhanden, aenderungen):
@@ -223,11 +227,11 @@ class Zentrale:
         self._lade_datenpunkte(ordner)
         await self.repo.setze_main(sha)
         self.nummer = await self.repo.nummer(sha)
-        self.melde(f"Version {self.nummer} ist live")
+        self.melde("Geänderte Tabellen sind live" if nur_tabellen(pfade) else f"Version {self.nummer} ist live")
 
     async def aendere(self, aenderungen, nachricht, stand=None, nur_pruefen=False, umzug=None):
         """Prüft Änderungen {Pfad: Inhalt|None} und schaltet sie live. stand: {Pfad: Blob}, auf dem sie beruhen.
-        umzug: {alter Pfad: neuer Pfad}"""
+        umzug: {alter Pfad: neuer Pfad}. In der Antwort fehlt version, wenn nur Tabellen betroffen sind."""
         async with self._exklusiv():
             main = await self.repo.kopf()
             if stand:
@@ -244,11 +248,13 @@ class Zentrale:
             ergebnis = await self._pruefe(sha, alles=False)
             if nur_pruefen or not ergebnis["ok"]:
                 return {"ok": ergebnis["ok"], "pruefung": ergebnis}
+            ohne_version = nur_tabellen(await self.repo.geaendert(main, sha))
             await self._aktiviere(sha)
             self.stosse_abgleich_an()
-            return {"ok": True, "pruefung": ergebnis, "version": self.nummer}
+            return {"ok": True, "pruefung": ergebnis, "version": None if ohne_version else self.nummer}
 
     async def stelle_her(self, alt):
+        """Zurück zu einer Version von RUSH und den Skripten. Szenen und andere Tabellen bleiben, wie sie sind."""
         async with self._exklusiv():
             main = await self.repo.kopf()
             if not await self.repo.ist_vorfahre(alt, main):
@@ -310,7 +316,7 @@ class Zentrale:
                     if await self._server_stand(kennung) != main:
                         self._schritt(f"Übertrage zu {SERVER[kennung]}")
                         await self.repo.schiebe(kennung, g["url"], g["token"], main)
-                        self.melde(f"Version {self.nummer} zu {SERVER[kennung]} übertragen")
+                        self.melde(f"Stand zu {SERVER[kennung]} übertragen")
                 except GitFehler as fehler:
                     self.server[kennung] = {"zustand": "fehler", "text": git_klartext(str(fehler), True),
                                             "zeit": time.time()}

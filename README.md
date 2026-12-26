@@ -16,7 +16,9 @@ Python-Skripte für die Hausautomation über MQTT, mit Weboberfläche. Ersatz f�
   der Platte und werden nachgetragen.
 - **Überwachung** von Geräten und Diensten, unabhängig von den Skripten. Störungen erscheinen auch in Home Assistant.
 - **Benachrichtigung** per E-Mail oder Signal, wenn etwas Aufmerksamkeit braucht.
-- **Versionen**: Jede Änderung ist ein Git-Commit und lässt sich wiederherstellen.
+- **Versionen**: Jede Änderung an RUSH und den Skripten ist ein Git-Commit und lässt sich wiederherstellen.
+- **Änderungsverlauf** für alles, was in der Oberfläche gepflegt wird (Szenen, Datenpunkte, Topics, Überwachung). Es liegt im
+  selben Repository unter `skripte/tabellen/`, zählt aber nicht als Version und lässt sich getrennt wiederherstellen.
 - **Autoupdate** für RUSH und eigene Skripte aus GitHub und Gitea, nur nach bestandenen Tests und mit automatischem
   Rückweg.
 

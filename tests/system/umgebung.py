@@ -85,12 +85,15 @@ class Umgebung:
             {"pfad": f"skripte/regeln/{name}", "inhalt": inhalt, "blob": blob}]})
 
     def schiebe(self, dateien, nachricht="Von Claude"):
-        """Änderung von außen, wie sie Claude über Gitea oder GitHub liefert."""
+        """Änderung von außen, wie sie Claude über Gitea oder GitHub liefert. Inhalt None löscht die Datei."""
         if not self.kopie.exists():
             warte_bis(lambda: self.git("for-each-ref", cwd=self.server))
             self.git("clone", "-q", self.server, self.kopie, cwd=self.server)
         self.git("pull", "-q", "--ff-only")
         for name, inhalt in dateien.items():
+            if inhalt is None:
+                (self.kopie / name).unlink()
+                continue
             (self.kopie / name).parent.mkdir(parents=True, exist_ok=True)
             (self.kopie / name).write_text(inhalt)
         self.git("add", "-A")

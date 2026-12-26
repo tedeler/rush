@@ -42,7 +42,8 @@ def test_skripte_speichern_pruefen_und_schalten(z):
 
     erste = z.api("versionen")[-1]
     assert z.api(f"versionen/{erste['sha']}/herstellen", {})["ok"]
-    assert z.status()["skripte"] == [] and z.status()["version"] == "0.04"
+    # Ein- und Ausschalten ist keine Version, deshalb folgt auf 0.02 die 0.03
+    assert z.status()["skripte"] == [] and z.status()["version"] == "0.03"
     warte_bis(lambda: z.server_stand() == z.status()["sha"])
 
 
@@ -79,7 +80,7 @@ def test_tabelle_behaelt_kommentare(z):
 
 
 def test_datenpunkte_und_szenen(z):
-    leer = z.api("versionen")[0]["sha"]
+    vorher = z.api("versionen")
     licht = {"name": "licht", "titel": "Licht", "lesen": "x/licht", "setzen": "x/licht/set", "typ": "schalter"}
     schloss = {"name": "tuer", "titel": "Tür", "lesen": "x/schloss", "setzen": "x/schloss/set", "typ": "schalter", "heikel": True}
     assert z.api("datenpunkte", {"eintraege": []})["code"] == 400
@@ -113,9 +114,36 @@ def test_datenpunkte_und_szenen(z):
     assert d["muster"] == [regel] and [p["geraeteart"] for p in d["datenpunkte"]] == ["licht", None, "rollladen"]
     assert z.api("tabellen/muster", {"eintrag": None, "alt": "laeden"})["ok"] and len(z.api("szenen")["datenpunkte"]) == 3
 
-    # Eine Version ohne diese Tabellen lässt auch im laufenden Betrieb keine Szene übrig
+    # Nichts davon ist eine Version, nur das Skript film.py
+    assert [v["nummer"] for v in z.api("versionen")] == ["0.02", vorher[0]["nummer"]] and z.status()["version"] == "0.02"
+
+    # Eine ältere Version von RUSH und den Skripten lässt Szenen und Datenpunkte stehen
+    stand = z.api("szenen")
+    assert z.api(f"versionen/{vorher[0]['sha']}/herstellen", {})["version"] == "0.03"
+    assert z.status()["skripte"] == [] and z.api("szenen") == stand
+
+    # Der Änderungsverlauf holt Gelöschtes zurück und lässt den Rest in Ruhe
+    assert z.api("tabellen/szenen", {"eintrag": None, "alt": "abend"})["version"] is None
+    assert z.api("tabellen/datenpunkte", {"eintrag": None, "alt": "licht"})["ok"]
+    liste = z.api("aenderungen")
+    assert [(e["betreff"], e["tabellen"], e["aktuell"]) for e in liste[:2]] == [
+        ("licht gelöscht", ["Datenpunkte"], True), ("Szene abend gelöscht", ["Szenen"], True)]
+    assert "abend" in z.api(f"aenderungen/{liste[1]['sha']}")["unterschied"]
+    szene_da = next(e["sha"] for e in liste if e["betreff"] == "Szene abend hinzugefügt")
+    antwort = z.api(f"aenderungen/{szene_da}/herstellen", {})
+    assert antwort["code"] == 400 and "Den Datenpunkt licht gibt es nicht" in antwort["fehler"]
+    punkte_da = next(e["sha"] for e in liste if e["betreff"] == "laeden gelöscht")
+    assert z.api(f"aenderungen/{punkte_da}/herstellen", {})["ok"] and z.api("szenen")["szenen"] == []
+    assert z.api(f"aenderungen/{szene_da}/herstellen", {}).get("version", "") is None
+    assert z.api("szenen") == stand and z.status()["version"] == "0.03"
+    assert z.api(f"aenderungen/{'0' * 40}/herstellen", {})["code"] == 404
+    assert z.api(f"aenderungen/{z.api('versionen')[0]['sha']}/herstellen", {})["code"] == 404
+
+    # Eine Tabelle, die es nicht mehr gibt, lässt auch im laufenden Betrieb keine Szene übrig
     warte_bis((z.daten / "lauf/tabellen/szenen.yml").exists)
-    assert z.api(f"versionen/{leer}/herstellen", {})["ok"]
+    warte_bis(lambda: z.server_stand() == z.status()["sha"])
+    z.schiebe({"skripte/tabellen/szenen.yml": None, "skripte/tabellen/datenpunkte.yml": None})
+    z.api("abgleich", {})
     assert z.api("szenen") == {"szenen": [], "datenpunkte": [], "muster": []}
     warte_bis(lambda: not (z.daten / "lauf/tabellen/szenen.yml").exists())
 

@@ -10,6 +10,10 @@ from pathlib import Path
 
 ASKPASS = Path(__file__).with_name("askpass.sh")
 NAME, MAIL = "RUSH", "rush@localhost"
+# Was in der Oberfläche gepflegt wird: Szenen, Datenpunkte, Topics, Überwachung und Schalter. Das ist keine Software,
+# zählt deshalb nicht als Version und bleibt beim Zurückgehen auf eine ältere stehen.
+TABELLEN = "skripte/tabellen"
+SOFTWARE = (".", f":(exclude){TABELLEN}")
 
 
 class GitFehler(RuntimeError):
@@ -64,9 +68,10 @@ class Repo:
         await self.git("update-ref", "refs/heads/main", sha)
 
     async def nummer(self, sha):
-        """Versionsnummer: 0.01 für den ersten Commit, jeder weitere zählt 0.01 hoch."""
+        """Versionsnummer: 0.01 für den ersten Commit, jeder weitere an RUSH oder den Skripten zählt 0.01 hoch."""
         if sha not in self._nummern:
-            self._nummern[sha] = f"{int(await self.git('rev-list', '--count', sha)) / 100:.2f}"
+            anzahl = await self.git("rev-list", "--count", "--full-history", sha, "--", *SOFTWARE)
+            self._nummern[sha] = f"{int(anzahl) / 100:.2f}"
         return self._nummern[sha]
 
     async def ist_vorfahre(self, alt, neu):
@@ -160,10 +165,13 @@ class Repo:
             return await self.git("rev-parse", "HEAD", cwd=ordner), []
 
     async def wie(self, basis, alt, nachricht):
-        """Neuer Commit auf basis mit exakt dem Inhalt eines alten Stands."""
-        if await self.git("rev-parse", f"{basis}^{{tree}}") == await self.git("rev-parse", f"{alt}^{{tree}}"):
-            return None
-        return await self.git("commit-tree", f"{alt}^{{tree}}", "-p", basis, "-m", nachricht)
+        """Neuer Commit auf basis mit RUSH und Skripten eines alten Stands. Die Tabellen bleiben die von basis."""
+        async with self.arbeitskopie(basis) as ordner:
+            await self.git("read-tree", "--reset", "-u", alt, cwd=ordner)
+            shutil.rmtree(ordner / TABELLEN, ignore_errors=True)
+            if await self.dateien(basis, TABELLEN):
+                await self.git("checkout", basis, "--", TABELLEN, cwd=ordner)
+            return await self._commit(ordner, nachricht)
 
     async def auspacken(self, sha, ziel):
         """Legt einen Stand als schreibgeschützt gedachten Ordner ab."""
@@ -177,21 +185,41 @@ class Repo:
         os.replace(neu, ziel)
         return ziel
 
-    async def verlauf(self, sha, anzahl=30, ab=0):
-        text = await self.git("log", f"--skip={ab}", f"-{anzahl}", "--format=%H%x1f%an%x1f%aI%x1f%s%x1f%P%x1e", sha)
+    async def _log(self, sha, anzahl, ab, *pfade):
+        text = await self.git("log", "--full-history", f"--skip={ab}", f"-{anzahl}",
+                              "--format=%H%x1f%an%x1f%aI%x1f%s%x1f%P%x1e", sha, "--", *pfade)
         liste = []
         for eintrag in filter(None, (e.strip("\n") for e in text.split("\x1e"))):
             kennung, autor, zeit, betreff, eltern = eintrag.split("\x1f")
             liste.append({"sha": kennung, "autor": autor, "zeit": zeit, "betreff": betreff,
                           "zusammengefuehrt": " " in eltern})
-        for e in liste:
-            e["nummer"] = await self.nummer(e["sha"])
         return liste
 
-    async def unterschied(self, sha):
+    async def verlauf(self, sha, anzahl=30, ab=0):
+        """Versionen von RUSH und den Skripten, die neueste zuerst"""
+        liste = await self._log(sha, anzahl, ab, *SOFTWARE)
+        for i, e in enumerate(liste):
+            e.update(nummer=await self.nummer(e["sha"]), live=ab + i == 0)
+        return liste
+
+    async def aenderungen(self, sha, anzahl=30, ab=0):
+        """Änderungen an den Tabellen. aktuell: Die betroffenen Tabellen sehen heute noch genauso aus."""
+        liste, jetzt = await self._log(sha, anzahl, ab, TABELLEN), await self.dateien(sha, TABELLEN)
+        for e in liste:
+            pfade, damals = await self.geaenderte_tabellen(e["sha"]), await self.dateien(e["sha"], TABELLEN)
+            e.update(tabellen=[Path(p).name for p in pfade], aktuell=all(damals.get(p) == jetzt.get(p) for p in pfade))
+        return liste
+
+    async def geaenderte_tabellen(self, sha):
+        return [p for p in await self.geaendert(await self._davor(sha), sha) if p.startswith(TABELLEN + "/") and p.endswith(".yml")]
+
+    async def _davor(self, sha):
         eltern = (await self.git("rev-list", "--parents", "-1", sha)).split()[1:]
-        basis = eltern[0] if eltern else await self.git("hash-object", "-t", "tree", "/dev/null")
-        return await self.git("diff", "--no-color", "--no-ext-diff", basis, sha)
+        return eltern[0] if eltern else await self.git("hash-object", "-t", "tree", "/dev/null")
+
+    async def unterschied(self, sha, tabellen=False):
+        return await self.git("diff", "--no-color", "--no-ext-diff", await self._davor(sha), sha, "--",
+                              *([TABELLEN] if tabellen else SOFTWARE))
 
     async def hole(self, name, url, token):
         """Holt main vom Server. None, wenn das Repository dort noch leer ist."""

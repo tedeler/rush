@@ -6,6 +6,7 @@ import re
 import secrets
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 
 from aiohttp import web
@@ -20,7 +21,7 @@ from zentrale.ablage import QUELLE, SERVER
 from zentrale.ablauf import Meldung, git_klartext
 from zentrale.benachrichtigung import mit_praefix
 from zentrale.platzhalter import NichtLesbar
-from zentrale.repo import GitFehler
+from zentrale.repo import TABELLEN, GitFehler
 from zentrale.verbindung import loese_auf
 from zentrale.waechter import rufe
 
@@ -546,10 +547,17 @@ async def tabelle_aendern(anfrage):
     name = alt if eintrag is None else eintrag.get(tabellen.SCHLUESSEL[liste])
     verb = "gelöscht" if eintrag is None else "geändert" if alt else "hinzugefügt"
     antwort = await z.aendere({pfad: text}, f"{'Szene ' if liste == 'szenen' else ''}{name} {verb}")
-    if liste == "szenen" and eintrag is None and antwort["ok"] and z.beobachter.verbunden and not z.einstellungen["mqtt"]["nur_lesen"]:
-        for ende in ("", "/vorher"):       # sonst behält der Broker den Zustand einer Szene, die es nicht mehr gibt
-            await z.beobachter.sende(f"haus/szene/{alt}{ende}", "", True)
+    if liste == "szenen" and eintrag is None and antwort["ok"]:
+        await _vergiss_szenen(z, [alt])
     return web.json_response(antwort)
+
+
+async def _vergiss_szenen(z, namen):
+    """Sonst behält der Broker den Zustand einer Szene, die es nicht mehr gibt."""
+    if z.beobachter.verbunden and not z.einstellungen["mqtt"]["nur_lesen"]:
+        for name in namen:
+            for ende in ("", "/vorher"):
+                await z.beobachter.sende(f"haus/szene/{name}{ende}", "", True)
 
 
 def _pruefe_tabelle(pfad, text):
@@ -701,6 +709,46 @@ async def version(anfrage):
 @routen.post("/api/versionen/{sha}/herstellen")
 async def herstellen(anfrage):
     return web.json_response(await anfrage.app[Z].stelle_her(_sha(anfrage)))
+
+
+# ---- Änderungsverlauf der Tabellen ----
+
+@routen.get("/api/aenderungen")
+async def aenderungen(anfrage):
+    ab = max(0, int(anfrage.query.get("ab", 0)))
+    liste = await anfrage.app[Z].repo.aenderungen("main", 30, ab)
+    return web.json_response([{**e, "tabellen": [tabellen.TITEL.get(n, n) for n in e["tabellen"]]} for e in liste])
+
+
+@routen.get("/api/aenderungen/{sha}")
+async def aenderung(anfrage):
+    text = await anfrage.app[Z].repo.unterschied(_sha(anfrage), tabellen=True)
+    return web.json_response({"unterschied": text[:400_000], "gekuerzt": len(text) > 400_000})
+
+
+@routen.post("/api/aenderungen/{sha}/herstellen")
+async def aenderung_herstellen(anfrage):
+    """Bringt nur die Tabellen auf den damaligen Stand, die diese Änderung betraf."""
+    z, sha = anfrage.app[Z], _sha(anfrage)
+    pfade = await z.repo.geaenderte_tabellen(sha) if await z.repo.ist_vorfahre(sha, "main") else []
+    if not pfade:
+        raise Meldung("Diese Änderung gibt es nicht.", 404)
+    jetzt = await z.repo.dateien("main", TABELLEN)
+    neu = {p: await z.repo.datei(sha, p) for p in pfade}
+    for pfad, text in neu.items():
+        if pfad in (tabellen.TOPICS, tabellen.DIENSTE) and text is not None:
+            _pruefe_tabelle(pfad, text)
+    weg = []
+    if neu.keys() & tabellen.LEER.keys():
+        szenen = (await _punkte_und_szenen(z, {p: neu[p] or tabellen.LEER[p] for p in neu.keys() & tabellen.LEER.keys()}))[1]
+        weg = [s["name"] for s in tabellen.lies(await z.repo.datei("main", tabellen.SZENEN)).get("szenen") or [] if s["name"] not in szenen]
+    zeit = datetime.fromisoformat(await z.repo.git("log", "-1", "--format=%aI", sha)).astimezone()
+    namen = ", ".join(tabellen.TITEL.get(n, n) for n in (Path(p).name for p in pfade))
+    antwort = await z.aendere(neu, f"{namen} zurück auf den Stand vom {zeit:%d.%m.%Y, %H:%M}",
+                              {p: jetzt.get(p) for p in pfade})
+    if antwort["ok"]:
+        await _vergiss_szenen(z, weg)
+    return web.json_response(antwort)
 
 
 # ---- Abgleich ----
