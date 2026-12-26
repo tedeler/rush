@@ -5,6 +5,7 @@ auf die Platte und beendet HABApp.
 """
 import faulthandler
 import functools
+import importlib
 import os
 import runpy
 import signal
@@ -30,4 +31,5 @@ if __name__ == "__main__":
     if os.environ.get("MQTT_UNGEPRUEFT") == "true":
         from HABApp.mqtt.connection import handler
         handler.TLSParameters = functools.partial(handler.TLSParameters, cert_reqs=ssl.CERT_NONE)
+    importlib.import_module("haus.regel")      # merkt sich Werte, die der Broker gleich nach dem Verbinden schickt, vor den Skripten
     runpy.run_module("HABApp", run_name="__main__", alter_sys=True)

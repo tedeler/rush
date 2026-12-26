@@ -1,4 +1,9 @@
 """Datenpunkte lesen und setzen, Szenen speichern, herstellen und wieder verlassen"""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 from ruamel.yaml import YAML
 
@@ -115,6 +120,30 @@ async def test_skript_liest_und_setzt(ordner, broker, caplog):
     assert broker.werte("cmnd/dose/POWER") == ["ON", "ON"] and "nicht bestätigt" not in caplog.text
     with pytest.raises(ValueError, match="gibt es nicht"):
         r.lies("weg")
+
+
+async def test_zwischenstand_ist_keine_bestaetigung(ordner, broker):
+    text = {"name": "modus", "lesen": "f/modus", "setzen": "f/modus/set", "typ": "text"}
+    schreibe(ordner, [{**DOSE, "an": "on", "aus": "off"}, text])
+    r = Regel()
+    for topic, punkt, alt, neu in (("stat/dose/POWER", "dose", "off", "on"), ("f/modus", "modus", "nacht", "tag")):
+        await broker.empfange(topic, alt)
+        vorher = r.lies(punkt)
+        r.setze(punkt, neu, zeit=5)
+        await broker.empfange(topic, f"set_{neu}")
+        assert r.lies(punkt) == vorher and r._befehle[f"punkt {punkt}"].wartet
+        await broker.empfange(topic, neu)
+        assert r.lies(punkt) != vorher and not r._befehle[f"punkt {punkt}"].wartet
+
+
+async def test_rollladen_bekommt_zeit_zum_fahren(ordner, broker, caplog):
+    schreibe(ordner, [{**ROLLO, "geraeteart": "rollladen"}])
+    r = Regel()
+    r.setze("rollo", 30)
+    await broker.warte(60)
+    await broker.empfange("s/status/cover:0", '{"current_pos":30}')
+    await broker.warte(300)
+    assert broker.werte("s/command/cover:0") == [ROLLO30] and "nicht bestätigt" not in caplog.text
 
 
 async def test_skript_merkt_geaenderte_datenpunkte(ordner, broker):
@@ -265,3 +294,16 @@ async def test_neue_szene_kennt_den_zustand_sofort(lade, broker):
     assert broker.werte("haus/szene/film") == ["OFF"]
     await schalte(broker, "ON")
     assert broker.werte("haus/szene/film/vorher") == ['{"lampe":"OFF","lampe_hell":200,"rollo":80}']
+
+
+def test_gespeicherte_werte_gehen_beim_start_nicht_verloren():
+    """Der Broker schickt sie gleich nach dem Verbinden, oft bevor HABApp das erste Skript lädt."""
+    code = ("import runpy, sys; echt = runpy.run_module\n"
+            "def lauf(name, **_):\n"
+            "    from HABApp.mqtt.connection.messages import MessagesHandler as m\n"
+            "    print(name, m.msg_to_event.__module__)\n"
+            "runpy.run_module = lauf; echt('haus.start', run_name='__main__')")
+    lib = Path(__file__).parents[2] / "habapp/lib"
+    aus = subprocess.run([sys.executable, "-c", code], env={"PATH": os.environ["PATH"], "PYTHONPATH": str(lib)},
+                         capture_output=True, text=True, timeout=60)
+    assert aus.stdout.split() == ["HABApp", "haus.regel"], aus.stderr

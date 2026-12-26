@@ -123,7 +123,7 @@ pre{font-family:var(--mono);font-size:13px;line-height:1.55;overflow:auto;margin
 
 /* Szenen */
 .szene{display:grid;gap:28px;max-width:900px}.szenen-wahl{margin-top:12px}.szenen-wert{flex:0 1 150px}.szenen-wert:has(>[hidden]){display:none}
-.vorschlag-kopf{margin-bottom:12px}.vorschlag-kopf>input{flex:1 1 220px;width:auto}
+.vorschlag-kopf{margin-bottom:12px}.vorschlag-kopf>input{flex:1 1 220px;width:auto}.vorschlag-kopf>select{flex:0 1 190px;width:auto}.szenen-gruppen{margin-bottom:12px}
 
 /* Statistik */
 .tabelle{overflow-x:auto}.tabelle table{border-collapse:collapse;width:100%;font-size:15px}.tabelle th{text-align:left;font-weight:600;color:var(--leise);font-size:14px;padding:0 16px 8px 4px;white-space:nowrap}

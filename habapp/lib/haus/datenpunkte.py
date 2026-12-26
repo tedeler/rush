@@ -11,12 +11,30 @@ from haus.wandeln import FeldFehlt, feld_lesen, schalter, text, zahl
 HEIKEL = re.compile(r"(?<![a-zäöüß])(lock|nuki|tor|hoftor|gartentor|gate|herd|ofen|gas|gasventil|scharf|unscharf)(?![a-zäöüß])"
                     r"|schloss(?!en)|schloß|alarm|siren|garage|keymatic|verriegel|öffner|oeffner")
 
+GERAETEARTEN = ("rollladen", "licht", "andere")
+# Nur ein Anhaltspunkt aus den Namen. Was in der Tabelle steht, geht vor.
+ERKENNE = (("rollladen", re.compile(r"rolll?[aä]den|rolll?aeden|rollo|jalousie|raffstore|(?<![a-z])(rol|cover|shutter|blinds?)(?![a-z])")),
+           ("licht", re.compile(r"licht(?!schranke|sensor)|lampe|leuchte|strahler|dimmer|(?<![a-z])(lights?|led|lamp|lmp)(?![a-z])")))
+
+UNTERWEGS = "set_"      # FHEM meldet set_on, solange der Befehl unterwegs ist, und erst danach on
+
 
 def ist_heikel(e):
     """Schlösser, Alarmanlagen und Ähnliches. Die Angabe in der Tabelle geht vor."""
     if "heikel" in e:
         return bool(e["heikel"])
     return bool(HEIKEL.search(" ".join(str(e.get(k, "")) for k in ("name", "titel", "lesen", "setzen")).lower()))
+
+
+def geraeteart(e, punkte):
+    """rollladen, licht oder None. So findet die Oberfläche „alle Rollläden“, auch solche ohne Angabe in der Tabelle."""
+    e = punkte.get(e.get("gehoert_zu"), e)      # die Helligkeit gehört zur Lampe
+    if "geraeteart" in e:
+        return None if e["geraeteart"] == "andere" else e["geraeteart"]
+    if "setzen" not in e or e["typ"] == "text" or ist_heikel(e):
+        return None
+    worte = " ".join(str(e.get(k, "")) for k in ("name", "titel", "lesen", "setzen")).lower().replace("_", " ")
+    return next((art for art, muster in ERKENNE if muster.search(worte)), None)
 
 
 def quellen(e):
@@ -42,7 +60,10 @@ def lies(e, topic, roh):
     for quelle, feld in quellen(e):
         if quelle == topic:
             try:
-                return deute(e, feld_lesen(roh, feld) if feld else roh)
+                wert = feld_lesen(roh, feld) if feld else roh
+                if "setzen" in e and isinstance(wert, str) and wert.startswith(UNTERWEGS):
+                    return None
+                return deute(e, wert)
             except (FeldFehlt, ValueError):
                 continue
     return None

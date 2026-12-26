@@ -337,3 +337,42 @@ async def test_vereinheitlichen_liegt_im_menue(seite):
         await expect(seite.get_by_role("tab", name=reiter, selected=True)).to_be_visible()
         await seite.get_by_role("link", name="Alle Topics").click()
         await expect(seite.get_by_role("heading", name="Topics", level=1)).to_be_visible()
+
+
+async def test_szene_aus_allen_rolllaeden(seite):
+    def punkt(name, wert, **mehr):
+        return {"name": name, "titel": name.title(), "lesen": name, "setzen": f"{name}/set", "typ": "zahl", "wert": wert, "heikel": False,
+                "geraeteart": "rollladen", **mehr}
+    daten = {"szenen": [], "muster": [], "datenpunkte": [punkt("nord", 30), punkt("west", None), punkt("sued", 80),
+                                                         punkt("tor", 0, heikel=True), punkt("pumpe", 1, geraeteart=None)]}
+    gesendet = []
+    await seite.route("**/api/szenen", lambda r: r.fulfill(json=daten))
+    await seite.route("**/api/tabellen/szenen", lambda r: gesendet.append(r.request.post_data_json) or r.fulfill(json={"ok": True}))
+    await seite.goto(seite.url.split("#")[0] + "#szenen/neu")
+    await seite.get_by_label("Name", exact=True).fill("Abend")
+    await seite.get_by_role("button", name="Alle Rollläden (3)").click()
+    await expect(seite.locator("body")).to_contain_text("2 Rollläden mit dem jetzigen Zustand übernommen. Noch kein Wert bekannt von West")
+    await expect(seite.get_by_label("Pumpe aufnehmen")).to_be_hidden()
+    await expect(seite.get_by_label("Tor aufnehmen")).not_to_be_checked()
+    await seite.get_by_label("Nord aufnehmen").uncheck()
+    await seite.get_by_label("Wert für Sued").fill("55")
+    await seite.get_by_role("button", name="Szene speichern").click()
+    await expect(seite).to_have_title("Szenen – RUSH")
+    assert gesendet[0]["eintrag"]["punkte"] == [{"punkt": "sued", "wert": 55}]
+
+
+async def test_regel_zeigt_erst_ihre_treffer(seite, rush):
+    treffer = {"eintrag": {"name": "bad", "titel": "Bad", "lesen": "q/bad", "setzen": "q/bad/set", "typ": "zahl"}, "wert": 3}
+    await seite.route("**/api/datenpunkte/muster/vorschau", lambda r: r.fulfill(json={"treffer": 1, "neu": [treffer]}))
+    await seite.goto(seite.url.split("#")[0] + "#szenen/datenpunkte")
+    await seite.get_by_role("button", name="Regel anlegen").click()
+    fenster = seite.get_by_role("dialog")
+    await fenster.get_by_label("Name der Regel").fill("laeden")
+    await fenster.get_by_label("Topic zum Lesen").fill("q/([^/]+)")
+    await fenster.get_by_label("Topic zum Setzen").fill(r"q/\1/set")
+    await fenster.get_by_role("button", name="Speichern und live schalten").click()
+    await expect(fenster.get_by_label("Bad bestätigen")).to_be_checked()
+    await fenster.get_by_role("button", name="Speichern und live schalten").click()
+    await expect(seite.get_by_role("button", name="laeden q/([^/]+)")).to_be_visible(timeout=60000)
+    d = rush.api("szenen")
+    assert d["muster"][0]["setzen"] == r"q/\1/set" and "bad" in [p["name"] for p in d["datenpunkte"]]

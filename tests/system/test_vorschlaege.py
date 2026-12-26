@@ -119,3 +119,71 @@ def test_uebersetzungen_und_set_topics():
     assert p["bad_heizung"] == {"name": "bad_heizung", "titel": "bad heizung", "lesen": "haus/bad/heizung",
                                 "setzen": "haus/bad/heizung/set", "typ": "zahl", "max": 30}
     assert p["g_x"]["typ"] == "zahl" and dp.nachricht(p["g_y"], "ON") == "true" and "g_z" not in p and "haus_b" not in p
+
+
+def art(topics, **mehr):
+    texte = {t: w if isinstance(w, str) else json.dumps(w) for t, w in topics.items()}
+    return {v["eintrag"]["name"]: v["geraeteart"] for v in finde(texte, {}, **mehr)}
+
+
+def test_geraeteart():
+    assert art(LAMPE) == {"stehlampe": "licht", "stehlampe_helligkeit": "licht"}
+    assert art({"shellies/a/roller/0/pos": "40", "shellies/b/light/0": "on", "shellies/c/relay/0": "on",
+                "g/status/cover:0": {"current_pos": 1}, "tele/dose/STATE": {"POWER": "ON"},
+                "tele/fenster/SENSOR": {"Shutter1": {"Position": 30}}, "device/status/A/1/LEVEL": {"v": 0.5}}) == {
+        "a_roller_0": "rollladen", "b_light_0": "licht", "c_relay_0": None, "g_cover_0": "rollladen", "dose": None,
+        "fenster_rollladen_1": "rollladen", "ccu_a_1_level": None}
+    p = punkte({"shellies/a/roller/0/pos": "40", "tele/fenster/SENSOR": {"Shutter1": {"Position": 30}}})
+    assert p["a_roller_0"]["setzen"] == "shellies/a/roller/0/command/pos"
+    assert p["fenster_rollladen_1"]["setzen"] == "cmnd/fenster/ShutterPosition1"
+    assert dp.lies(p["fenster_rollladen_1"], "stat/fenster/RESULT", {"Shutter1": {"Position": 70}}) == 70
+
+
+@pytest.mark.parametrize("e, erwartet", [
+    ({"titel": "Rolladen Küche"}, "rollladen"), ({"titel": "Rollläden"}, "rollladen"), ({"titel": "Deckenlampe"}, "licht"),
+    ({"titel": "Rollladen", "geraeteart": "andere"}, None), ({"titel": "X", "geraeteart": "licht"}, "licht"),
+    ({"titel": "Lichtschranke"}, None), ({"titel": "Garage Licht"}, None), ({"titel": "Pumpe"}, None)])
+def test_geraeteart_aus_dem_namen(e, erwartet):
+    assert dp.geraeteart({"name": "x", "lesen": "a", "setzen": "b", "typ": "zahl", **e}, {}) == erwartet
+
+
+REGEL = {"name": "laeden", "lesen": "^q/([^/]+)/(level)$", "setzen": r"q/\1/\2/set", "titel": r"Laden \1", "typ": "zahl", "min": 0,
+         "max": 1, "geraeteart": "rollladen"}
+
+
+def test_regel_trifft_mehrere_geraete():
+    topics = {"q/kueche/level": "0.5", "q/kueche/level/set": "1", "q/bad/level": "1", "q/bad/temp": "20", "xq/a/level": "1",
+              "q/garage/level": "0"}
+    p = punkte(topics, muster=[REGEL])
+    assert set(p) == {"laden_kueche", "laden_bad", "laden_garage"} and p["laden_bad"]["setzen"] == "q/bad/level/set"
+    assert p["laden_garage"]["heikel"] and "heikel" not in p["laden_bad"] and p["laden_bad"]["geraeteart"] == "rollladen"
+    assert set(punkte(topics, {"mein": {**p["laden_bad"], "name": "mein"}}, muster=[REGEL])) == {"laden_kueche", "laden_garage"}
+
+
+@pytest.mark.parametrize("falsch, meldung", [
+    ({"lesen": "q/("}, "reguläre Ausdruck"), ({"lesen": "q/.+"}, "runden Klammern"), ({"setzen": r"q/\3"}, "Gruppe 3"),
+    ({"setzen": "q/set"}, "denselben Befehl"), ({"lesen": "((a+)+)/(b)"}, "anhalten"), ({"heikel": False}, "einzeln"),
+    ({"setzen": r"victron/\1/set"}, "sendet RUSH nichts"), ({"setzen": r"q\d/\1"}, "Schrägstrich"), ({"geraeteart": "auto"}, "Geräteart"),
+    ({"titel": r"\2 \9"}, "Gruppe 9")])
+def test_falsche_regeln(falsch, meldung):
+    with pytest.raises(tabellen.TabellenFehler, match=meldung):
+        tabellen._pruefe_muster({**REGEL, **falsch}, "x")
+
+
+def test_state_mit_set_und_setlevel():
+    """So richtet man MQTT in FHEM oft ein. set_on heißt dort nur: Der Befehl ist unterwegs."""
+    p = punkte({"/bus/LMP_A/state": "set_on", "/bus/LMP_A/set": "on",
+                "/bus/ROL_B/state": "40", "/bus/ROL_B/set": "stop", "/bus/ROL_B/setLevel": "40",
+                "/bus/ROL_C/state": "40", "/bus/ROL_C/set": "up", "/bus/KONTAKT/state": "closed"})
+    assert set(p) == {"bus_lmp_a", "bus_rol_b"}       # bei C ist nicht zu sehen, wohin die Höhe gehört
+    lampe, rollladen = p["bus_lmp_a"], p["bus_rol_b"]
+    assert lampe["setzen"] == "/bus/LMP_A/set" and [dp.nachricht(lampe, w) for w in ("ON", "OFF")] == ["on", "off"]
+    assert [dp.lies(lampe, "/bus/LMP_A/state", w) for w in ("set_on", "set_off", "on", "off")] == [None, None, "ON", "OFF"]
+    assert rollladen["setzen"] == "/bus/ROL_B/setLevel" and dp.lies(rollladen, "/bus/ROL_B/state", "set_50") is None
+    assert [dp.geraeteart(e, p) for e in (lampe, rollladen)] == ["licht", "rollladen"]
+
+
+def test_regel_fuer_state_und_setlevel():
+    regel = {"name": "laeden", "lesen": "/bus/(ROL_[^/]+)/state", "setzen": r"/bus/\1/setLevel", "typ": "zahl"}
+    p = punkte({"/bus/ROL_C/state": "40", "/bus/LMP_A/state": "on"}, muster=[regel])
+    assert p["rol_c"]["setzen"] == "/bus/ROL_C/setLevel" and len(p) == 1

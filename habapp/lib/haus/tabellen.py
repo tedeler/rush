@@ -11,8 +11,12 @@ from haus.wandeln import TYPEN, feld_lesen
 
 ORDNER = Path(os.environ.get("HAUS_TABELLEN") or Path(__file__).resolve().parents[3] / "skripte/tabellen")
 PREFIX = "haus/"
+SCHACHTEL = re.compile(r"\((?:[^()\\]|\\.)*(?<!\\)[+*](?:[^()\\]|\\.)*\)[+*{]")      # (a+)+ rechnet an manchen Topics ewig
+VERWEIS = re.compile(r"\\(?:(\d+)|g<(\w+)>)")
 KENNUNG = re.compile(r"[a-z][a-z0-9_]{0,60}")
 NUR_LESEN = ("victron/",)       # Bridges, über die RUSH nie etwas setzt
+MUSTERFELDER = {"titel", "feld", "vorlage", "an", "aus", "meldet_an", "meldet_aus", "einheit", "min", "max", "toleranz", "heikel",
+                "geraeteart"}
 EIGENE = ("haus/szene/", "haus/ueberwachung/")       # veröffentlicht RUSH selbst
 
 
@@ -175,6 +179,8 @@ def _pruefe_datenpunkt(e, wo):
             raise TabellenFehler(f"{wo}: {feld} ist ein einzelner Wert und gehört zu einem Schalter")
     if not isinstance(e.get("heikel", False), bool):
         raise TabellenFehler(f"{wo}: heikel ist true oder false")
+    if "geraeteart" in e and e["geraeteart"] not in dp.GERAETEARTEN:
+        raise TabellenFehler(f"{wo}: Geräteart '{e['geraeteart']}' gibt es nicht ({', '.join(dp.GERAETEARTEN)})")
     if "vorlage" in e and "{wert}" not in e["vorlage"]:
         raise TabellenFehler(f"{wo}: In der Vorlage steht {{wert}} an der Stelle des Werts")
     if "setzen" in e:
@@ -185,15 +191,53 @@ def _pruefe_datenpunkt(e, wo):
             raise TabellenFehler(f"{wo}: {e['setzen']} gehört RUSH selbst")
 
 
+def _pruefe_muster(m, wo):
+    """Eine Regel für mehrere Geräte. Sie schlägt Datenpunkte nur vor, bestätigt wird jeder einzeln."""
+    if not isinstance(m["lesen"], str) or not isinstance(m["setzen"], str):
+        raise TabellenFehler(f"{wo}: lesen und setzen sind Texte")
+    try:
+        ausdruck = re.compile(m["lesen"])
+    except re.error as fehler:
+        raise TabellenFehler(f"{wo}: Der reguläre Ausdruck stimmt nicht ({fehler})") from None
+    if SCHACHTEL.search(m["lesen"]):
+        raise TabellenFehler(f"{wo}: Eine Wiederholung in einer Wiederholung wie (a+)+ kann RUSH anhalten. Bitte einfacher schreiben")
+    if not ausdruck.groups:
+        raise TabellenFehler(f"{wo}: In lesen fehlt eine Gruppe in runden Klammern, zum Beispiel ([^/]+)")
+    for feld in ("setzen", "titel"):
+        if not isinstance(m.get(feld, ""), str) or "\\" in VERWEIS.sub("", m.get(feld, "")):
+            raise TabellenFehler(f"{wo}: In {feld} geht der umgekehrte Schrägstrich nur mit der Nummer einer Gruppe, zum Beispiel \\1")
+        for nummer, name in VERWEIS.findall(m.get(feld, "")):
+            if nummer and not 0 < int(nummer) <= ausdruck.groups or name and name not in ausdruck.groupindex:
+                raise TabellenFehler(f"{wo}: Die Gruppe {nummer or name} aus {feld} gibt es in lesen nicht")
+    if m["setzen"] and not VERWEIS.search(m["setzen"]):
+        raise TabellenFehler(f"{wo}: In setzen fehlt \\1, sonst bekämen alle Geräte denselben Befehl")
+    if m.get("heikel") is False:
+        raise TabellenFehler(f"{wo}: Als harmlos gilt ein Gerät nur einzeln, nicht über eine Regel")
+    _pruefe_datenpunkt({**{k: v for k, v in m.items() if k != "setzen"}, "lesen": "x"}, wo)
+    if m["setzen"].startswith((*NUR_LESEN, *EIGENE)):
+        raise TabellenFehler(f"{wo}: Auf {m['setzen'].split('/')[0]}/ sendet RUSH nichts")
+
+
+def muster(datei=ORDNER / "datenpunkte.yml"):
+    """Regeln, die ganze Gerätegruppen erkennen: {Name: Eintrag}"""
+    daten, alle = _lesen_falls_da(datei), {}
+    for m in _liste(daten, "muster"):
+        wo = f"muster → {m.get('name') if isinstance(m, dict) else m}"
+        _pruefe_felder(m, {"name", "lesen", "setzen", "typ"}, MUSTERFELDER, wo)
+        _pruefe_kennung(m["name"], alle, wo)
+        _pruefe_muster(m, wo)
+        alle[m["name"]] = m
+    return alle
+
+
 def datenpunkte(datei=ORDNER / "datenpunkte.yml"):
     """{Name: Eintrag}"""
     daten, punkte = _lesen_falls_da(datei), {}
-    _pruefe_felder(daten, set(), {"datenpunkte"}, "datenpunkte.yml")
+    _pruefe_felder(daten, set(), {"datenpunkte", "muster"}, "datenpunkte.yml")
+    muster(datei)
     for e in _liste(daten, "datenpunkte"):
         wo = f"datenpunkte → {e.get('name') if isinstance(e, dict) else e}"
-        _pruefe_felder(e, {"name", "lesen", "typ"}, {
-            "titel", "feld", "ersatz", "ersatz_feld", "setzen", "vorlage", "an", "aus", "meldet_an", "meldet_aus", "einheit",
-            "min", "max", "toleranz", "heikel", "gehoert_zu"}, wo)
+        _pruefe_felder(e, {"name", "lesen", "typ"}, MUSTERFELDER | {"ersatz", "ersatz_feld", "setzen", "gehoert_zu"}, wo)
         _pruefe_kennung(e["name"], punkte, wo)
         _pruefe_datenpunkt(e, wo)
         punkte[e["name"]] = e

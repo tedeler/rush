@@ -103,10 +103,20 @@ def test_datenpunkte_und_szenen(z):
     antwort = z.api("tabellen/szenen", {"eintrag": {**szene, "name": "film"}})
     assert antwort["code"] == 400 and "film.py" in antwort["fehler"]
 
+    regel = {"name": "laeden", "lesen": "q/([^/]+)/level", "setzen": r"q/\1/level/set", "typ": "zahl", "geraeteart": "rollladen"}
+    assert z.api("datenpunkte/muster/vorschau", {"eintrag": regel}) == {"treffer": 0, "neu": []}
+    assert z.api("datenpunkte/muster/vorschau", {"eintrag": {**regel, "lesen": "q/("}})["code"] == 400
+    laden = {"name": "laden", "lesen": "q/a/level", "setzen": "q/a/level/set", "typ": "zahl", "geraeteart": "rollladen"}
+    assert z.api("datenpunkte", {"muster": regel, "eintraege": [laden]})["ok"]
+    assert z.api("datenpunkte", {"muster": {**regel, "typ": "text"}, "alt": "weg", "eintraege": []})["code"] == 409
+    d = z.api("szenen")
+    assert d["muster"] == [regel] and [p["geraeteart"] for p in d["datenpunkte"]] == ["licht", None, "rollladen"]
+    assert z.api("tabellen/muster", {"eintrag": None, "alt": "laeden"})["ok"] and len(z.api("szenen")["datenpunkte"]) == 3
+
     # Eine Version ohne diese Tabellen lässt auch im laufenden Betrieb keine Szene übrig
     warte_bis((z.daten / "lauf/tabellen/szenen.yml").exists)
     assert z.api(f"versionen/{leer}/herstellen", {})["ok"]
-    assert z.api("szenen") == {"szenen": [], "datenpunkte": []}
+    assert z.api("szenen") == {"szenen": [], "datenpunkte": [], "muster": []}
     warte_bis(lambda: not (z.daten / "lauf/tabellen/szenen.yml").exists())
 
 
