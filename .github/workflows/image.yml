@@ -36,8 +36,8 @@ jobs:
           echo "# neue Version" >> zentrale/ablage.py
           git -c user.name=ci -c user.email=ci@localhost commit -qam "Neue Version" && git push -q origin main && cd ..
           sudo chown -R 1000:1000 quelle.git
-          docker run -d --name update -e RUSH_QUELLE=/quelle.git -v "$PWD/quelle.git:/quelle.git" ghcr.io/${{ github.repository }}:latest
-          for i in $(seq 90); do docker logs update 2>&1 | grep -q "Neue Version läuft" && break; sleep 2; done
+          docker run -d --name update -v update-daten:/data -e RUSH_QUELLE=/quelle.git -v "$PWD/quelle.git:/quelle.git" ghcr.io/${{ github.repository }}:latest
+          for i in $(seq 120); do docker logs update 2>&1 | grep -q "Neue Version läuft" && break; sleep 2; done
           docker logs update
           docker logs update 2>&1 | grep -q "Neue Version läuft"
           docker rm -f update
