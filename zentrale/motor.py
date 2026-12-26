@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import sys
 import time
 from collections import deque
@@ -13,6 +14,7 @@ from zentrale.ablage import DATEN, LAUF
 
 PAUSEN = (1, 2, 5, 10, 30, 60)
 SYSTEMREGEL = "00_system.py"
+PULS, HAENGT = 5, 60          # Abstand der Lebenszeichen, und nach so vielen Sekunden ohne gilt HABApp als hängend
 
 
 class Protokoll:
@@ -40,8 +42,9 @@ class Motor:
         self.fehler = {}              # Skript → letzter Fehler
         self.geladen = {}             # Skript → Zeitpunkt
         self.influx = {}              # {Ziel: letzter Stand der Übertragung nach InfluxDB}
-        self.dienste = {}             # {Name: letzte Prüfung}
-        self.geraete = {}             # {Name: Beginn der laufenden Frist}
+        self.still = {}               # {Teil von HABApp: so oft blieb sein Lebenszeichen zuletzt aus}
+        self._spur = None             # während eines Abbruchs: was HABApp gerade tat
+        self._haengt = None           # Grund für einen Abbruch
         self._letzter = None          # Skript, zu dem gerade ein Traceback durchläuft
         self._schloss = asyncio.Lock()
 
@@ -99,7 +102,7 @@ class Motor:
             try:   # HABApp wartet sonst auf laufende Prüfungen von Diensten, die nicht antworten
                 await asyncio.wait_for(self.prozess.wait(), 4)
             except TimeoutError:
-                self.prozess.kill()
+                self._toete()
                 await self.prozess.wait()
         self._setze("aus")
 
@@ -123,7 +126,7 @@ class Motor:
         self._setze("startet")
         self.fehler.clear()
         self.geladen.clear()
-        self.influx, self.dienste, self.geraete = {}, {}, {}
+        self.influx, self.still, self._spur, self._haengt = {}, {}, None, None
         mqtt = self.einstellungen["mqtt"]
         (DATEN / "log").mkdir(exist_ok=True)
         self.prozess = await asyncio.create_subprocess_exec(
@@ -140,28 +143,72 @@ class Motor:
                 **{"INFLUX_" + k.upper(): v for k, v in self.einstellungen["influx"].items()},
                 "INFLUX_WEITERE": json.dumps(self.einstellungen["influx_weitere"])},
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-            limit=1 << 20)
+            limit=1 << 20, start_new_session=True)
+        wache = asyncio.create_task(self._warte_auf_stillstand())
+        try:
+            while True:
+                try:
+                    zeile = await self.prozess.stdout.readline()
+                except ValueError:      # überlange Zeile
+                    continue
+                if not zeile:
+                    break
+                self._zeile(zeile.decode("utf-8", "replace").rstrip())
+            code = await self.prozess.wait()
+        finally:
+            wache.cancel()
+        self._toete()
+        return self._haengt or f"Code {code}"
+
+    async def _warte_auf_stillstand(self):
+        """Ein hängendes HABApp stürzt nicht ab. Bleibt ein Lebenszeichen zu lange aus, wird es beendet.
+
+        Gezählt wird statt auf die Uhr gesehen: War der ganze Rechner angehalten, ist HABApp nicht schuld."""
         while True:
-            try:
-                zeile = await self.prozess.stdout.readline()
-            except ValueError:      # überlange Zeile
+            await asyncio.sleep(PULS)
+            if not self.bereit.is_set():      # vorher gibt es noch keine Lebenszeichen
+                self.still.clear()
                 continue
-            if not zeile:
+            for teil in ("ablauf", "faeden"):
+                self.still[teil] = self.still.get(teil, 0) + 1
+            if max(self.still.values()) * PULS > HAENGT:
+                await self._brich_ab()
+                return
+
+    async def _brich_ab(self):
+        """Lässt sich zeigen, wo die Skripte stehen, und beendet HABApp."""
+        self._spur = []
+        self._signal(signal.SIGUSR1)
+        await asyncio.sleep(1)
+        stellen, self._spur = haenger(self._spur), None
+        self._haengt = f"reagiert seit {HAENGT} s nicht mehr" + (f", steht in {', '.join(stellen)}" if stellen else "")
+        self._signal(signal.SIGUSR2)          # rettet noch die Messwerte für InfluxDB, siehe haus/start.py
+        for _ in range(50):
+            if self.prozess.returncode is not None:
                 break
-            self._zeile(zeile.decode("utf-8", "replace").rstrip())
-        return f"Code {await self.prozess.wait()}"
+            await asyncio.sleep(0.1)
+        self._toete()
+
+    def _signal(self, zeichen):
+        try:
+            self.prozess.send_signal(zeichen)
+        except ProcessLookupError:            # gerade von selbst beendet
+            pass
+
+    def _toete(self):
+        """HABApp und alle Programme, die ein Skript gestartet hat. Sie hielten sonst die Ausgabe offen."""
+        try:
+            os.killpg(self.prozess.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
 
     def _meldung(self, art, daten):
         if art == "influx":
             self.influx = daten
-        elif art == "dienst":
-            self.dienste[daten["name"]] = daten
-        elif art == "geraet":
-            self.geraete[daten["name"]] = daten["zeit"]
+        elif art == "puls":
+            self.still[daten["teil"]] = 0
         elif art == "lauf":
             self.laeufe.dazu(daten)
-        elif art == "alarm":
-            self.alarme.setze(daten["pfad"], daten["gestoert"], daten["grund"])
         elif art == "viele":
             self.laeufe.dazu_viele(daten)
 
@@ -173,7 +220,9 @@ class Motor:
                 return
             stufe, quelle, text, zeit = e["stufe"], e["quelle"], e["text"], e["zeit"]
         except (ValueError, KeyError, TypeError):
-            if zeile.strip() and not re.search(r"[|_]{2}|\x1b\[|^\s+[\d.]+$", zeile):   # ohne das Startlogo von HABApp
+            if self._spur is not None and re.match(r'Thread 0x|Current thread|  File "|  \.\.\.|Stack \(|$', zeile):
+                self._spur.append(zeile)
+            elif zeile.strip() and not re.search(r"[|_]{2}|\x1b\[|^\s+[\d.]+$", zeile):   # ohne das Startlogo von HABApp
                 self.protokoll.dazu("INFO", "HABApp", zeile)
             return
         if "does not exist (yet)! self.listen_event" in text:   # bei reinen MQTT-Topics normal
@@ -193,6 +242,18 @@ class Motor:
                 self.fehler[self._letzter] = {"text": text, "zeit": zeit}
         else:
             self._letzter = None
+
+
+def haenger(spur):
+    """Stellen in eigenen Skripten, an denen die Fäden stehen. In der Spur steht je Faden der letzte Aufruf oben."""
+    stellen, gefunden = [], False
+    for zeile in spur:
+        if not zeile.startswith("  "):
+            gefunden = False
+        elif not gefunden and (fund := re.search(r'/regeln/(\S+\.py)", line (\d+)', zeile)) and fund[1] != SYSTEMREGEL:
+            stellen.append(f"{fund[1]} Zeile {fund[2]}")
+            gefunden = True
+    return list(dict.fromkeys(stellen))[:5]
 
 
 def ausgeschaltet(datei):

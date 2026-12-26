@@ -1,0 +1,162 @@
+"""Überwacht Geräte und Dienste aus den Tabellen.
+
+Läuft in der Zentrale statt in HABApp, damit ein hängendes oder abgestürztes Skript die Überwachung nicht mitreißt.
+"""
+import asyncio
+import time
+
+import aiohttp
+from HABApp.mqtt.mqtt_payload import get_msg_payload
+
+from haus import tabellen
+from zentrale.sensoren import Sensoren
+
+TAKT = 1
+ERSTE_PRUEFUNG = 5       # Sekunden nach dem Start
+
+
+async def pruefe(dienst, zeitlimit=10):
+    """Gibt None zurück, wenn der Dienst antwortet, sonst den Grund."""
+    try:
+        async with asyncio.timeout(zeitlimit):
+            if "tcp" in dienst:
+                host, _, port = dienst["tcp"].rpartition(":")
+                _, schreiber = await asyncio.open_connection(host, int(port))
+                schreiber.close()
+                return None
+            # Erreichbarkeit zählt, nicht das Zertifikat: Proxmox und Co. sind selbstsigniert
+            async with aiohttp.ClientSession() as sitzung, sitzung.get(dienst["http"], ssl=False) as antwort:
+                # 401/403 heißt: läuft, verlangt nur eine Anmeldung. Traefik meldet fehlende Router mit 404.
+                if antwort.status < 400 or antwort.status in (401, 403):
+                    return None
+                return f"HTTP {antwort.status}"
+    except TimeoutError:
+        return f"keine Antwort in {zeitlimit} s"
+    except Exception as fehler:          # auch eine unmögliche Adresse ist nur ein nicht erreichbarer Dienst
+        return f"{type(fehler).__name__}: {fehler}"
+
+
+class Ueberwachung:
+    def __init__(self, protokoll, einstellungen, beobachter, alarme, ordner, pruefer=pruefe, uhr=time.time):
+        """ordner: die Tabellen, die gerade live sind"""
+        self.protokoll, self.einstellungen, self.beobachter, self.alarme = protokoll, einstellungen, beobachter, alarme
+        self.ordner, self.uhr, self._pruefer = ordner, uhr, pruefer
+        self.geraete = {}        # {Name: Eintrag, Zustand seit zeit, Beginn der laufenden Frist}
+        self.dienste = {}        # {Name: Eintrag, Zustand seit zeit, letzte Prüfung}
+        self.sensoren = Sensoren(beobachter, einstellungen)
+        self._nach_topic, self._fassung, self._aufgabe, self._pruefungen = {}, {}, None, set()
+
+    async def starte(self):
+        self.beobachter.hoerer = self.nachricht
+        self._aufgabe = asyncio.create_task(self._laufe())
+
+    async def beende(self):
+        aufgaben = [a for a in (self._aufgabe, *self._pruefungen) if a]
+        for a in aufgaben:
+            a.cancel()
+        await asyncio.gather(*aufgaben, return_exceptions=True)
+
+    async def _laufe(self):
+        while True:
+            try:
+                await self.runde()
+            except Exception as fehler:      # die Schleife muss weiterlaufen
+                self.protokoll.dazu("ERROR", "ueberwachung", f"{type(fehler).__name__}: {fehler}")
+            await asyncio.sleep(TAKT)
+
+    async def runde(self):
+        await self._lies_tabellen()
+        jetzt = self.uhr()
+        if self.beobachter.verbunden:        # ohne Broker ist jedes Gerät stumm, das ist dann nicht sein Fehler
+            for name, g in self.geraete.items():
+                frist = g["eintrag"]["stumm_nach"]
+                if jetzt - self.frist_seit(name) > frist:
+                    self._setze(f"geraet/{name}", g, True, f"seit {frist} s kein Wert")
+        for name, d in self.dienste.items():
+            if not d["laeuft"] and jetzt >= d["naechste"]:
+                d.update(laeuft=True, naechste=jetzt + d["eintrag"].get("alle", 60))
+                aufgabe = asyncio.create_task(self._pruefe(name, d))
+                self._pruefungen.add(aufgabe)
+                aufgabe.add_done_callback(self._pruefungen.discard)
+        await self.sensoren.zeige({
+            **{f"geraet/{n}": (n.replace("/", " "), g["zustand"]) for n, g in self.geraete.items()},
+            **{f"dienst/{n}": (n, d["zustand"]) for n, d in self.dienste.items()}})
+
+    # ---- Tabellen ----
+
+    async def _lies_tabellen(self):
+        """Neu gelesen wird nur nach einer Änderung. Wer schon überwacht wurde, behält seinen Stand."""
+        for name, lies, uebernimm in (("topics.yml", tabellen.topics, self._uebernimm_werte),
+                                      ("dienste.yml", tabellen.dienste, self._uebernimm_dienste)):
+            datei = self.ordner / name
+            if not datei.exists():
+                continue
+            s = datei.stat()
+            fassung = s.st_mtime_ns, s.st_ino, s.st_size
+            if self._fassung.get(name) == fassung:
+                continue
+            self._fassung[name] = fassung    # auch bei einem Fehler, sonst käme er jede Sekunde
+            uebernimm(await asyncio.to_thread(lies, datei))
+
+    def _uebernimm_werte(self, daten):
+        alt, jetzt = self.geraete, self.uhr()
+        self.geraete, self._nach_topic = {}, {}
+        for e in daten[0]:
+            if "stumm_nach" not in e:
+                continue
+            name = e["nach"].removeprefix(tabellen.PREFIX)
+            g = alt.get(name)
+            if not g or g["eintrag"]["von"] != e["von"]:
+                g = {"zustand": "unbekannt", "zeit": None, "beginn": jetzt}
+            self.geraete[name] = g
+            g["eintrag"] = e
+            self._nach_topic.setdefault(e["von"], []).append(name)
+
+    def _uebernimm_dienste(self, liste):
+        alt, jetzt = self.dienste, self.uhr()
+        self.dienste = {}
+        for e in liste:
+            d = alt.get(e["name"])
+            if not d or any(d["eintrag"].get(k) != e.get(k) for k in ("http", "tcp")):
+                d = {"zustand": "unbekannt", "zeit": None, "fehler": 0, "grund": None, "geprueft": None, "laeuft": False}
+            d.update(eintrag=e, naechste=min(d.get("naechste", jetzt + ERSTE_PRUEFUNG), jetzt + e.get("alle", 60)))
+            self.dienste[e["name"]] = d
+
+    # ---- Prüfen ----
+
+    def frist_seit(self, name):
+        """Nach einem Verbindungsaufbau bekommt jedes Gerät erst wieder seine volle Zeit."""
+        g = self.geraete.get(name)
+        return g and max(g["beginn"], self.beobachter.verbunden_seit)
+
+    def nachricht(self, n):
+        """Bekommt jede Nachricht vom Broker. Nur ein brauchbarer Wert zählt."""
+        for name in self._nach_topic.get(n.topic.value, ()):
+            g = self.geraete[name]
+            try:
+                tabellen.wandle(g["eintrag"], get_msg_payload(n)[1])
+            except Exception:                # Unbrauchbares meldet schon die Vereinheitlichung
+                continue
+            g["beginn"] = self.uhr()
+            self._setze(f"geraet/{name}", g, False)
+
+    async def _pruefe(self, name, d):
+        try:
+            grund = await self._pruefer(d["eintrag"])
+        finally:
+            d["laeuft"] = False
+        if self.dienste.get(name) is not d:      # inzwischen gelöscht oder geändert
+            return
+        d.update(geprueft=self.uhr(), grund=grund, fehler=0 if grund is None else d["fehler"] + 1)
+        if grund is None or d["fehler"] >= d["eintrag"].get("fehlversuche", 3):
+            self._setze(f"dienst/{name}", d, grund is not None, grund or "")
+
+    def _setze(self, pfad, s, gestoert, grund=""):
+        alt, neu = s["zustand"], "gestört" if gestoert else "ok"
+        if neu == alt:
+            return
+        s.update(zustand=neu, zeit=self.uhr())
+        self.alarme.setze(pfad, gestoert, grund)
+        if gestoert or alt == "gestört":
+            self.protokoll.dazu("WARNING" if gestoert else "INFO", "ueberwachung",
+                                f"{pfad.partition('/')[2]}: {neu}" + (f" ({grund})" if grund else ""))

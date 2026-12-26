@@ -4,7 +4,9 @@ import os
 import re
 
 import pytest
+from ruamel.yaml import YAML
 
+from ausfall import wege
 from umgebung import SKRIPT, Umgebung
 
 playwright = pytest.importorskip("playwright.async_api")
@@ -93,6 +95,24 @@ async def test_tagesbericht_einstellen(seite, rush):
     await expect(seite.get_by_text("Gespeichert", exact=True)).to_be_visible()
     gespeichert = rush.api("einstellungen")["benachrichtigung"]
     assert gespeichert["bericht"] and gespeichert["bericht_um"] == "07:30"
+
+
+async def test_stack_fuer_den_ausfallwaechter(seite, rush):
+    await oeffne_einstellung(seite, "Wenn RUSH ausfällt")
+    await expect(seite.locator("main")).to_contain_text("Dafür zuerst E-Mail oder Signal einrichten.")
+
+    async def mit_email(route):
+        antwort = await route.fetch()
+        d = await antwort.json()
+        d["email"].update(an=True, host="smtp.example.org", nutzer="a@example.org", hat_passwort=True, absender="a@example.org",
+                          empfaenger=["b@example.org", "c@example.org"])
+        await route.fulfill(response=antwort, json=d)
+    await seite.route("**/api/einstellungen", mit_email)
+    await seite.reload()
+    umgebung = YAML(typ="safe").load(await seite.locator("main pre").inner_text())["services"]["rush-ausfall"]["environment"]
+    assert umgebung.pop("EMAIL_PASSWORT") == "HIER DAS PASSWORT EINTRAGEN" and umgebung["RUSH_URL"] == f"http://127.0.0.1:{rush.port}"
+    email = wege({**{k: str(v) for k, v in umgebung.items()}, "EMAIL_PASSWORT": "x"})["email"]
+    assert email["empfaenger"] == ["b@example.org", "c@example.org"]
 
 
 async def test_ungespeichertes_geht_nicht_unbemerkt_verloren(seite):

@@ -11,7 +11,7 @@ Python-Skripte für die Hausautomation über MQTT, mit Weboberfläche. Ersatz f�
 - **Statistik** über Topics, Formate und uneinheitliche Schreibweisen, auch zum Herunterladen oder als Text für einen KI-Agenten.
 - **InfluxDB 2**: Skripte schreiben Messwerte mit `self.influx(...)`, auch in mehrere Datenbanken (`ziel="neu"`). Fällt die Datenbank aus, warten die Werte auf
   der Platte und werden nachgetragen.
-- **Überwachung** von Geräten und Diensten, Störungen erscheinen auch in Home Assistant.
+- **Überwachung** von Geräten und Diensten, unabhängig von den Skripten. Störungen erscheinen auch in Home Assistant.
 - **Benachrichtigung** per E-Mail oder Signal, wenn etwas Aufmerksamkeit braucht.
 - **Versionen**: Jede Änderung ist ein Git-Commit und lässt sich wiederherstellen.
 - **Autoupdate** für RUSH und eigene Skripte aus GitHub und Gitea, nur nach bestandenen Tests und mit automatischem
@@ -52,6 +52,11 @@ auf gleichem Stand. Der Ablauf bei jedem Abgleich:
 
 ## Überwachung und Neustart des Brokers
 
+Geräte, Dienste und Topic-Gruppen überwacht RUSH in einem anderen Prozess als dem der Skripte. Reagieren die Skripte 60
+Sekunden lang nicht mehr, beendet RUSH sie, startet sie neu und meldet, in welchem Skript und welcher Zeile sie standen.
+Messwerte für InfluxDB, die noch im Speicher waren, kommen vorher auf die Platte. Ein einzelnes hängendes Skript, das die
+anderen nicht aufhält, fällt so nicht auf.
+
 Eine Topic-Gruppe wie `shelly/status/#` gilt als gestört, wenn darunter zu lange nichts ankommt. Auf Wunsch startet RUSH
 dann den Broker neu, ebenso wenn er eine Minute lang nicht erreichbar ist. Hilft das nicht, folgt der nächste Versuch
 nach 10 Minuten, dann nach 20, 40 und so weiter, höchstens alle 6 Stunden.
@@ -77,8 +82,17 @@ Protokoll unter „System“. „Übergeben“ heißt, dass der Postausgangsserv
 der Mailanbieter.
 
 Für Signal läuft zusätzlich ein Container mit
-[signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api) im selben Docker-Netz. Fällt RUSH selbst aus, kann es
-nichts mehr melden. Das zeigt nur der Sensor „HABApp läuft“ in Home Assistant.
+[signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api) im selben Docker-Netz.
+
+### Wenn RUSH selbst ausfällt
+
+Dann kann es nichts mehr melden. Das übernimmt ein zweiter, kleiner Container (`ausfall.py`, gleiches Image): Er fragt RUSH
+alle 30 Sekunden und schreibt eine Mail oder Signal-Nachricht, wenn fünf Minuten lang keine Antwort kommt, und noch eine, wenn
+RUSH wieder da ist. Den fertigen Stack zeigen die Einstellungen unter „Wenn RUSH ausfällt“, nur das Mailpasswort fehlt darin.
+
+Er gehört auf einen anderen Docker-Host. Auf demselben bemerkt er einen Ausfall des ganzen Hosts nicht. Fallen Strom,
+Internet oder der Mailanbieter aus, kommt nichts an. In Home Assistant wird außerdem der Sensor „HABApp läuft“ nach drei
+Minuten „nicht verfügbar“, wenn die Skripte stehen.
 
 ## Versionsnummer
 
@@ -103,6 +117,7 @@ starten. Im Protokoll steht dann ein neuer Einrichtungscode.
 | `habapp/` | Konfiguration und gemeinsamer Code der Skripte |
 | `tests/` | Tests für Tabellen, System und Vorlagen |
 | `neustart.py` | Helfer, der auf einem anderen Host den Broker neu startet |
+| `ausfall.py` | Wächter, der auf einem anderen Host meldet, wenn RUSH ausfällt |
 | `start.py` | startet alles und holt bei Problemen die vorige Version zurück |
 
 ## Entwickeln

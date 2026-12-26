@@ -1,10 +1,9 @@
-"""Startet Vereinheitlichung und Überwachung mit den Tabellen aus skripte/tabellen."""
+"""Startet die Vereinheitlichung mit den Tabellen aus skripte/tabellen und zeigt RUSH, dass HABApp noch reagiert."""
 from haus import tabellen
-from haus.ueberwachung import DienstWaechter, GeraeteWaechter, Lebenszeichen
+from haus.ueberwachung import Lebenszeichen, Puls
 from haus.vereinheitlichen import Vereinheitlichen
 
 werte, befehle = tabellen.topics()
 Vereinheitlichen(werte, befehle)
-GeraeteWaechter(werte)
-DienstWaechter(tabellen.dienste())
 Lebenszeichen()
+Puls()

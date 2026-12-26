@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from zentrale import ablage, lage
-from zentrale.ablage import DATEN, IMAGE, QUELLE, REPO, SERVER, VERSIONEN, WURZEL, aktiv, setze_aktiv
+from zentrale.ablage import DATEN, IMAGE, LAUF, QUELLE, REPO, SERVER, VERSIONEN, WURZEL, aktiv, setze_aktiv
 from zentrale.alarme import Alarme
 from zentrale.benachrichtigung import Benachrichtiger
 from zentrale.laeufe import Laeufe
@@ -16,6 +16,7 @@ from zentrale.mqtt import Beobachter
 from zentrale.pruefung import pruefe
 from zentrale.repo import GitFehler, Repo
 from zentrale.tabellen import DIENSTE
+from zentrale.ueberwachung import Ueberwachung
 from zentrale.verbindung import Verbindungstests
 from zentrale.waechter import Waechter
 
@@ -51,6 +52,7 @@ class Zentrale:
         self.beobachter = Beobachter(self.protokoll, self.einstellungen)
         self.waechter = Waechter(self.protokoll, self.einstellungen, self.beobachter,
                                  lambda: self.repo.datei("main", DIENSTE), alarme=self.alarme)
+        self.ueberwachung = Ueberwachung(self.protokoll, self.einstellungen, self.beobachter, self.alarme, LAUF / "tabellen")
         self.benachrichtiger = Benachrichtiger(DATEN / "benachrichtigt.json", self.einstellungen, self._stand,
                                               lambda text, stufe="INFO": self.protokoll.dazu(stufe, "benachrichtigung", text))
         self.protokoll.hoerer = self.benachrichtiger.hoere
@@ -95,6 +97,7 @@ class Zentrale:
         ordner = await self.repo.auspacken(sha, VERSIONEN / sha)
         self.melde(f"RUSH {self.nummer} startet")
         await self.motor.starte(ordner)
+        await self.ueberwachung.starte()      # vor dem Beobachter, sonst fehlen ihr die ersten Nachrichten
         await self.beobachter.starte()
         await self.waechter.starte()
         await self.benachrichtiger.starte()
@@ -110,6 +113,7 @@ class Zentrale:
             self._schleife.cancel()
             await asyncio.gather(self._schleife, return_exceptions=True)
         await self.benachrichtiger.beende()
+        await self.ueberwachung.beende()
         await self.waechter.beende()
         await self.beobachter.beende()
         await self.motor.beende()

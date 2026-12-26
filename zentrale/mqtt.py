@@ -97,6 +97,7 @@ class Beobachter:
         self.protokoll, self.einstellungen = protokoll, einstellungen
         self.topics, self.verbunden, self.fehler = {}, False, None
         self.verlauf, self.nummer = deque(maxlen=VERLAUF), 0
+        self.hoerer = None           # bekommt jede Nachricht
         self.neustart_bis = 0        # solange gehört eine Trennung zum Neustart, den RUSH selbst ausgelöst hat
         self.gruppen, self.verbunden_seit = {}, 0     # {Topic-Filter: Zeit der letzten Nachricht}
         self.statistik = Statistik(DATEN / "statistik.json")
@@ -170,6 +171,8 @@ class Beobachter:
             for f in self.gruppen:
                 if n.topic.matches(f):
                     self.gruppen[f] = time.time()
+        if self.hoerer:
+            self.hoerer(n)
         t = self.topics.get(name)
         if t is None:
             if len(self.topics) >= MAX_TOPICS:
@@ -217,6 +220,6 @@ class Beobachter:
         return {"nummer": self.nummer, "nachrichten": gefunden[::-1]}
 
     def ueberwachung(self):
-        """{'geraet/bad/temperatur': 'ok', ...} aus den Meldungen von HABApp."""
+        """{'geraet/bad/temperatur': 'ok', ...} aus den Meldungen am Broker, auch von vor einem Neustart."""
         return {n.removeprefix(BASIS): {"zustand": t["roh"].decode("utf-8", "replace"), "zeit": t["zeit"]}
                 for n, t in self.topics.items() if n.startswith(BASIS)}
