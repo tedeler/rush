@@ -153,6 +153,27 @@ async def test_ungespeichertes_geht_nicht_unbemerkt_verloren(seite):
     await expect(seite.get_by_label("Adresse des Brokers")).to_have_value("broker.example.org")
 
 
+async def test_editor_hilft_beim_schreiben(seite, rush):
+    assert rush.api("tabellen/befehle", {"eintrag": {"von": "haus/flur/licht/set", "nach": "geraet/licht/set"}})["ok"]
+    assert rush.speichere("hilfe.py", SKRIPT.format(titel="Hilfe").replace("    pass", "    def start(self):\n        pass"))["ok"]
+    await seite.goto(f"http://127.0.0.1:{rush.port}/#skripte/hilfe.py")
+    text, vorschlaege = seite.locator(".editor:not([hidden]) .cm-content"), seite.locator(".cm-tooltip-autocomplete li")
+    await text.get_by_text("pass").dblclick()
+    await seite.keyboard.type("self.sen")
+    await expect(vorschlaege.first).to_contain_text("sende(topic, wert", timeout=30000)
+    await seite.wait_for_timeout(300)        # gerade erst erschienene Vorschläge übernimmt CodeMirror noch nicht
+    await seite.keyboard.press("Tab")
+    await expect(seite.locator(".cm-signatur b")).to_have_text("topic")
+    await seite.keyboard.type("licht")
+    await expect(vorschlaege).to_have_text(["haus/flur/licht/set"])
+    await seite.wait_for_timeout(300)
+    await seite.keyboard.press("Tab")
+    await expect(text).to_contain_text('self.sende("haus/flur/licht/set")')
+    await seite.wait_for_timeout(1500)       # die Prüfung nach der letzten Eingabe schließt offene Hinweise
+    await seite.locator(".cm-lintRange-error").hover()
+    await expect(seite.locator(".cm-tooltip .cm-diagnostic")).to_have_text("Bei sende fehlt wert")
+
+
 async def test_datenpunkt_und_szene_anlegen(seite, rush):
     await seite.get_by_role("navigation", name="Bereiche").get_by_role("link", name="Szenen").click()
     await seite.get_by_role("link", name="Datenpunkte festlegen").click()

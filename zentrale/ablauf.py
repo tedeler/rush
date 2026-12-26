@@ -12,6 +12,7 @@ from zentrale import ablage, lage
 from zentrale.ablage import DATEN, IMAGE, QUELLE, REPO, SERVER, VERSIONEN, WURZEL, aktiv, setze_aktiv
 from zentrale.alarme import Alarme
 from zentrale.benachrichtigung import Benachrichtiger
+from zentrale.codehilfe import Codehilfe
 from zentrale.laeufe import Laeufe
 from zentrale.meldung import Meldung
 from zentrale.motor import Motor, Protokoll
@@ -55,6 +56,7 @@ class Zentrale:
         self.alarme = Alarme(DATEN / "alarme.json", self.melde)
         self.motor = Motor(self.protokoll, self.einstellungen, self.laeufe, self.alarme)
         self.beobachter = Beobachter(self.protokoll, self.einstellungen)
+        self.codehilfe = Codehilfe(self.melde)
         self.waechter = Waechter(self.protokoll, self.einstellungen, self.beobachter,
                                  lambda: self.repo.datei("main", DIENSTE), alarme=self.alarme)
         self.benachrichtiger = Benachrichtiger(DATEN / "benachrichtigt.json", self.einstellungen, self._stand,
@@ -125,6 +127,7 @@ class Zentrale:
         await self.benachrichtiger.beende()
         await self.waechter.beende()
         await self.beobachter.beende()
+        await self.codehilfe.beende()
         await self.motor.beende()
         self.laeufe.ende()
 

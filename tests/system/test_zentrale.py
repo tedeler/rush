@@ -89,6 +89,7 @@ def test_datenpunkte_und_szenen(z):
     assert antwort["code"] == 400 and "Tür" in antwort["fehler"]
     szene["punkte"][1]["bestaetigt"] = True
     assert z.api("tabellen/szenen", {"eintrag": szene})["ok"]
+    assert [t["topic"] for t in z.api("code/topics?suche=szene")] == ["haus/szene/abend", "haus/szene/abend/set"]
     d = z.api("szenen")
     assert [(s["name"], s["aktiv"]) for s in d["szenen"]] == [("abend", False)] and [p["heikel"] for p in d["datenpunkte"]] == [False, True]
     antwort = z.api("tabellen/datenpunkte", {"eintrag": None, "alt": "licht"})

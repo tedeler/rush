@@ -266,7 +266,7 @@ async function editorSeite(e, s, datei) {
     h("div", {class: "seitenkopf"}, h("div", {}, h("h1", {}, datei), h("div", {style: "margin-top:8px"}, kopfzeile)), h("div", {class: "reihe"}, zustand, verwerfen, loeschen, a.plan && knopf("Im Baukasten öffnen", () => oeffne(a.plan, datei, {skript: a.blob, test: b.blob})), knopf("Nur testen", pruefe), knopf("Testen und live schalten", speichere, {art: "haupt", titel: "Strg+S"}))),
     h("div", {class: "reiter", role: "tablist"}, ["skript", "test"].map(k => reiter[k] = h("button", {type: "button", role: "tab", onclick: () => zu(k)}, k === "skript" ? "Skript" : "Test dazu"))),
     ["skript", "test"].map(k => felder[k] = h("div", {class: "editor", role: "tabpanel"})), h("div", {style: "margin-top:16px"}, ergebnis))
-  for (const k of ["skript", "test"]) eds[k] = editor({eltern: felder[k], inhalt: text[k], sprache: "python", beiSpeichern: () => speichere(), beiAenderung: t => { text[k] = t; setze(ergebnis); merke() }})
+  for (const k of ["skript", "test"]) eds[k] = editor({eltern: felder[k], inhalt: text[k], sprache: "python", pfad: pfade[k], beiSpeichern: () => speichere(), beiAenderung: t => { text[k] = t; setze(ergebnis); merke() }})
   zu("skript"); merke()
   s.neu = () => kopfzeile.neu(); s.ende = () => { for (const k in eds) eds[k].weg() }
 }
@@ -565,6 +565,8 @@ const CREDITS = [
   ["Darauf baut RUSH auf", [
     ["HABApp", "https://github.com/spacemanspiff2007/HABApp", "spacemanspiff2007", "EUPL-1.2", "Führt die Skripte aus."],
     ["CodeMirror", "https://codemirror.net", "Marijn Haverbeke und Mitwirkende", "MIT", "Der Editor für Skripte und Tests."],
+    ["Jedi", "https://github.com/davidhalter/jedi", "David Halter und Mitwirkende", "MIT", "Vorschläge und Beschreibungen im Editor."],
+    ["Pyflakes", "https://github.com/PyCQA/pyflakes", "Python Code Quality Authority", "MIT", "Fehler im Quelltext, noch während du schreibst."],
     ["Figtree", "https://github.com/erikdkennedy/figtree", "Erik Kennedy", "SIL Open Font License", "Die Schrift der Oberfläche."]]]]
 BAU.credits = e => setze(e, kopf("Credits", "Danke an die Menschen, auf deren Arbeit und Ideen RUSH aufbaut."), CREDITS.map(([titel, liste]) => h("section", {class: "abschnitt credits"}, h("h2", {}, titel), h("ul", {class: "liste"},
   liste.map(([name, url, autor, lizenz, text]) => h("li", {}, h("div", {class: "haupt-text"}, h("a", {href: url, target: "_blank", rel: "noopener noreferrer"}, h("b", {}, name)), h("span", {}, "von " + autor + (lizenz && ", Lizenz " + lizenz)), h("p", {}, text))))))))
