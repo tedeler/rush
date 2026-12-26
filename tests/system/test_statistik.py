@@ -85,3 +85,25 @@ def test_ueberdauert_neustart_und_beginnt_bei_anderem_broker_neu(s):
     assert neu.topics == {}
     s.datei.write_text("kaputt")
     assert Statistik(s.datei).topics == {}
+
+
+def test_text_fuer_ki(s):
+    for name in "abcde":
+        s.merke(f"victron/N/1/{name}", b'{"value":1.5}', False)
+    s.merke("geraet", b'{"password":"geheim"}', False)
+    s.merke("licht", b"ON", False)
+    s.zeit += 30
+    s.merke("licht", b"1", False)
+    s.merke("x\ny", "Zeile\nzwei".encode(), False)
+    text = s.als_text()
+    assert '- victron/N/1/{a, b, c, d, e} | JSON-Objekt | Felder: value: Zahl | Beispiel: {"value": 1.5}' in text
+    assert "- licht | Schalter ON/OFF / Zahl | alle 30 s | Beispiel: 1" in text
+    assert "Wechselndes Format (1)" in text and "geheim" not in text
+    assert "Zeile zwei" in text
+
+
+def test_text_bleibt_handlich(s):
+    for i in range(1600):
+        s.merke(f"g{i}/wert", b"1", False)
+    assert "und 100 weitere Zeilen" in s.als_text()
+    assert "Keine." in Statistik(s.datei.with_name("leer.json")).als_text()

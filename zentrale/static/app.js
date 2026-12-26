@@ -300,6 +300,13 @@ BAU.topics = async (e, s, teil, wort) => {
 const zahlText = n => n.toLocaleString("de-DE")
 const anzahl = (n, eins, viele) => `${zahlText(n)} ${n === 1 ? eins : viele}`
 const takte = s => s < 1 ? "Sekunde oder öfter" : s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 172800 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} Tage`
+async function fuerKi() {
+  const {text} = await api("statistik/text")
+  try { await navigator.clipboard.writeText(text); hinweis(`Kopiert, ${zahlText(text.length)} Zeichen`) } catch {
+    const t = h("textarea", {rows: 16, readonly: true, onfocus: () => t.select()}); t.value = text
+    dialog("Für KI kopieren", [h("p", {}, "Der Browser erlaubt das Kopieren hier nicht. Der Text ist markiert, drücke Strg+C."), feld("Statistik als Text", t)], {ja: "Schließen", nur: true, tun: () => true}); t.focus()
+  }
+}
 async function statistik(e, s, reiter) {
   const link = (t, text = t) => h("a", {class: "mono", href: "#topics/suche/" + encodeURIComponent(t)}, text)
   const tabelle = (spalten, zeilen) => h("div", {class: "tabelle"}, h("table", {}, h("thead", {}, h("tr", {}, spalten.map(([t, z]) => h("th", {scope: "col", class: z ? "zahl" : ""}, t)))), h("tbody", {}, zeilen.map(z => h("tr", {}, z.map((x, i) => h("td", {class: spalten[i][1] ? "zahl" : ""}, x)))))))
@@ -316,7 +323,7 @@ async function statistik(e, s, reiter) {
       block("Bereiche", "Der erste Teil des Topic-Namens zeigt meist, welches System sendet.", tabelle([["Bereich"], ["Topics", 1], ["Nachrichten", 1], ["Häufigste Formate"], ["Zuletzt"]], d.bereiche.map(b => [link(b.name + "/", b.name), zahlText(b.topics), zahlText(b.nachrichten), b.formate.join(", "), b.zuletzt ? vor(b.zuletzt) : "nur gespeichert"]))),
       d.haeufig.length > 0 && block("Die aktivsten Topics", null, tabelle([["Topic"], ["Nachrichten", 1], ["Im Mittel alle", 1]], d.haeufig.map(t => [link(t.topic), zahlText(t.anzahl), t.takt ? takte(t.takt) : ""]))))
   }
-  setze(e, kopf("Topics", "Was über den Broker läuft und in welcher Schreibweise.", h("a", {class: "knopf", href: "api/statistik/export", download: "", title: "Alle Topics mit Formaten, Feldern und Beispielen als JSON"}, "Herunterladen"),
+  setze(e, kopf("Topics", "Was über den Broker läuft und in welcher Schreibweise.", knopf("Für KI kopieren", ev => mache(ev, fuerKi), {art: "haupt", titel: "Kompakter Text mit allen Topics, Formaten und Beispielen"}), h("a", {class: "knopf", href: "api/statistik/export", download: "", title: "Alle Topics mit Formaten, Feldern und Beispielen als JSON"}, "Herunterladen"),
     knopf("Neu beginnen", () => frage("Statistik neu beginnen?", "Alle Zählungen werden gelöscht. Skripte und Übersetzungen bleiben.", "Neu beginnen", async () => { await api("statistik/zuruecksetzen", {}); zuletzt = 0; await lade() }), {art: "blass"})), reiter, inhaltS)
   s.neu = () => lade().catch(() => { zuletzt = 0 }); await lade()
 }

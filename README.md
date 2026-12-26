@@ -4,7 +4,7 @@ Python-Skripte für die Hausautomation über MQTT, mit Weboberfläche. Ersatz f�
 
 - **Skripte** im Browser schreiben, testen und schalten. Darunter arbeitet [HABApp](https://habapp.readthedocs.io).
 - **Topics** ansehen und uneinheitliche Topics und Formate nach `haus/...` übersetzen.
-- **Statistik** über Topics, Formate und uneinheitliche Schreibweisen, auch zum Herunterladen.
+- **Statistik** über Topics, Formate und uneinheitliche Schreibweisen, auch zum Herunterladen oder als Text für einen KI-Agenten.
 - **Überwachung** von Geräten und Diensten, Störungen erscheinen auch in Home Assistant.
 - **Versionen**: Jede Änderung ist ein Git-Commit und lässt sich wiederherstellen.
 - **Autoupdate** für RUSH und eigene Skripte aus GitHub und Gitea, nur nach bestandenen Tests und mit automatischem

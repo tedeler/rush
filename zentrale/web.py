@@ -336,6 +336,11 @@ async def statistik(anfrage):
     return web.json_response(anfrage.app[Z].beobachter.statistik.auswertung())
 
 
+@routen.get("/api/statistik/text")
+async def statistik_text(anfrage):
+    return web.json_response({"text": anfrage.app[Z].beobachter.statistik.als_text()})
+
+
 @routen.get("/api/statistik/export")
 async def statistik_export(anfrage):
     s = anfrage.app[Z].beobachter.statistik
