@@ -105,10 +105,12 @@ async def test_fristen_werden_gemeldet(broker, monkeypatch):
     DienstWaechter([{"name": "gitea", "http": "https://x"}], pruefer)
     await broker.warte(70)
     assert [d["fehler"] for art, d in gemeldet if art == "dienst"] == [1, 2]
+    await broker.warte(60)
+    assert [d for art, d in gemeldet if art == "alarm"] == [{"pfad": "dienst/gitea", "gestoert": True, "grund": "HTTP 502"}]
     gemeldet.clear()
     GeraeteWaechter([BAD])
     monkeypatch.setattr("haus.ueberwachung.time", SimpleNamespace(time=lambda: 2e9))
     await broker.empfange("tele/bad/SENSOR", '{"AM2301":{}}')          # unbrauchbar, Frist läuft weiter
     assert len(gemeldet) == 1
     await broker.empfange("tele/bad/SENSOR", '{"AM2301":{"Temperature":21.5}}')
-    assert gemeldet[1:] == [("geraet", {"name": "bad/temperatur", "zeit": 2e9})]
+    assert [m for m in gemeldet[1:] if m[0] == "geraet"] == [("geraet", {"name": "bad/temperatur", "zeit": 2e9})]

@@ -27,8 +27,9 @@ class Protokoll:
 
 
 class Motor:
-    def __init__(self, protokoll, einstellungen, laeufe):
-        self.protokoll, self.einstellungen, self.laeufe = protokoll, einstellungen, laeufe
+    def __init__(self, protokoll, einstellungen, laeufe, alarme):
+        self.protokoll, self.einstellungen = protokoll, einstellungen
+        self.laeufe, self.alarme = laeufe, alarme
         self.ordner = None            # Version, aus der HABApp läuft
         self.prozess = self._aufgabe = None
         self.zustand, self.seit, self.neustarts = "aus", time.time(), 0
@@ -156,6 +157,8 @@ class Motor:
             self.geraete[daten["name"]] = daten["zeit"]
         elif art == "lauf":
             self.laeufe.dazu(daten)
+        elif art == "alarm":
+            self.alarme.setze(daten["pfad"], daten["gestoert"], daten["grund"])
         elif art == "viele":
             self.laeufe.dazu_viele(daten)
 

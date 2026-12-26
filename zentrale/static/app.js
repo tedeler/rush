@@ -370,6 +370,8 @@ async function statistik(e, s, reiter) {
 const kopiere = async t => { try { await navigator.clipboard.writeText(t); hinweis("Kopiert") } catch { hinweis("Kopieren geht nur über HTTPS", true) } }
 /** Restzeit zum Mitlesen: 0:42, 12:05, 3:07 Std. */
 const restzeit = s => { s = Math.max(0, Math.round(s)); const zwei = n => String(n).padStart(2, "0"); return s < 3600 ? `${Math.floor(s / 60)}:${zwei(s % 60)} min` : s < 172800 ? `${Math.floor(s / 3600)}:${zwei(Math.floor(s % 3600 / 60))} Std.` : `${Math.floor(s / 86400)} Tage` }
+const spanne = s => s < 60 ? `${Math.max(1, Math.round(s))} s` : s < 3600 ? `${Math.round(s / 60)} min` : restzeit(s)
+const grundtext = g => /refused/i.test(g) ? "Verbindung abgelehnt" : g.replace(/^(\d+) s keine/, (_, s) => dauer(+s) + " keine").replace(/^seit (\d+) s kein/, (_, s) => dauer(+s) + " kein")
 const dauer = s => s % 86400 === 0 ? mehrzahl(s / 86400, "Tag", "Tage") : s % 3600 === 0 ? mehrzahl(s / 3600, "Stunde", "Stunden") : s % 60 === 0 ? mehrzahl(s / 60, "Minute", "Minuten") : s + " s"
 function sende(topic, wert) {
   const t = h("input", {value: topic, required: true}), w = h("textarea", {rows: 4}), b = haken("Am Broker speichern", false, "Neue Empfänger bekommen den Wert dann sofort (retained)")
@@ -446,11 +448,16 @@ BAU.ueberwachung = async (e, s) => {
     const w = status.wache.find(w => w.art + w.name === k); if (!w) continue
     const rest = w.alarm_um && w.alarm_um - Date.now() / 1000 - versatz, knapp = rest != null && (w.fehler || rest < w.stumm_nach / 5)
     t.className = "frist klein " + (knapp ? "knapp" : "leise")
-    setze(t, w.art === "dienst" ? w.zustand === "gestört" ? /refused/i.test(w.grund) ? "Verbindung abgelehnt" : w.grund || "" : w.fehler ? `${w.fehler} von ${w.fehlversuche} Fehlversuchen, Alarm in ${restzeit(rest)}` : w.geprueft ? "Geprüft " + vor(w.geprueft - versatz) : ""
+    setze(t, w.art === "dienst" ? w.zustand === "gestört" ? grundtext(w.grund || "") : w.fehler ? `${w.fehler} von ${w.fehlversuche} Fehlversuchen, Alarm in ${restzeit(rest)}` : w.geprueft ? "Geprüft " + vor(w.geprueft - versatz) : ""
       : w.zustand === "gestört" ? `Alarm nach ${dauer(w.stumm_nach)}` : rest == null ? "Wartet auf Verbindung" : [`Alarm in ${restzeit(rest)}`, h("progress", {max: w.stumm_nach, value: Math.max(0, Math.min(w.stumm_nach, rest)), "aria-hidden": "true"})])
   } }
+  const wann = t => new Date(t * 1000).toLocaleString("de-DE", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}), offen = new Set()
+  const verlauf = w => !w.anzahl ? h("span", {class: "klein"}, "Noch kein Alarm") : h("details", {class: "alarme", open: offen.has(w.art + w.name), ontoggle: ev => ev.target.open ? offen.add(w.art + w.name) : offen.delete(w.art + w.name)},
+    h("summary", {}, `${mehrzahl(w.anzahl, "Alarm", "Alarme")}, zuletzt ${wann(w.alarme[0].beginn)}`),
+    h("ul", {}, w.alarme.map(a => h("li", {}, h("b", {}, wann(a.beginn)), a.ende ? ` für ${spanne(a.ende - a.beginn)}` : " dauert noch an", a.grund && ", " + grundtext(a.grund)))),
+    w.anzahl > w.alarme.length && h("p", {}, `Die neuesten ${w.alarme.length} aus einem Jahr.`))
   const zeile = (w, tun) => { const k = w.art + w.name, t = h("span", {title: w.stumm_nach && `Alarm nach ${dauer(w.stumm_nach)} ohne Nachricht`}); uhren.set(k, t)
-    return h("li", {}, h("div", {class: "haupt-text"}, h("button", {type: "button", class: "name", onclick: tun, title: "Bearbeiten"}, h("b", {}, w.name)), h("span", {}, w.art === "dienst" ? w.ziel : h("a", {href: "#live/" + encodeURIComponent(w.ziel), title: "In Live ansehen"}, w.ziel))), t, w.zeit && h("span", {class: "leise klein"}, "seit " + new Date(w.zeit * 1000).toLocaleString("de-DE", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})), wacheMarke(w)) }
+    return h("li", {}, h("div", {class: "haupt-text"}, h("button", {type: "button", class: "name", onclick: tun, title: "Bearbeiten"}, h("b", {}, w.name)), h("span", {}, w.art === "dienst" ? w.ziel : h("a", {href: "#live/" + encodeURIComponent(w.ziel), title: "In Live ansehen"}, w.ziel)), verlauf(w)), t, w.zeit && h("span", {class: "leise klein"}, "seit " + wann(w.zeit)), wacheMarke(w)) }
   const fest = ({alarm_um, geprueft, fehler, grund, ...w}) => w
   const sortiert = art => status.wache.filter(w => w.art === art).map(fest).sort((a, b) => (b.zustand === "gestört") - (a.zustand === "gestört") || a.name.localeCompare(b.name))
   const teil = [bereich(() => sortiert("dienst"), () => { const l = sortiert("dienst"); return l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => dienst(tab.dienste.find(d => d.name === w.name) || {}, danach, w.name)))) : h("div", {class: "leer"}, h("p", {}, "Noch kein Dienst eingetragen.")) }),

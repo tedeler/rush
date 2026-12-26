@@ -33,9 +33,9 @@ async def rufe(n, methode="GET"):
 
 
 class Waechter:
-    def __init__(self, protokoll, einstellungen, beobachter, lies_tabelle, uhr=time.time):
+    def __init__(self, protokoll, einstellungen, beobachter, lies_tabelle, uhr=time.time, alarme=None):
         self.protokoll, self.einstellungen, self.beobachter = protokoll, einstellungen, beobachter
-        self.lies_tabelle, self.uhr = lies_tabelle, uhr
+        self.lies_tabelle, self.uhr, self.alarme = lies_tabelle, uhr, alarme
         self.gruppen, self.stand = [], {}
         self.getrennt_seit = None
         self.neustart = {"letzter": None, "naechster": 0, "pause": PAUSE, "fehler": None}
@@ -87,6 +87,8 @@ class Waechter:
                         f" (seit {g['stumm_nach']} s keine Nachricht unter {g['topic']})" if stumm else ""))
                 alt = {"zustand": zustand, "zeit": jetzt}
             neu[g["name"]] = alt
+            if self.alarme and zustand != "unbekannt":
+                self.alarme.setze(f"gruppe/{g['name']}", stumm, f"{g['stumm_nach']} s keine Nachricht")
         self.stand = neu
 
     async def _veroeffentliche(self):

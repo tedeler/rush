@@ -11,6 +11,7 @@ import pytest
 
 from haus import tabellen
 from zentrale import waechter
+from zentrale.alarme import JE_EINTRAG, Alarme
 from zentrale.mqtt import Beobachter
 from zentrale.waechter import PAUSE, Waechter, rufe
 
@@ -163,3 +164,37 @@ async def test_live_filter(suche, treffer):
         b.verlauf.append((nr, 1.0, topic, roh, len(roh), False))
     gefunden = [n["topic"] for n in b.nachrichten(0, suche)["nachrichten"]]
     assert gefunden == (["shelly/status/a", "tele/bad/SENSOR"] if treffer is None else treffer)
+
+
+def test_alarme_zaehlen_nur_wechsel(tmp_path):
+    zeit = SimpleNamespace(jetzt=1e9)
+    neu = lambda: Alarme(tmp_path / "alarme.json", lambda *a: pytest.fail(str(a)), lambda: zeit.jetzt)
+    a = neu()
+    a.setze("dienst/gitea", False)
+    assert a.stand("dienst/gitea") == {"anzahl": 0, "alarme": []}
+    a.setze("dienst/gitea", True, "HTTP 502")
+    zeit.jetzt += 60
+    a = neu()                                      # Neustart während der Störung: kein zweiter Alarm
+    a.setze("dienst/gitea", True, "HTTP 503")
+    a.setze("dienst/gitea", False)
+    a.setze("dienst/gitea", False)
+    assert neu().stand("dienst/gitea") == {
+        "anzahl": 1, "alarme": [{"beginn": 1e9, "ende": 1e9 + 60, "grund": "HTTP 502"}]}
+    for _ in range(JE_EINTRAG + 5):
+        zeit.jetzt += 10
+        a.setze("dienst/gitea", True)
+        a.setze("dienst/gitea", False)
+    stand = a.stand("dienst/gitea")
+    assert stand["anzahl"] == JE_EINTRAG and len(stand["alarme"]) == 20 and stand["alarme"][0]["beginn"] == zeit.jetzt
+    zeit.jetzt += 366 * 86400
+    assert a.stand("dienst/gitea")["anzahl"] == 0
+
+
+async def test_gruppen_melden_alarme(w, tmp_path):
+    w.alarme = Alarme(tmp_path / "alarme.json", lambda *a: None)
+    await w.warte(70)
+    await w.warte(10, ["shelly/#"])
+    await w.warte(70)
+    alarme = w.alarme.stand("gruppe/shelly")["alarme"]
+    assert [bool(a["ende"]) for a in alarme] == [False, True] and "60 s" in alarme[0]["grund"]
+    assert w.alarme.stand("gruppe/zaehler")["anzahl"] == 0

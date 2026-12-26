@@ -19,6 +19,7 @@ class Melder:
 
     def __init__(self, regel, pfad, name):
         self.mqtt, self.topic, self.name, self.gestoert = regel.mqtt, BASIS + pfad, name, None
+        self.pfad = pfad
         kennung = "habapp_" + re.sub(r"[^a-zA-Z0-9_-]", "_", pfad)
         self.mqtt.publish(f"homeassistant/binary_sensor/{kennung}/config", {
             "name": name, "unique_id": kennung, "state_topic": self.topic,
@@ -29,6 +30,7 @@ class Melder:
         if gestoert == self.gestoert:
             return
         self.gestoert = gestoert
+        melde("alarm", {"pfad": self.pfad, "gestoert": gestoert, "grund": grund.removeprefix("(").removesuffix(")")})
         log.log(logging.WARNING if gestoert else logging.INFO,
                 "%s: %s %s", self.name, "gestört" if gestoert else "ok", grund)
         self.mqtt.publish(self.topic, "gestört" if gestoert else "ok", retain=True)

@@ -189,6 +189,8 @@ async def status(anfrage):
             wache.append({"art": "geraet", "name": name, "ziel": e["von"], "stumm_nach": e["stumm_nach"],
                           **(m := meldungen.get(f"geraet/{name}", {"zustand": "unbekannt", "zeit": None})),
                           "alarm_um": alarm(m["zustand"], z.motor.geraete.get(name), e["stumm_nach"])})
+    for w in wache:
+        w.update(z.alarme.stand(f"{w['art']}/{w['name']}"))
     m = z.einstellungen["mqtt"]
     return web.json_response({
         "version": z.nummer, "sha": aktiv()["aktiv"], "lauf": WURZEL.name, "vorgang": z.vorgang,

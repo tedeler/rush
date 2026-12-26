@@ -8,6 +8,7 @@ from pathlib import Path
 
 from zentrale import ablage
 from zentrale.ablage import DATEN, IMAGE, QUELLE, REPO, VERSIONEN, WURZEL, aktiv, setze_aktiv
+from zentrale.alarme import Alarme
 from zentrale.laeufe import Laeufe
 from zentrale.motor import Motor, Protokoll
 from zentrale.mqtt import Beobachter
@@ -43,10 +44,11 @@ class Zentrale:
         self.protokoll = Protokoll()
         self.repo = Repo(REPO)
         self.laeufe = Laeufe(DATEN / "laeufe.db", self.melde)
-        self.motor = Motor(self.protokoll, self.einstellungen, self.laeufe)
+        self.alarme = Alarme(DATEN / "alarme.json", self.melde)
+        self.motor = Motor(self.protokoll, self.einstellungen, self.laeufe, self.alarme)
         self.beobachter = Beobachter(self.protokoll, self.einstellungen)
         self.waechter = Waechter(self.protokoll, self.einstellungen, self.beobachter,
-                                 lambda: self.repo.datei("main", DIENSTE))
+                                 lambda: self.repo.datei("main", DIENSTE), alarme=self.alarme)
         self.server = {}
         self.quelle = {}
         self.vorgang = None
