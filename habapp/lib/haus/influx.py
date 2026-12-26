@@ -268,6 +268,15 @@ def _ziel(name):
     return ziel if ziel["url"] else None
 
 
+def rette():
+    """Alles, was noch im Speicher ist, auf die Platte. Für den Abbruch von HABApp, siehe haus/start.py"""
+    for s in list(_schreiber.values()):
+        try:
+            s.lagere_aus()
+        except OSError as fehler:
+            log.error("Der Puffer für InfluxDB lässt sich nicht schreiben: %s", fehler)
+
+
 def schreibe(messung, tags, felder, bucket=None, ziel=None):
     name = ziel or ""
     daten = _ziel(name)

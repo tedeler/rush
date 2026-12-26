@@ -3,14 +3,12 @@
 Läuft in der Zentrale statt in HABApp, weil es auch ohne Broker arbeiten muss.
 """
 import asyncio
-import json
-import re
 import time
 
 import aiohttp
 
 from zentrale import tabellen
-from zentrale.mqtt import BASIS
+from zentrale.sensoren import Sensoren
 
 TAKT = 5
 OHNE_BROKER = 60                      # so lange darf die Verbindung fehlen
@@ -41,7 +39,7 @@ class Waechter:
         self.getrennt_seit = None
         self.neustart = {"letzter": None, "naechster": 0, "pause": PAUSE, "fehler": None}
         self._vergeblich = set()              # Neustart hat nicht geholfen, schon gemeldet
-        self._gemeldet, self._verbindung, self._aufgabe = {}, None, None
+        self.sensoren, self._aufgabe = Sensoren(beobachter, einstellungen), None
 
     async def starte(self):
         self._aufgabe = asyncio.create_task(self._laufe())
@@ -69,7 +67,8 @@ class Waechter:
         if b.verbunden:
             self.getrennt_seit = None
             self._pruefe_gruppen(jetzt)
-            await self._veroeffentliche()
+            await self.sensoren.zeige({f"gruppe/{name}": (name, s["zustand"]) for name, s in self.stand.items()
+                                       if s["zustand"] != "unbekannt"})
         else:
             self.getrennt_seit = self.getrennt_seit or jetzt
         await self._neustart(jetzt)
@@ -100,28 +99,6 @@ class Waechter:
                 self.protokoll.dazu("ERROR", "waechter", f"{g['name']}: auch nach dem Neustart des Brokers kommt nichts unter "
                                     f"{g['topic']}", problem=f"gruppe/{g['name']}")
         self.stand = neu
-
-    async def _veroeffentliche(self):
-        """Problem-Sensoren für Home Assistant, wie sie auch haus.ueberwachung anlegt."""
-        if self.einstellungen["mqtt"]["nur_lesen"]:
-            return
-        if self._verbindung != self.beobachter.verbunden_seit:
-            self._gemeldet, self._verbindung = {}, self.beobachter.verbunden_seit
-        for name, s in self.stand.items():
-            if s["zustand"] == "unbekannt" or self._gemeldet.get(name) == s["zustand"]:
-                continue
-            kennung, topic = "habapp_gruppe_" + re.sub(r"[^a-zA-Z0-9_-]", "_", name), f"{BASIS}gruppe/{name}"
-            try:
-                if name not in self._gemeldet:
-                    await self.beobachter.sende(f"homeassistant/binary_sensor/{kennung}/config", json.dumps({
-                        "name": name, "unique_id": kennung, "state_topic": topic,
-                        "payload_on": "gestört", "payload_off": "ok", "device_class": "problem",
-                        "device": {"identifiers": ["habapp_ueberwachung"], "name": "Überwachung"}},
-                        ensure_ascii=False), True)
-                await self.beobachter.sende(topic, s["zustand"], True)
-            except Exception:       # Verbindung gerade abgerissen, nächste Runde noch einmal
-                return
-            self._gemeldet[name] = s["zustand"]
 
     # ---- Broker neu starten ----
 

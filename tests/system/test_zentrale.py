@@ -69,6 +69,9 @@ def test_tabelle_behaelt_kommentare(z):
     assert z.api("tabellen/werte", {"eintrag": {**eintrag, "stumm_nach": 60}, "alt": "haus/x"})["ok"]
     assert z.api("datei?pfad=skripte/tabellen/topics.yml")["inhalt"].startswith("# Kopf\n")
     assert z.status()["wache"][0]["name"] == "x"
+    assert z.api("tabellen/dienste", {"eintrag": {"name": "aus", "tcp": "127.0.0.1:1"}})["ok"]
+    dienst = warte_bis(lambda: next((w for w in z.status()["wache"] if w["art"] == "dienst" and w.get("geprueft")), None))
+    assert dienst["fehler"] == 1 and "Refused" in dienst["grund"]
     falsch = {**eintrag, "nach": "haus/z", "beispiele": [{"roh": "5", "wert": 6}]}
     assert not z.api("tabellen/werte", {"eintrag": falsch})["ok"]
     assert z.api("tabellen/werte", {"eintrag": None, "alt": "haus/x"})["ok"]
