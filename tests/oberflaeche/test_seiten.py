@@ -370,9 +370,10 @@ async def test_regel_zeigt_erst_ihre_treffer(seite, rush):
     await fenster.get_by_label("Name der Regel").fill("laeden")
     await fenster.get_by_label("Topic zum Lesen").fill("q/([^/]+)")
     await fenster.get_by_label("Topic zum Setzen").fill(r"q/\1/set")
+    await fenster.get_by_label("Umrechnen: mal").fill("100")
     await fenster.get_by_role("button", name="Speichern und live schalten").click()
     await expect(fenster.get_by_label("Bad bestätigen")).to_be_checked()
     await fenster.get_by_role("button", name="Speichern und live schalten").click()
     await expect(seite.get_by_role("button", name="laeden q/([^/]+)")).to_be_visible(timeout=60000)
     d = rush.api("szenen")
-    assert d["muster"][0]["setzen"] == r"q/\1/set" and "bad" in [p["name"] for p in d["datenpunkte"]]
+    assert d["muster"][0]["setzen"] == r"q/\1/set" and d["muster"][0]["faktor"] == 100 and "bad" in [p["name"] for p in d["datenpunkte"]]

@@ -22,7 +22,7 @@ VERSTECKT = {"oh", "openhab", "async_oh", "async_openhab", "async_mqtt", "mqtt",
              "on_rule_loaded", "on_rule_removed", "rule_name", "datei"}
 FUNKTIONEN = {"funktion", "bei_erfolg", "bei_fehler"}       # Parameter, die eine Funktion erwarten
 WERTE = {"bei": 1, "bei_aenderung": 1, "wenn": 1, "bei_allen": 2, "nacheinander": 0, "timer": 0, "alle": 0, "taeglich": 0,
-         "bei_sonnenaufgang": 0, "bei_sonnenuntergang": 0, "befehl": 0}       # so viele Werte bekommt die Funktion
+         "erkenne": 2, "bei_sonnenaufgang": 0, "bei_sonnenuntergang": 0, "befehl": 0}       # so viele Werte bekommt die Funktion
 LESEND = {"bei", "bei_aenderung", "wenn", "gilt", "merke", "seit"}
 
 

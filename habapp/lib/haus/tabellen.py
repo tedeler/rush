@@ -16,7 +16,7 @@ VERWEIS = re.compile(r"\\(?:(\d+)|g<(\w+)>)")
 KENNUNG = re.compile(r"[a-z][a-z0-9_]{0,60}")
 NUR_LESEN = ("victron/",)       # Bridges, über die RUSH nie etwas setzt
 MUSTERFELDER = {"titel", "feld", "vorlage", "an", "aus", "meldet_an", "meldet_aus", "einheit", "min", "max", "toleranz", "heikel",
-                "geraeteart"}
+                "geraeteart", "faktor", "versatz"}
 EIGENE = ("haus/szene/", "haus/ueberwachung/")       # veröffentlicht RUSH selbst
 
 
@@ -167,11 +167,13 @@ def _pruefe_datenpunkt(e, wo):
     for feld in ("titel", "feld", "ersatz_feld", "vorlage", "einheit"):
         if feld in e and not isinstance(e[feld], str):
             raise TabellenFehler(f"{wo}: {feld} ist ein Text")
-    for feld in ("min", "max", "toleranz"):
+    for feld in ("min", "max", "toleranz", "faktor", "versatz"):
         if feld in e and (isinstance(e[feld], bool) or not isinstance(e[feld], (int, float))):
             raise TabellenFehler(f"{wo}: {feld} ist eine Zahl")
         if feld in e and e["typ"] != "zahl":
             raise TabellenFehler(f"{wo}: {feld} gibt es nur bei Zahlen")
+    if e.get("faktor", 1) == 0:
+        raise TabellenFehler(f"{wo}: Mit dem Faktor 0 wäre jeder Wert gleich")
     if e.get("toleranz", 0) < 0 or e.get("min", float("-inf")) > e.get("max", float("inf")):
         raise TabellenFehler(f"{wo}: min, max und toleranz passen nicht zusammen")
     for feld in ("an", "aus", "meldet_an", "meldet_aus"):
@@ -228,6 +230,28 @@ def muster(datei=ORDNER / "datenpunkte.yml"):
         _pruefe_muster(m, wo)
         alle[m["name"]] = m
     return alle
+
+
+class Geraet:
+    """Ein Gerät, das ein Skript mit self.erkenne gefunden hat.
+
+    titel: so heißt es in der Oberfläche, lesen und setzen: seine Topics. Ohne setzen lässt es sich nur lesen.
+    typ: zahl, schalter oder text. geraeteart: rollladen, licht oder andere.
+    feld: Feld in einer JSON-Nachricht, vorlage: Nachricht beim Setzen, {wert} steht für den Wert.
+    min, max, toleranz, einheit: für Zahlen. faktor und versatz rechnen um: 0 bis 1 wird mit faktor=100 zu Prozent.
+    an, aus: was ein Schalter bekommt, meldet_an, meldet_aus: was er meldet, wenn es anders heißt.
+    heikel=True: Schloss, Tor oder Ähnliches. gehoert_zu: Titel der Lampe, zu der eine Helligkeit gehört."""
+
+    def __init__(self, titel, lesen, setzen=None, typ="zahl", geraeteart=None, feld=None, vorlage=None, min=None, max=None, toleranz=None,
+                 einheit=None, faktor=None, versatz=None, an=None, aus=None, meldet_an=None, meldet_aus=None, heikel=False,
+                 gehoert_zu=None):
+        werte = {k: v for k, v in locals().items() if k != "self" and v is not None}
+        if not heikel:
+            del werte["heikel"]
+        self.eintrag, wo = werte, f"Gerät {titel}"
+        if not isinstance(titel, str) or not titel.strip():
+            raise TabellenFehler("Ein Gerät braucht einen Titel")
+        _pruefe_datenpunkt({k: v for k, v in werte.items() if k != "gehoert_zu"}, wo)
 
 
 def datenpunkte(datei=ORDNER / "datenpunkte.yml"):

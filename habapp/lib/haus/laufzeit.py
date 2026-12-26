@@ -40,7 +40,7 @@ def _naechster(uhr):
     return (zeit := uhr.next_run_datetime) and zeit.timestamp()
 
 
-def _entladen(regel):
+def entladen(regel):
     return regel._habapp_ctx is None
 
 
@@ -63,7 +63,7 @@ def ausloeser(regel, art, name, funktion=None):
     zeile, funktion = _zeile(), _funktionsname(funktion)
     with _schloss:
         alle = _ausloeser.setdefault(regel.datei, {})
-        for k in [k for k, a in alle.items() if _entladen(a.regel)]:      # das Skript wurde neu geladen
+        for k in [k for k, a in alle.items() if entladen(a.regel)]:      # das Skript wurde neu geladen
             del alle[k]
         return alle.setdefault((id(regel), art, name, funktion, zeile), Ausloeser(regel, art, name, funktion, zeile))
 
@@ -112,11 +112,11 @@ def fehler(regel):
 def stand(skript):
     """Alle Auslöser eines Skripts und was gerade wartet, oder None, wenn es nicht mehr geladen ist"""
     with _schloss:
-        alle = [a for a in _ausloeser.get(skript, {}).values() if not _entladen(a.regel)]
+        alle = [a for a in _ausloeser.get(skript, {}).values() if not entladen(a.regel)]
         offen = list(_wartet.get(skript, {}).items())
     liste = [a.als_dict() for a in alle]
     for kennung, (regel, name, uhr) in offen:
-        if not _entladen(regel) and (zeit := _naechster(uhr)):
+        if not entladen(regel) and (zeit := _naechster(uhr)):
             liste.append({"art": "Wartet", "name": name, "naechster": zeit})
             continue
         with _schloss:
@@ -138,6 +138,6 @@ def aenderungen():
             yield {"skript": skript, "stand": neu, "summe": summe}
         if neu is None:
             with _schloss:
-                if all(_entladen(a.regel) for a in _ausloeser[skript].values()):
+                if all(entladen(a.regel) for a in _ausloeser[skript].values()):
                     del _ausloeser[skript]
                     _gemeldet.pop(skript, None)

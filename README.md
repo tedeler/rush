@@ -85,6 +85,8 @@ Gleichartige Geräte beschreibt eine Regel mit regulärem Ausdruck: lesen `quell
 Vor dem Speichern zeigt sie ihre Treffer. Was später dazukommt, erscheint als Vorschlag und rutscht nicht von selbst in eine Szene.
 Für Geräte aus FHEM zum Beispiel: lesen `/fhem/(LMP_[^/]+)/state`, setzen `/fhem/\1/set`, Senden für An `on` und für Aus `off`. Meldet
 ein Gerät erst `set_on` und dann `on`, wartet RUSH auf das `on`.
+Für Sonderfälle beschreibt ein Skript die Gruppe in Python, mit Test und Versionen wie jedes andere: `self.erkenne(funktion)` fragt
+die Funktion zu jedem Topic, und die gibt `Geraet(...)` zurück. Die Vorlage „Gerätegruppe“ zeigt, wie es geht.
 
 Eine Szene speichert den Zustand ausgewählter Datenpunkte, auf Wunsch von allen Rollläden oder Lampen auf einmal:
 

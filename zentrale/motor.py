@@ -45,6 +45,7 @@ class Motor:
         self.still = {}               # {Teil von HABApp: so oft blieb sein Lebenszeichen zuletzt aus}
         self._spur = None             # während eines Abbruchs: was HABApp gerade tat
         self._haengt = None           # Grund für einen Abbruch
+        self.erkannt = {}             # {Skript: Geräte, die es mit erkenne() gefunden hat}
         self._letzter = None          # Skript, zu dem gerade ein Traceback durchläuft
         self._schloss = asyncio.Lock()
 
@@ -79,9 +80,11 @@ class Motor:
                 shutil.rmtree(datei) if datei.is_dir() else datei.unlink()
                 self.fehler.pop(datei.name, None)
                 self.geladen.pop(datei.name, None)
+                self.erkannt.pop(datei.name, None)
         for name, inhalt in soll.items():
             if _schreibe(LAUF / "regeln" / name, inhalt):
                 self.fehler.pop(name, None)
+                self.erkannt.pop(name, None)
 
     # ---- Prozess ----
 
@@ -135,6 +138,7 @@ class Motor:
         self.fehler.clear()
         self.geladen.clear()
         self.influx, self.still, self._spur, self._haengt = {}, {}, None, None
+        self.erkannt.clear()
         self.laufzeit.neustart()
         mqtt = self.einstellungen["mqtt"]
         (DATEN / "log").mkdir(exist_ok=True)
@@ -216,6 +220,8 @@ class Motor:
             self.influx = daten
         elif art == "puls":
             self.still[daten["teil"]] = 0
+        elif art == "erkannt":
+            self.erkannt[daten["skript"]] = daten["geraete"]
         elif art == "lauf":
             self.laeufe.dazu(daten)
         elif art == "viele":

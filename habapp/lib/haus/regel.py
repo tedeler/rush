@@ -17,6 +17,7 @@ from HABApp.mqtt.items import MqttItem
 
 from haus import datenpunkte, influx, laeufe, laufzeit, tabellen
 from haus.laeufe import als_text
+from haus.tabellen import Geraet  # noqa: F401  (für Skripte)
 from haus.wandeln import FeldFehlt, feld_lesen, schalter, zahl
 
 _original = MessagesHandler.msg_to_event
@@ -24,6 +25,8 @@ _empfang = {"gespeichert": False}
 _muster = {}      # {Topic-Filter: passender regulärer Ausdruck}
 _punkte = {}      # {Topic: Datenpunkte, die dort ihren Wert lesen}
 _letzte = {}      # {Topic: letzte Nachricht}, die neueste hinten. Der Broker wiederholt sie einem neuen Skript nicht.
+_erkannt = {}     # {Skript: {(Regel, Funktion): Geräte}}
+VERSUCHE = 3      # so viele Nachrichten je Topic sieht erkenne(), falls in der ersten noch etwas fehlt
 _schloss = threading.Lock()
 
 
@@ -78,6 +81,21 @@ class _NurNeue(MqttValueUpdateEventFilter):
             self._merke(event.value)
             return False
         return True
+
+
+class _NeueTopics(EventFilter):
+    """Lässt jedes Topic nur mit seinen ersten Nachrichten durch, denn danach ändert sich nicht mehr, was es für ein Gerät ist."""
+
+    def __init__(self):
+        super().__init__(MusterEvent)
+        self.gesehen = {}
+
+    def neu(self, topic):
+        self.gesehen[topic] = n = self.gesehen.get(topic, 0) + 1
+        return n <= VERSUCHE
+
+    def trigger(self, event):
+        return super().trigger(event) and self.neu(event.topic)
 
 
 def einsetzen(vorlage, wert):
@@ -211,6 +229,12 @@ class Befehl:
         self._beende()
 
 
+def _melde_erkannt(datei):
+    with _schloss:
+        liste = [g for geraete in list(_erkannt.get(datei, {}).values()) for g in list(geraete.values())]
+    laeufe.melde("erkannt", {"skript": datei, "geraete": [e for g in liste for e in g]})
+
+
 class Punkt:
     """Behält den letzten guten Wert eines Datenpunkts, auch wenn eine Nachricht nur andere Felder enthält."""
 
@@ -286,6 +310,50 @@ class Regel(HABApp.Rule):
             for item in self.get_items(MqttItem):
                 if item.value is not None and _muster[filter_].fullmatch(item.name):
                     rufe(item.name, item.value)
+
+    def erkenne(self, funktion):
+        """Beschreibt eine Gerätegruppe: Ruft funktion(topic, wert) für jedes Topic am Broker auf.
+
+        Gehört das Topic zu einem Gerät, gibt die Funktion Geraet(...) zurück, auch mehrere als Liste, sonst nichts.
+        RUSH schlägt die Geräte unter Szenen, Datenpunkte vor. Benutzt werden sie erst, wenn du sie dort bestätigst.
+        Die Funktion bekommt je Topic nur die ersten Nachrichten und soll selbst nichts senden."""
+        filter_, geraete, fehler = _NeueTopics(), {}, []
+        ausloeser = laufzeit.ausloeser(self, "Nachricht", "Neue Topics", funktion)
+        with _schloss:
+            alle = _erkannt.setdefault(self.datei, {})
+            for k in [k for k in alle if laufzeit.entladen(k[0])]:      # das Skript wurde neu geladen
+                del alle[k]
+            alle[self, funktion] = geraete
+        melde = self.gebuendelt(1, lambda: _melde_erkannt(self.datei), spaetestens=5)
+
+        def pruefe(topic, wert):
+            if fehler or topic in geraete or topic.startswith(tabellen.EIGENE):
+                return
+            try:
+                with laufzeit.messe(self, ausloeser):
+                    gefunden = funktion(topic, wert)
+                gefunden = gefunden if isinstance(gefunden, list) else [gefunden] if gefunden else []
+                if not all(isinstance(g, Geraet) for g in gefunden):
+                    raise TypeError("erkenne erwartet Geraet(...), eine Liste davon oder nichts")
+            except Exception as f:
+                fehler.append(topic)      # sonst käme derselbe Fehler für tausend Topics
+                laeufe.schritt(self, "fehler", text=f"{topic}: {type(f).__name__}: {f}")
+                self.log.exception("Geräte erkennen: Fehler bei %s, bis zum nächsten Laden pausiert", topic)
+                return
+            if gefunden:
+                geraete[topic] = [g.eintrag for g in gefunden]
+                melde()
+
+        def bekannte():
+            with _schloss:
+                stand = list(_letzte.items())
+            for topic, wert in stand:
+                if filter_.neu(topic):
+                    pruefe(topic, wert)
+        _muster["#"] = _als_ausdruck("#")
+        self.listen_event("#", lambda e: pruefe(e.topic, e.value), filter_)
+        bekannte()
+        melde()
 
     def bei_aenderung(self, topic, funktion):
         """Ruft funktion(wert) auf, wenn sich der Wert ändert. Der erste Wert nach dem Start zählt mit."""

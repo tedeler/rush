@@ -38,6 +38,8 @@ Commits auf `main` gehen über das Autoupdate nach bestandenen Tests von selbst 
   `habapp/lib/haus/regel.py`.
 - Geräte mit einem Datenpunkt in `skripte/tabellen/datenpunkte.yml` liest und setzt ein Skript mit `self.lies(name)` und
   `self.setze(name, wert)`. Neue Datenpunkte und Szenen (`szenen.yml`) bestätigt der Mensch, sie werden nicht geraten.
+- Gerätegruppen beschreibt ein Skript mit `self.erkenne(funktion)` und `Geraet(...)`, der Test prüft sie mit der Fixture `geraete`
+  (Vorlage `geraetegruppe.py`). Sie ergeben Vorschläge, keine fertigen Datenpunkte.
 - Skripte nutzen sonst nur `haus/...`-Topics. Fehlt eines, zuerst `skripte/tabellen/topics.yml` ergänzen. Ausnahme sind Skripte
   aus dem Baukasten.
 
