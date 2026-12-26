@@ -170,3 +170,32 @@ async def test_zeitfenster_mit_sonnenstand(broker, r, monkeypatch):
         echt("abends")
     monkeypatch.setattr(regel, "_uhrzeit", lambda a: zeiten.get(a, a))
     assert r.uhrzeit_zwischen("sonnenaufgang", "sonnenuntergang") != r.uhrzeit_zwischen("sonnenuntergang", "sonnenaufgang")
+
+
+@pytest.mark.parametrize("mehr", [{}, {"spaetestens": 4}])
+async def test_buendeln_meldet_keinen_fehler(broker, r, caplog, mehr):
+    """Der Planer meldete bei jedem Ablauf einen Fehler, weil die laufende Uhr sich selbst abbrach."""
+    liste = []
+    neu = r.gebuendelt(5, liste.append, **mehr)
+    neu(1)
+    await broker.warte(20)
+    assert liste == [1] and not [e for e in caplog.records if e.levelname == "ERROR"]
+
+
+async def test_buendeln_mit_gleichzeitigen_nachrichten(r, monkeypatch):
+    """HABApp ruft in mehreren Threads auf: Eine Uhr kann noch ablaufen, obwohl die nächste Nachricht sie schon abgelöst hat."""
+    uhren, liste = [], []
+
+    class Uhr:
+        def cancel(self):
+            pass
+
+    monkeypatch.setattr(r.run, "once", lambda zeit, funktion, *werte: uhren.append(lambda: funktion(*werte)) or Uhr(), raising=False)
+    neu = r.gebuendelt(5, liste.append)
+    neu(1)
+    neu(2)
+    uhren[0]()
+    assert liste == []
+    uhren[1]()
+    uhren[1]()
+    assert liste == [2]

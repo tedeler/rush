@@ -109,7 +109,7 @@ export async function laufzeit(e, s, {kopf, status, aktuell}) {
   }
   function malePlan() {
     const alle = Object.entries(d.skripte).flatMap(([datei, stand]) => stand.ausloeser.filter(a => a.naechster).map(a => ({datei, ...a}))).sort((a, b) => a.naechster - b.naechster)
-    setze(plan, alle.length > 0 && h("section", {class: "abschnitt"}, h("h2", {}, "Als Nächstes"), h("ul", {class: "liste"}, alle.slice(0, 6).map(a => h("li", {}, h("a", {class: "haupt-text", href: "#skripte/" + a.datei}, h("b", {}, titel(a.datei)), h("span", {}, [a.name, a.funktion].filter(Boolean).join(", "))), h("span", {class: "klein"}, wann(a.naechster)))))))
+    setze(plan, alle.length > 0 && h("section", {class: "abschnitt"}, h("h2", {}, "Als Nächstes"), h("ul", {class: "liste"}, alle.slice(0, 6).map(a => h("li", {}, h("a", {class: "haupt-text", href: a.datei === "Szenen" ? "#szenen" : "#skripte/" + a.datei}, h("b", {}, titel(a.datei)), h("span", {}, [a.name, a.funktion].filter(Boolean).join(", "))), h("span", {class: "klein"}, wann(a.naechster)))))))
   }
   function maleListe() {
     const leer = {aufrufe: 0, fehler: 0, dauer: 0, laengste: 0}

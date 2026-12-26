@@ -22,6 +22,10 @@ def test_dienste():
     tabellen.dienste()
 
 
+def test_datenpunkte_und_szenen():
+    tabellen.szenen(tabellen.datenpunkte())
+
+
 def test_dateinamen_nur_einmal_vergeben():
     """Ein Skript heißt überall nach seiner Datei, auch wenn es in einem Ordner liegt."""
     orte = {}
