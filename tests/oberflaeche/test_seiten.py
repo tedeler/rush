@@ -1,4 +1,5 @@
 """Bedient die Weboberfläche in einem echten Browser. Braucht requirements-dev.txt, im Betrieb wird das übersprungen."""
+import asyncio
 import os
 import re
 
@@ -70,3 +71,40 @@ async def test_credits_nennen_autor_und_projekt(seite):
     await expect(seite.get_by_role("link", name="she – smart home engine")).to_have_attribute(
         "href", "https://github.com/hobbyquaker/she")
     await expect(seite.get_by_text("Sebastian Raff (hobbyquaker)")).to_be_visible()
+
+
+async def oeffne_einstellung(seite, name):
+    await seite.get_by_role("navigation", name="Bereiche").get_by_role("link", name="Einstellungen").click()
+    await seite.locator("main").get_by_role("link", name=re.compile(f"^{name}")).first.click()
+    await expect(seite.get_by_role("heading", name=name, level=1)).to_be_visible()
+
+
+async def test_jede_einstellung_hat_eine_seite(seite):
+    for name in ("MQTT-Broker", "InfluxDB", "GitHub", "Gitea", "Was gemeldet wird", "E-Mail", "Signal", "Neustart des Brokers",
+                 "Autoupdate", "Passwort"):
+        await oeffne_einstellung(seite, name)
+        await expect(seite.locator("main form").get_by_role("button").first).to_be_visible()
+
+
+async def test_tagesbericht_einstellen(seite, rush):
+    await oeffne_einstellung(seite, "Was gemeldet wird")
+    await seite.get_by_label("Uhrzeit").fill("07:30")
+    await seite.get_by_role("button", name="Speichern").click()
+    await expect(seite.get_by_text("Gespeichert", exact=True)).to_be_visible()
+    gespeichert = rush.api("einstellungen")["benachrichtigung"]
+    assert gespeichert["bericht"] and gespeichert["bericht_um"] == "07:30"
+
+
+async def test_ungespeichertes_geht_nicht_unbemerkt_verloren(seite):
+    gefragt = asyncio.Event()
+
+    async def bleibe(dialog):
+        await dialog.dismiss()
+        gefragt.set()
+    seite.on("dialog", bleibe)
+    await oeffne_einstellung(seite, "MQTT-Broker")
+    await seite.get_by_label("Adresse des Brokers").fill("broker.example.org")
+    await seite.get_by_role("link", name="Alle Einstellungen").click()
+    await asyncio.wait_for(gefragt.wait(), 10)
+    await expect(seite).to_have_url(re.compile("#einstellungen/mqtt$"))
+    await expect(seite.get_by_label("Adresse des Brokers")).to_have_value("broker.example.org")

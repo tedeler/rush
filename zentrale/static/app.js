@@ -142,7 +142,7 @@ BAU.uebersicht = (e, s) => {
     if (!Object.values(status.server).some(v => v.eingerichtet)) offen.push(["GitHub oder Gitea verbinden", "Sichert jede Version und bringt neue Skripte automatisch hierher.", "#einstellungen", "Verbinden"])
     if (status.mqtt.eingerichtet && !status.uebersetzt) offen.push(["Erstes Topic vereinheitlichen", "Ein altes Topic auswählen und ihm einen einheitlichen Namen geben.", "#topics", "Topics ansehen"])
     if (!status.skripte.length) offen.push(["Erstes Skript anlegen", "Mit einer Vorlage beginnen, der passende Test ist schon dabei.", "#skripte", "Skript anlegen"])
-    if (status.mqtt.eingerichtet && !status.benachrichtigung.kanaele.length) offen.push(["Benachrichtigung einrichten", "RUSH meldet sich per E-Mail oder Signal, wenn etwas deine Aufmerksamkeit braucht.", "#einstellungen", "Einrichten"])
+    if (status.mqtt.eingerichtet && !status.benachrichtigung.kanaele.length) offen.push(["Benachrichtigung einrichten", "RUSH meldet sich per E-Mail oder Signal bei Fehlern und einmal am Tag mit einem Bericht.", "#einstellungen", "Einrichten"])
     if (status.image_neu_bauen.length) offen.push(["Container aktualisieren", "Der feste Teil von RUSH hat eine neue Version. In Dockge beim Stack auf „Aktualisieren“ klicken."])
     return offen.length > 0 && h("section", {class: "abschnitt"}, h("h2", {}, "Nächste Schritte"), h("ul", {class: "schritte"}, offen.map(([t, d, z, k, befehl]) => h("li", {}, h("div", {}, h("b", {}, t), h("div", {class: "leise klein"}, d), befehl && h("code", {}, befehl)), z && h("a", {class: "knopf", href: z}, k)))))
   })
