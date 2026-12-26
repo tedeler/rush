@@ -1,8 +1,9 @@
-import {h, setze, bild, marke, knopf, api, hinweis, mache, dialog, frage, feld, haken, vor, uhr, datum, mehrzahl, pruefung, fertig} from "./basis.js"
+import {h, setze, bild, marke, knopf, api, hinweis, mache, dialog, frage, feld, haken, vor, uhr, datum, mehrzahl, pruefung, fertig, skriptPfad} from "./basis.js"
 import {laeufe} from "./laeufe.js"
 import {laufzeit, laufzeitKasten} from "./laufzeit.js"
 import {einstellungen, mqttZustand, influxZustand, gitZustand} from "./einstellungen.js"
-import {flach, live, oeffne} from "./live.js"
+import {flach, live, menue, oeffne} from "./live.js"
+import {ordnerDialog, ordnerWahl, skriptBaum} from "./ordner.js"
 
 const app = document.getElementById("app")
 let status = null, getrennt = false, seite = null, verlassen = null
@@ -115,7 +116,7 @@ const kopf = (titel, text, ...rechts) => h("div", {class: "seitenkopf"}, h("div"
 /** Malt einen Bereich nur neu, wenn sich seine Daten geändert haben. */
 function bereich(daten, male) {
   const e = h("div"); let alt
-  e.neu = () => { const d = JSON.stringify(daten()); if (d !== alt) { alt = d; setze(e, male()) } }
+  e.neu = trotzdem => { const d = JSON.stringify(daten()); if (trotzdem || d !== alt) { alt = d; setze(e, male()) } }
   e.neu(); return e
 }
 const skriptMarke = s => s.zustand === "aus" ? marke("ruhig", "Aus") : s.zustand === "fehler" ? marke("schlecht", "Fehler") : s.zustand === "läuft" ? marke("gut", "Läuft") : marke("ruhig", "Startet")
@@ -130,18 +131,17 @@ BAU.uebersicht = (e, s) => {
     const git = Object.values(status.server).filter(v => v.eingerichtet), gitGut = git.length && git.every(v => v.zustand === "ok"), gitOffen = git.every(v => !v.zustand)
     const titel = !m.eingerichtet ? "Fast fertig eingerichtet" : p.length ? mehrzahl(p.length, "Problem", "Probleme") : status.motor.zustand === "läuft" ? "Alles läuft" : "Skripte starten"
     return h("section", {class: "lage" + (p.length ? " schlecht" : "")},
-      h("div", {}, h("h1", {}, titel), h("p", {}, !m.eingerichtet ? "Verbinde den MQTT-Broker, dann siehst du sofort alle Topics." : p.length ? "Die Einzelheiten stehen darunter." : `${mehrzahl(m.topics, "Topic", "Topics")} am Broker, ${status.uebersetzt} vereinheitlicht, ${mehrzahl(status.wache.length, "Gerät oder Dienst", "Geräte und Dienste")} überwacht.`)),
+      h("div", {}, h("h1", {}, titel), h("p", {}, !m.eingerichtet ? "Verbinde den MQTT-Broker, dann siehst du sofort alle Topics." : p.length ? "Die Einzelheiten stehen darunter." : `${mehrzahl(m.topics, "Topic", "Topics")} am Broker, ${status.uebersetzt ? status.uebersetzt + " vereinheitlicht, " : ""}${mehrzahl(status.wache.length, "Gerät oder Dienst", "Geräte und Dienste")} überwacht.`)),
       h("ol", {class: "kette"},
         h("li", {class: gitOffen ? "aus" : gitGut ? "" : "schlecht"}, h("a", {href: "#versionen"}, h("b", {}, git.length ? git.map(v => v.name).join(" und ") : "Kein Git-Server"), h("span", {}, !git.length ? "Skripte nur hier gesichert" : gitGut ? `Abgeglichen ${vor(status.letzter_abgleich)}` : git.find(v => v.zustand !== "ok")?.text || "Abgleich steht aus"))),
         h("li", {class: status.motor.zustand === "läuft" ? "" : "schlecht"}, h("a", {href: "#skripte"}, h("b", {}, `Version ${status.version}`), h("span", {}, status.skripte.length ? `${laufen} von ${mehrzahl(status.skripte.length, "Skript läuft", "Skripten laufen")}` : "Noch keine eigenen Skripte"))),
         h("li", {class: !m.eingerichtet ? "aus" : m.verbunden ? "" : "schlecht"}, h("a", {href: "#topics"}, h("b", {}, "MQTT-Broker"), h("span", {}, !m.eingerichtet ? "Noch nicht eingerichtet" : m.verbunden ? m.host + (m.nur_lesen ? ", nur zuhören" : "") : m.fehler || "Verbindet …")))))
   })
   const problemliste = bereich(() => probleme(status), () => { const p = probleme(status); return p.length > 0 && h("section", {class: "abschnitt"}, h("h2", {}, "Das braucht Aufmerksamkeit"), h("ul", {class: "liste"}, p.map(x => h("li", {}, bild_z("schlecht"), h("a", {class: "haupt-text", href: "#" + x.z}, h("b", {}, x.t), h("span", {}, x.d)))))) })
-  const schritte = bereich(() => [status.mqtt.eingerichtet, Object.values(status.server).map(v => v.eingerichtet), status.uebersetzt, status.skripte.length, status.image_neu_bauen, status.benachrichtigung.kanaele.length], () => {
+  const schritte = bereich(() => [status.mqtt.eingerichtet, Object.values(status.server).map(v => v.eingerichtet), status.skripte.length, status.image_neu_bauen, status.benachrichtigung.kanaele.length], () => {
     const offen = []
     if (!status.mqtt.eingerichtet) offen.push(["MQTT-Broker verbinden", "Adresse, Benutzer und Passwort eintragen.", "#einstellungen/mqtt", "Verbinden"])
     if (!Object.values(status.server).some(v => v.eingerichtet)) offen.push(["GitHub oder Gitea verbinden", "Sichert jede Version und bringt neue Skripte automatisch hierher.", "#einstellungen", "Verbinden"])
-    if (status.mqtt.eingerichtet && !status.uebersetzt) offen.push(["Erstes Topic vereinheitlichen", "Ein altes Topic auswählen und ihm einen einheitlichen Namen geben.", "#topics", "Topics ansehen"])
     if (!status.skripte.length) offen.push(["Erstes Skript anlegen", "Mit einer Vorlage beginnen, der passende Test ist schon dabei.", "#skripte", "Skript anlegen"])
     if (status.mqtt.eingerichtet && !status.benachrichtigung.kanaele.length) offen.push(["Benachrichtigung einrichten", "RUSH meldet sich per E-Mail oder Signal bei Fehlern und einmal am Tag mit einem Bericht.", "#einstellungen", "Einrichten"])
     if (status.image_neu_bauen.length) offen.push(["Container aktualisieren", "Der feste Teil von RUSH hat eine neue Version. In Dockge beim Stack auf „Aktualisieren“ klicken."])
@@ -170,7 +170,7 @@ async function fuegeHinzu(gewaehlt) {
   const liste = (titel, art, zeile) => { const l = dateien.filter(x => x.pfad.startsWith(`skripte/${art}/`)); return l.length > 0 && h("div", {}, h("h3", {}, titel), h("ul", {class: "liste"}, l.map(x => h("li", {}, h("div", {class: "haupt-text"}, zeile(x)), marke(...stand[x.stand]))))) }
   const hatTest = x => { const t = "skripte/tests/test_" + name(x); return alle[t] || getestet.includes(t) }
   const inhalt = [!dateien.length && h("p", {}, "Hier ist kein Skript dabei."),
-    liste("Skripte", "regeln", x => [h("b", {}, x.titel || name(x)), h("span", {}, name(x) + (hatTest(x) ? "" : ", ohne eigenen Test"))]),
+    liste("Skripte", "regeln", x => [h("b", {}, x.titel || name(x)), h("span", {}, x.pfad.replace("skripte/regeln/", "") + (hatTest(x) ? "" : ", ohne eigenen Test"))]),
     liste("Tests", "tests", x => h("b", {class: "mono"}, name(x))), liste("Tabellen", "tabellen", x => h("b", {class: "mono"}, name(x))),
     dateien.some(x => x.stand === "ersetzt") && h("p", {class: "hilfe"}, "Was ersetzt wird, bleibt unter Versionen erhalten."),
     uebergangen.length > 0 && h("details", {open: !dateien.length}, h("summary", {class: "klein"}, mehrzahl(uebergangen.length, "Datei", "Dateien") + " übergangen"), h("ul", {class: "klein"}, uebergangen.map(u => h("li", {}, `${u.name}: ${u.grund}`))))]
@@ -184,12 +184,14 @@ async function fuegeHinzu(gewaehlt) {
 BAU.skripte = async (e, s, datei) => {
   if (datei) return editorSeite(e, s, datei)
   const dateien = h("input", {type: "file", multiple: true, accept: ".py,.zip,.yml", hidden: true, "aria-label": "Skripte und Tests auswählen", onchange: ev => { const gewaehlt = [...dateien.files]; dateien.value = ""; if (gewaehlt.length) mache(ev, () => fuegeHinzu(gewaehlt)) }})
-  const liste = bereich(() => status.skripte, () => status.skripte.length ? h("ul", {class: "liste"}, status.skripte.map(k => h("li", {},
+  const zeile = (k, verschiebe) => [
     h("input", {type: "checkbox", role: "switch", class: "schalter", checked: k.an, "aria-label": `${k.titel} einschalten`, onchange: ev => { ev.target.disabled = true; schalte(k, ev.target.checked).then(() => { ev.target.disabled = false; ev.target.checked = status.skripte.find(x => x.datei === k.datei)?.an }) }}),
     h("a", {class: "haupt-text", href: "#skripte/" + k.datei}, h("b", {}, k.titel), h("span", {}, k.zustand === "fehler" ? k.fehler.text : k.text || k.datei)),
-    !k.getestet && h("span", {class: "leise klein"}, "Ohne eigenen Test"), h("a", {class: "klein", href: "#protokoll/" + k.datei, title: "Ablauf ansehen"}, k.zuletzt ? "Zuletzt " + vor(k.zuletzt) : "Ablauf"), skriptMarke(k))))
+    !k.getestet && h("span", {class: "leise klein"}, "Ohne eigenen Test"), h("a", {class: "klein", href: "#protokoll/" + k.datei, title: "Ablauf ansehen"}, k.zuletzt ? "Zuletzt " + vor(k.zuletzt) : "Ablauf"), skriptMarke(k), verschiebe]
+  const nachladen = async () => { await hole(); liste.neu() }, baum = skriptBaum({zeile, status: () => status, nachladen, neuMalen: () => liste.neu(true)})
+  const liste = bereich(() => [status.skripte, status.ordner], () => status.skripte.length || status.ordner.length ? baum.male()
     : h("div", {class: "leer"}, h("h2", {}, "Noch keine Skripte"), h("p", {}, "Stelle eines aus echten Nachrichten zusammen, wähle eine Vorlage oder lass Claude ein Skript in dein Repository legen."), h("a", {class: "knopf haupt", href: "#live"}, "Zusammenstellen")))
-  setze(e, kopf("Skripte", "Jedes Skript wird vor dem Einschalten getestet.", h("a", {class: "knopf haupt", href: "#live"}, "Zusammenstellen"), knopf("Aus Vorlage", neuesSkript), knopf("Dateien hinzufügen", () => dateien.click(), {titel: "Skripte, Tests oder ein Zip. Du kannst sie auch auf diese Seite ziehen."})), dateien, liste)
+  setze(e, kopf("Skripte", "Jedes Skript wird vor dem Einschalten getestet.", h("a", {class: "knopf haupt", href: "#live"}, "Zusammenstellen"), knopf("Aus Vorlage", neuesSkript), knopf("Neuer Ordner", () => ordnerDialog(status, null, nachladen)), knopf("Dateien hinzufügen", () => dateien.click(), {titel: "Skripte, Tests oder ein Zip. Du kannst sie auch auf diese Seite ziehen."})), dateien, liste)
   // Dateien dürfen irgendwo auf die Seite fallen, sonst öffnet der Browser sie
   const ziel = h("div", {class: "ablage", hidden: true}, h("p", {}, "Skripte, Tests oder Zip hier loslassen")), ende = new AbortController(), hoere = (name, tun) => window.addEventListener(name, ev => { if (ev.dataTransfer?.types.includes("Files")) { ev.preventDefault(); tun(ev) } }, {signal: ende.signal})
   e.append(ziel)
@@ -197,26 +199,28 @@ BAU.skripte = async (e, s, datei) => {
   hoere("dragleave", ev => { if (!ev.relatedTarget) ziel.hidden = true })
   hoere("drop", ev => { ziel.hidden = true; const gezogen = [...ev.dataTransfer.files]; if (gezogen.length && !document.querySelector("dialog[open]")) mache(null, () => fuegeHinzu(gezogen)) })
   s.ende = () => ende.abort()
-  s.neu = () => liste.neu()
+  s.neu = () => { if (!baum.zieht()) liste.neu() }      // neu malen würde das Ziehen abbrechen
 }
 async function neuesSkript() {
   const v = await api("vorlagen")
   const name = h("input", {required: true, pattern: "[a-z][a-z0-9_]{0,60}", placeholder: "flurlicht", autocomplete: "off", autocapitalize: "off", spellcheck: "false", title: "Kleinbuchstaben, Ziffern und _"})
   const wahl = h("fieldset", {class: "vorlagen"}, v.map((x, i) => h("label", {}, h("input", {type: "radio", name: "vorlage", value: i, checked: x.name === "licht_nach_bewegung"}), h("b", {}, x.titel), h("span", {}, x.text))))
-  dialog("Skript anlegen", [h("div", {}, h("h3", {}, "Vorlage"), h("p", {class: "hilfe"}, "Zu jeder Vorlage gehört ein fertiger Test.")), wahl, feld("Dateiname", name, "Kleinbuchstaben, Ziffern und _")], {ja: "Weiter", tun: () => {
+  const ordner = status.ordner.length > 0 && ordnerWahl(status.ordner)
+  dialog("Skript anlegen", [h("div", {}, h("h3", {}, "Vorlage"), h("p", {class: "hilfe"}, "Zu jeder Vorlage gehört ein fertiger Test.")), wahl, feld("Dateiname", name, "Kleinbuchstaben, Ziffern und _"), ordner && feld("Ordner", ordner)], {ja: "Weiter", tun: () => {
     const x = v[wahl.querySelector(":checked").value], d = name.value + ".py"
     if (status.skripte.some(k => k.datei === d)) throw new Error("Ein Skript mit diesem Namen gibt es schon.")
-    localStorage.setItem("entwurf:" + d, JSON.stringify({neu: true, skript: x.inhalt, test: x.test.replaceAll("SKRIPT.py", d)}))
+    localStorage.setItem("entwurf:" + d, JSON.stringify({neu: true, ordner: ordner ? ordner.value : "", skript: x.inhalt, test: x.test.replaceAll("SKRIPT.py", d)}))
     location.hash = "skripte/" + d
   }})
   name.focus()
 }
 async function editorSeite(e, s, datei) {
   const {editor} = await import("./editor.js"), schluessel = "entwurf:" + datei, kasten = laufzeitKasten(datei)
-  const pfade = {skript: "skripte/regeln/" + datei, test: "skripte/tests/test_" + datei}
+  const entwurf = JSON.parse(localStorage.getItem(schluessel) || "null")
+  // Das Skript kann inzwischen in einem anderen Ordner liegen, deshalb jedes Mal nachsehen
+  const pfade = {get skript() { return skriptPfad(status, datei, entwurf?.ordner) }, test: "skripte/tests/test_" + datei}
   let [a, b] = await Promise.all([api("datei?pfad=" + pfade.skript), api("datei?pfad=" + pfade.test)])
   if (seite !== s) return
-  const entwurf = JSON.parse(localStorage.getItem(schluessel) || "null")
   if (a.inhalt == null && !entwurf) throw new Error(`${datei} gibt es nicht`)
   let gespeichert = {skript: a.inhalt ?? "", test: b.inhalt ?? ""}, blob = {skript: a.blob, test: b.blob}
   if (entwurf?.blob && JSON.stringify(entwurf.blob) !== JSON.stringify(blob)) hinweis("Das Skript wurde inzwischen woanders geändert. Du siehst deinen Entwurf.", true)
@@ -224,11 +228,11 @@ async function editorSeite(e, s, datei) {
   if (entwurf?.blob) blob = entwurf.blob
   const geaendert = () => text.skript !== gespeichert.skript || text.test !== gespeichert.test
   const zustand = h("span", {class: "klein leise"}), ergebnis = h("div", {"aria-live": "polite"}), felder = {}, reiter = {}
-  const merke = () => { geaendert() ? localStorage.setItem(schluessel, JSON.stringify({...text, blob, neu: blob.skript == null})) : localStorage.removeItem(schluessel); setze(zustand, geaendert() ? "Entwurf, noch nicht live" : "Live"); verwerfen.hidden = !geaendert() || blob.skript == null }
+  const merke = () => { geaendert() ? localStorage.setItem(schluessel, JSON.stringify({...text, blob, neu: blob.skript == null, ordner: entwurf?.ordner})) : localStorage.removeItem(schluessel); setze(zustand, geaendert() ? "Entwurf, noch nicht live" : "Live"); verwerfen.hidden = !geaendert() || blob.skript == null }
   const zu = k => { for (const n in felder) { felder[n].hidden = n !== k; reiter[n].setAttribute("aria-selected", n === k) } }
   const eds = {}
   const aenderungen = () => ["skript", "test"].filter(k => text[k] !== gespeichert[k]).map(k => ({pfad: pfade[k], inhalt: text[k].trim() ? text[k] : k === "test" ? null : text[k], blob: blob[k]})).filter(x => x.inhalt != null || x.blob)
-  const springe = (d, zeile) => { const k = d.includes("/tests/") ? "test" : "skript"; zu(k); eds[k].zeile(zeile) }
+  const springe = (d, zeile) => { const k = d.startsWith("skripte/tests/") ? "test" : "skript"; zu(k); eds[k].zeile(zeile) }
   const zeigeErgebnis = p => { setze(ergebnis, pruefung(p, springe)); ergebnis.scrollIntoView({block: "nearest", behavior: "smooth"}) }
   const pruefe = ev => mache(ev, async () => zeigeErgebnis((await api("pruefen", {aenderungen: geaendert() ? aenderungen() : [{pfad: pfade.skript, inhalt: text.skript, blob: blob.skript}]})).pruefung))
   const lade = async () => { [a, b] = await Promise.all([api("datei?pfad=" + pfade.skript), api("datei?pfad=" + pfade.test)]); gespeichert = {skript: a.inhalt ?? "", test: b.inhalt ?? ""}; blob = {skript: a.blob, test: b.blob} }
@@ -258,11 +262,11 @@ async function editorSeite(e, s, datei) {
   }), {art: "blass gefahr"})
   loeschen.hidden = blob.skript == null
   const kopfzeile = bereich(() => status.skripte.find(k => k.datei === datei), () => { const k = status.skripte.find(x => x.datei === datei); return k ? [h("div", {class: "reihe"}, skriptMarke(k), h("span", {class: "leise klein"}, k.geladen ? "geladen " + uhr(k.geladen) : "")), k.fehler && h("div", {class: "kasten schlecht", style: "margin-top:12px"}, h("b", {}, "Letzter Fehler im Betrieb, " + uhr(k.fehler.zeit)), h("pre", {}, k.fehler.text), h("a", {href: "#protokoll/" + datei}, "Im Protokoll ansehen"))] : marke("ruhig", "Neu") })
-  setze(e, h("p", {class: "klein", style: "margin-bottom:8px"}, h("a", {href: "#skripte"}, "Alle Skripte")),
+  setze(e, h("div", {class: "klein reihe", style: "margin-bottom:8px;gap:4px"}, h("a", {href: "#skripte"}, "Alle Skripte"), bereich(() => pfade.skript, () => h("span", {class: "leise"}, pfade.skript.split("/").slice(2, -1).map(o => " / " + o)))),
     h("div", {class: "seitenkopf"}, h("div", {}, h("h1", {}, datei), h("div", {style: "margin-top:8px"}, kopfzeile)), h("div", {class: "reihe"}, zustand, verwerfen, loeschen, a.plan && knopf("Im Baukasten öffnen", () => oeffne(a.plan, datei, {skript: a.blob, test: b.blob})), knopf("Nur testen", pruefe), knopf("Testen und live schalten", speichere, {art: "haupt", titel: "Strg+S"}))),
     h("div", {class: "reiter", role: "tablist"}, ["skript", "test"].map(k => reiter[k] = h("button", {type: "button", role: "tab", onclick: () => zu(k)}, k === "skript" ? "Skript" : "Test dazu"))),
     ["skript", "test"].map(k => felder[k] = h("div", {class: "editor", role: "tabpanel"})), h("div", {style: "margin-top:16px"}, ergebnis), kasten)
-  for (const k of ["skript", "test"]) eds[k] = editor({eltern: felder[k], inhalt: text[k], sprache: "python", beiSpeichern: () => speichere(), beiAenderung: t => { text[k] = t; setze(ergebnis); merke() }})
+  for (const k of ["skript", "test"]) eds[k] = editor({eltern: felder[k], inhalt: text[k], sprache: "python", pfad: pfade[k], beiSpeichern: () => speichere(), beiAenderung: t => { text[k] = t; setze(ergebnis); merke() }})
   zu("skript"); merke()
   s.neu = () => { kopfzeile.neu(); kasten.neu() }; s.ende = () => { for (const k in eds) eds[k].weg() }
 }
@@ -273,18 +277,22 @@ BAU.live = (e, s, filter = "") => live(e, s, {filter, kopf, status: () => status
 // ---------- Topics ----------
 BAU.topics = async (e, s, teil, wort) => {
   if (teil === "suche") teil = ""
-  const reiter = h("div", {class: "reiter", role: "tablist"}, [["", "Am Broker"], ["tabelle", "Vereinheitlicht"], ["befehle", "Befehle"], ["statistik", "Statistik"]].map(([k, t]) => h("button", {type: "button", role: "tab", "aria-selected": String((teil || "") === k), onclick: () => location.hash = "topics" + (k && "/" + k)}, t)))
+  // Vereinheitlichen braucht man selten, deshalb liegt es eine Ebene tiefer hinter „⋯“
+  const tiefer = ["tabelle", "befehle"].includes(teil)
+  const reiter = h("div", {class: "reiter", role: "tablist"}, (tiefer ? [["tabelle", "Vereinheitlicht"], ["befehle", "Befehle"]] : [["", "Am Broker"], ["statistik", "Statistik"]]).map(([k, t]) => h("button", {type: "button", role: "tab", "aria-selected": String((teil || "") === k), onclick: () => location.hash = "topics" + (k && "/" + k)}, t)))
+  const zurueck = h("a", {class: "zurueck", href: "#topics"}, bild("zurueck"), "Alle Topics")
+  const mehr = (name, punkte) => { const k = h("button", {type: "button", class: "mehr", "aria-haspopup": "menu", "aria-label": name, onclick: () => { const r = k.getBoundingClientRect(); menue(r.right - 300, r.bottom + 4, {topic: name}, punkte) }}, "⋯"); return k }
   let tab = await api("tabellen")
   if (seite !== s) return
   const nachladen = async () => { tab = await api("tabellen"); await hole(); zeige() }
   if (teil === "tabelle") {
-    setze(e, kopf("Topics", "Diese alten Topics werden in ein einheitliches Format übersetzt. Automationen nutzen nur die neuen.", knopf("Übersetzung hinzufügen", () => uebersetze({}, nachladen), {art: "haupt"})), reiter,
+    setze(e, zurueck, kopf("Vereinheitlichen", "Diese alten Topics werden in ein einheitliches Format übersetzt. Automationen nutzen nur die neuen.", knopf("Übersetzung hinzufügen", () => uebersetze({}, nachladen), {art: "haupt"})), reiter,
       tab.werte.length ? h("ul", {class: "liste"}, tab.werte.map(w => h("li", {}, h("button", {type: "button", class: "haupt-text", onclick: () => uebersetze(w, nachladen, w.nach)}, h("b", {class: "mono"}, w.nach), h("span", {}, `aus ${w.von}${w.feld ? ", Feld " + w.feld : ""}`)), h("span", {class: "leise klein"}, {zahl: "Zahl", schalter: "Schalter", text: "Text"}[w.typ]), w.stumm_nach && h("span", {class: "leise klein"}, `überwacht, ${dauer(w.stumm_nach)}`))))
-        : h("div", {class: "leer"}, h("h2", {}, "Noch nichts vereinheitlicht"), h("p", {}, "Wähle unter „Am Broker“ ein Topic aus und gib ihm einen einheitlichen Namen. Das alte Topic bleibt bestehen."), h("a", {class: "knopf", href: "#topics"}, "Topics am Broker ansehen")))
+        : h("div", {class: "leer"}, h("h2", {}, "Noch nichts vereinheitlicht"), h("p", {}, "Wähle unter „Am Broker“ ein Topic aus und gib ihm über „⋯“ einen einheitlichen Namen. Das alte Topic bleibt bestehen."), h("a", {class: "knopf", href: "#topics"}, "Topics am Broker ansehen")))
     return
   }
   if (teil === "befehle") {
-    setze(e, kopf("Topics", "Befehle an haus/…/set gehen übersetzt an das jeweilige Gerät.", knopf("Befehl hinzufügen", () => befehl({}, nachladen), {art: "haupt"})), reiter,
+    setze(e, zurueck, kopf("Vereinheitlichen", "Befehle an haus/…/set gehen übersetzt an das jeweilige Gerät.", knopf("Befehl hinzufügen", () => befehl({}, nachladen), {art: "haupt"})), reiter,
       tab.befehle.length ? h("ul", {class: "liste"}, tab.befehle.map(w => h("li", {}, h("button", {type: "button", class: "haupt-text", onclick: () => befehl(w, nachladen, w.von)}, h("b", {class: "mono"}, w.von), h("span", {}, "an " + w.nach)), h("span", {class: "leise klein"}, w.werte ? Object.keys(w.werte).join(", ") : "unverändert"))))
         : h("div", {class: "leer"}, h("h2", {}, "Noch keine Befehle"), h("p", {}, "Damit ein Skript eine Lampe schalten kann, braucht es hier einen Eintrag von haus/…/set zum Topic der Lampe.")))
     return
@@ -324,9 +332,9 @@ BAU.topics = async (e, s, teil, wort) => {
     setze(detail, h("div", {class: "name"}, name), h("div", {class: "leise klein"}, `${t.retained && t.anzahl === 1 ? "Gespeicherte Nachricht" : "Zuletzt " + uhr(t.zeit)}, ${mehrzahl(t.anzahl, "Nachricht", "Nachrichten")} seit dem Start`), h("pre", {class: "nachricht"}, schoen),
       t.statistik && h("div", {class: "klein"}, "Format: ", Object.entries(t.statistik.formate).sort((a, b) => b[1] - a[1]).map(([f, n], i, l) => (i ? ", " : "") + f + (l.length > 1 ? ` (${zahlText(n)})` : "")), t.statistik.takt && h("div", {class: "leise"}, "Im Mittel alle " + takte(t.statistik.takt))),
       nachVon[name]?.map(w => h("div", {class: "klein"}, "Wird zu ", h("b", {class: "mono"}, w.nach))),
-      h("div", {class: "reihe"}, !name.startsWith("haus/") && !t.binaer && knopf("Vereinheitlichen", () => uebersetze({von: name, roh: t.wert}, nachladen), {art: "haupt"}), !t.binaer && knopf("Nachricht senden", () => sende(name, t.wert)), knopf("Name kopieren", () => kopiere(name))))
+      h("div", {class: "reihe"}, !t.binaer && knopf("Nachricht senden", () => sende(name, t.wert)), knopf("Name kopieren", () => kopiere(name)), !name.startsWith("haus/") && !t.binaer && mehr("Mehr zu " + name, [["Topic vereinheitlichen", () => uebersetze({von: name, roh: t.wert}, nachladen)]])))
   }
-  setze(e, kopf("Topics", "Alles, was gerade über den Broker läuft."), reiter, h("div", {class: "topics"}, h("div", {}, suche, zahl, liste), detail))
+  setze(e, kopf("Topics", "Alles, was gerade über den Broker läuft.", mehr("Mehr zu Topics", [["Vereinheitlichte Topics", () => location.hash = "topics/tabelle"], ["Befehle an Geräte", () => location.hash = "topics/befehle"]])), reiter, h("div", {class: "topics"}, h("div", {}, suche, zahl, liste), detail))
   s.neu = lade; await lade()
 }
 const zahlText = n => n.toLocaleString("de-DE")
@@ -455,7 +463,7 @@ BAU.ueberwachung = async (e, s) => {
   const teil = [bereich(() => sortiert("dienst"), () => { const l = sortiert("dienst"); return l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => dienst(tab.dienste.find(d => d.name === w.name) || {}, danach, w.name)))) : h("div", {class: "leer"}, h("p", {}, "Noch kein Dienst eingetragen.")) }),
     bereich(() => [sortiert("gruppe"), status.neustart, status.mqtt.nur_lesen], () => { const l = sortiert("gruppe"), n = status.neustart; return [l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => gruppe(tab.gruppen.find(g => g.name === w.name) || {}, danach, w.name)))) : h("div", {class: "leer"}, h("p", {}, "Noch keine Gruppe eingetragen.")),
       l.some(w => w.neustart) && h("p", {class: "leise klein", style: "margin-top:10px"}, !n.an ? ["Der Neustart des Brokers ist noch nicht eingerichtet. ", h("a", {href: "#einstellungen/neustart"}, "Einrichten")] : status.mqtt.nur_lesen ? "Solange „Nur zuhören“ an ist, startet RUSH den Broker nicht neu." : n.fehler ? "Letzter Neustart des Brokers fehlgeschlagen: " + n.fehler : n.letzter ? "Broker zuletzt neu gestartet " + vor(n.letzter) : "RUSH startet den Broker bei Funkstille neu.")] }),
-    bereich(() => sortiert("geraet"), () => { const l = sortiert("geraet"); return l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => { const x = tab.werte.find(y => y.nach === "haus/" + w.name); if (x) uebersetze(x, danach, x.nach) }))) : h("div", {class: "leer"}, h("p", {}, "Wähle beim Vereinheitlichen eines Topics „Bei Funkstille“ eine Zeit. Dann erscheint das Gerät hier.")) })]
+    bereich(() => sortiert("geraet"), () => { const l = sortiert("geraet"); return l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => { const x = tab.werte.find(y => y.nach === "haus/" + w.name); if (x) uebersetze(x, danach, x.nach) }))) : h("div", {class: "leer"}, h("p", {}, "Wähle unter Topics ein Topic aus, dann „⋯“ und „Topic vereinheitlichen“. Mit einer Zeit bei „Bei Funkstille“ erscheint das Gerät hier.")) })]
   setze(e, kopf("Überwachung", "Störungen erscheinen hier und in Home Assistant als Problem-Sensor.", h("div", {class: "reihe"}, knopf("Als Text", ev => mache(ev, () => alsText(danach)), {art: "blass", titel: "Alle Dienste und Gruppen auf einmal bearbeiten"}), knopf("Gruppe hinzufügen", () => gruppe({}, danach)), knopf("Dienst hinzufügen", () => dienst({}, danach), {art: "haupt"}))),
     h("section", {}, h("h2", {style: "margin-bottom:10px"}, "Dienste"), teil[0]), h("section", {class: "abschnitt"}, h("h2", {}, "Topic-Gruppen"), teil[1]), h("section", {class: "abschnitt"}, h("h2", {}, "Geräte"), teil[2]))
   ticke(); const uhrwerk = setInterval(ticke, 1000); s.ende = () => clearInterval(uhrwerk)
@@ -553,10 +561,12 @@ BAU.einstellungen = (e, s, wahl, name) => einstellungen(e, s, wahl, name, {kopf,
 // ---------- Credits ----------
 const CREDITS = [
   ["Ideen", [["she – smart home engine", "https://github.com/hobbyquaker/she", "Sebastian Raff (hobbyquaker)", "GPL-3.0",
-    "Von dort stammen die Ideen für Befehle mit Bestätigung, gebündelte Meldungen, das Alter eines Werts, Senden nur bei Änderung, Zeitfenster mit Sonnenstand, Szenen als Topic und die Seite Laufzeit. In RUSH sind sie neu geschrieben, Code aus she ist nicht enthalten."]]],
+    "Von dort stammen die Ideen für Befehle mit Bestätigung, gebündelte Meldungen, das Alter eines Werts, Senden nur bei Änderung, Zeitfenster mit Sonnenstand, Szenen als Topic, Ordner für Skripte und die Seite Laufzeit. In RUSH sind sie neu geschrieben, Code aus she ist nicht enthalten."]]],
   ["Darauf baut RUSH auf", [
     ["HABApp", "https://github.com/spacemanspiff2007/HABApp", "spacemanspiff2007", "EUPL-1.2", "Führt die Skripte aus."],
     ["CodeMirror", "https://codemirror.net", "Marijn Haverbeke und Mitwirkende", "MIT", "Der Editor für Skripte und Tests."],
+    ["Jedi", "https://github.com/davidhalter/jedi", "David Halter und Mitwirkende", "MIT", "Vorschläge und Beschreibungen im Editor."],
+    ["Pyflakes", "https://github.com/PyCQA/pyflakes", "Python Code Quality Authority", "MIT", "Fehler im Quelltext, noch während du schreibst."],
     ["Figtree", "https://github.com/erikdkennedy/figtree", "Erik Kennedy", "SIL Open Font License", "Die Schrift der Oberfläche."]]]]
 BAU.credits = e => setze(e, kopf("Credits", "Danke an die Menschen, auf deren Arbeit und Ideen RUSH aufbaut."), CREDITS.map(([titel, liste]) => h("section", {class: "abschnitt credits"}, h("h2", {}, titel), h("ul", {class: "liste"},
   liste.map(([name, url, autor, lizenz, text]) => h("li", {}, h("div", {class: "haupt-text"}, h("a", {href: url, target: "_blank", rel: "noopener noreferrer"}, h("b", {}, name)), h("span", {}, "von " + autor + (lizenz && ", Lizenz " + lizenz)), h("p", {}, text))))))))

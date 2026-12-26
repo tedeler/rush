@@ -91,6 +91,7 @@ class Umgebung:
             self.git("clone", "-q", self.server, self.kopie, cwd=self.server)
         self.git("pull", "-q", "--ff-only")
         for name, inhalt in dateien.items():
+            (self.kopie / name).parent.mkdir(parents=True, exist_ok=True)
             (self.kopie / name).write_text(inhalt)
         self.git("add", "-A")
         self.git("commit", "-q", "-m", nachricht)

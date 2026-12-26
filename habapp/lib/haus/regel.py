@@ -397,7 +397,10 @@ class Regel(HABApp.Rule):
         Befehl(self, topic, wert, bestaetigung, feld, erwartet, toleranz, zeit, versuche, bei_erfolg, bei_fehler)
 
     def sende(self, topic, wert, behalten=False, nur_aenderung=False):
-        """nur_aenderung: nur, wenn dieses Skript zuletzt etwas anderes gesendet hat. Für berechnete Werte, nicht für Befehle:
+        """Sendet einen Wert an genau ein Topic.
+
+        behalten: Der Broker merkt sich den Wert (retained). Für Werte richtig, für Befehle nie.
+        nur_aenderung: nur, wenn dieses Skript zuletzt etwas anderes gesendet hat. Für berechnete Werte, nicht für Befehle:
         Ein von Hand geschaltetes Gerät bekäme den Befehl sonst nicht noch einmal."""
         if nur_aenderung:
             zuletzt = self._gesendet.get(topic, self._letzter(topic))
@@ -426,15 +429,17 @@ class Regel(HABApp.Rule):
         ausloeser.uhren.append(self.run.at(trigger, laeufe.als_aufruf(self, name, funktion, ausloeser)))
 
     def alle(self, sekunden, funktion):
+        """Ruft funktion() immer wieder in diesem Abstand auf."""
         self._nach_plan(self.run.trigger.interval(sekunden, sekunden), f"Alle {sekunden} Sekunden", funktion)
 
     def taeglich(self, uhrzeit, funktion):
-        """uhrzeit als '07:30'"""
+        """Ruft funktion() jeden Tag auf, uhrzeit als '07:30'."""
         self._nach_plan(self.run.trigger.time(uhrzeit + ":00" if uhrzeit.count(":") == 1 else uhrzeit), f"Täglich {uhrzeit}", funktion)
 
     def bei_sonnenaufgang(self, funktion, versatz=0):
+        """Ruft funktion() bei Sonnenaufgang auf. versatz in Sekunden, negativ heißt vorher."""
         self._nach_plan(self.run.trigger.sunrise().offset(versatz), "Sonnenaufgang", funktion)
 
     def bei_sonnenuntergang(self, funktion, versatz=0):
-        """versatz in Sekunden, negativ heißt vorher"""
+        """Ruft funktion() bei Sonnenuntergang auf. versatz in Sekunden, negativ heißt vorher."""
         self._nach_plan(self.run.trigger.sunset().offset(versatz), "Sonnenuntergang", funktion)

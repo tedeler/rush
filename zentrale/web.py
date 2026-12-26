@@ -12,7 +12,7 @@ from yarl import URL
 
 from haus import influx
 from haus.tabellen import TabellenFehler
-from zentrale import baukasten, hochladen, kanaele, laeufe, lage, laufzeit, mqtt, tabellen
+from zentrale import baukasten, hochladen, kanaele, laeufe, lage, laufzeit, mqtt, ordner, tabellen
 from zentrale.ablage import QUELLE, SERVER
 from zentrale.ablauf import Meldung, git_klartext
 from zentrale.benachrichtigung import mit_praefix
@@ -23,7 +23,7 @@ from zentrale.waechter import rufe
 STATIC = Path(__file__).with_name("static")
 VORLAGEN = Path(__file__).with_name("vorlagen")
 COOKIE, DAUER = "zentrale", 60 * 86400
-ERLAUBT = re.compile(r"skripte/(regeln/[a-z][a-z0-9_]{0,60}\.py|tests/test_[a-z0-9_]{1,60}\.py|"
+ERLAUBT = re.compile(rf"skripte/(regeln/(?:{ordner.NAME}/){{0,{ordner.TIEFE}}}[a-z][a-z0-9_]{{0,60}}\.py|tests/test_[a-z0-9_]{{1,60}}\.py|"
                      r"tabellen/(topics|dienste)\.yml)")
 OFFEN = {"/api/gesund", "/api/sitzung", "/api/einrichten", "/api/anmelden"}
 Z = web.AppKey("zentrale", object)
@@ -230,7 +230,7 @@ async def datei(anfrage):
     z, pfad = anfrage.app[Z], _pfad(anfrage.query.get("pfad"))
     dateien = await z.repo.dateien("main", "skripte")
     inhalt = await z.repo.datei("main", pfad) if pfad in dateien else None
-    plan = baukasten.lies_plan(inhalt, Path(pfad).name) if inhalt and "/regeln/" in pfad else None
+    plan = baukasten.lies_plan(inhalt, Path(pfad).name) if inhalt and pfad.startswith(ordner.WURZEL) else None
     return web.json_response({"pfad": pfad, "blob": dateien.get(pfad), "inhalt": inhalt, "plan": plan})
 
 
@@ -258,7 +258,7 @@ async def pruefen(anfrage):
 async def speichern(anfrage):
     d = await _daten(anfrage, "aenderungen")
     inhalte, stand = _aenderungen(d)
-    namen = ", ".join(sorted(Path(p).name for p in inhalte if "/tests/" not in p) or
+    namen = ", ".join(sorted(Path(p).name for p in inhalte if not p.startswith("skripte/tests/")) or
                       sorted(Path(p).name for p in inhalte))
     verb = "gelöscht" if all(i is None for i in inhalte.values()) else \
         "angelegt" if all(b is None for b in stand.values()) else "geändert"
@@ -274,6 +274,8 @@ async def lade_hoch(anfrage):
     vorhanden = await z.repo.dateien("main", "skripte")
     dateien = []
     for pfad, inhalt in sorted(ergebnis["dateien"].items()):
+        if pfad.startswith(ordner.WURZEL):      # ein vorhandenes Skript bleibt in seinem Ordner
+            pfad = ordner.finde(vorhanden, Path(pfad).name) or pfad
         alt = await z.repo.datei("main", pfad) if pfad in vorhanden else None
         inhalt = inhalt.replace("\r\n", "\n").rstrip() + "\n"
         dateien.append({"pfad": pfad, "inhalt": inhalt, "blob": vorhanden.get(pfad), "titel": lage.beschreibung(inhalt)[0],
@@ -285,8 +287,7 @@ async def lade_hoch(anfrage):
 @routen.post("/api/skripte/schalten")
 async def schalten(anfrage):
     z, d = anfrage.app[Z], await _daten(anfrage, "datei", "an")
-    pfad = _pfad(f"skripte/regeln/{d['datei']}")
-    if pfad not in await z.repo.dateien("main", "skripte"):
+    if not ordner.finde(await z.repo.dateien("main", "skripte"), d["datei"]):
         raise Meldung("Dieses Skript gibt es nicht.", 404)
     aus = set(tabellen.lies(await z.repo.datei("main", tabellen.AUS)) or [])
     (aus.discard if d["an"] else aus.add)(d["datei"])
@@ -294,6 +295,39 @@ async def schalten(anfrage):
         ("".join(f"- {n}\n" for n in sorted(aus)) or "[]\n")
     return web.json_response(await z.aendere(
         {tabellen.AUS: text}, f"{d['datei']} {'ein' if d['an'] else 'aus'}geschaltet"))
+
+
+async def _ziehe_um(z, pfade, plan, nachricht):
+    """Gibt es inzwischen einen anderen Stand, meldet aendere() das, statt das Falsche zu verschieben."""
+    aenderungen, umzug = plan
+    stand = {p: pfade.get(p) for p in (*aenderungen, *umzug, *umzug.values())}
+    return web.json_response(await z.aendere(aenderungen, nachricht, stand, umzug=umzug))
+
+
+@routen.post("/api/skripte/verschieben")
+async def verschiebe_skript(anfrage):
+    """{'datei': 'licht.py', 'ordner': 'Flur/Decke'}, leer ist die oberste Ebene. Fehlt der Ordner, entsteht er."""
+    z, d = anfrage.app[Z], await _daten(anfrage, "datei", "ordner")
+    pfade = await z.repo.dateien("main", "skripte")
+    plan = ordner.verschiebe_skript(pfade, d["datei"], d["ordner"])
+    ziel = next((ordner.von(p) for p in plan[1].values()), "")
+    return await _ziehe_um(z, pfade, plan, f"{d['datei']} " + (f"in den Ordner {ziel} verschoben" if ziel else "aus dem Ordner geholt"))
+
+
+@routen.post("/api/skripte/ordner")
+async def aendere_ordner(anfrage):
+    """{'alt': null, 'neu': 'Flur'} legt an, {'alt': 'Flur', 'neu': 'Haus/Flur'} verschiebt oder benennt um,
+    {'alt': 'Flur', 'neu': null} löst auf, die Skripte darin bleiben."""
+    z, d = anfrage.app[Z], await _daten(anfrage, "alt", "neu")
+    pfade, alt, neu = await z.repo.dateien("main", "skripte"), d["alt"], d["neu"]
+    if not all(o is None or isinstance(o, str) for o in (alt, neu)):
+        raise Meldung("Ungültiger Ordner", 400)
+    if alt is None:
+        plan, text = ordner.lege_an(pfade, neu or ""), f"Ordner {neu} angelegt"
+    else:
+        plan = ordner.verschiebe(pfade, alt, neu)
+        text = f"Ordner {alt} aufgelöst" if neu is None else f"Ordner {alt} heißt jetzt {neu}"
+    return await _ziehe_um(z, pfade, plan, " ".join(text.split()))
 
 
 @routen.post("/api/baukasten")
@@ -317,6 +351,55 @@ async def vorlagen(_anfrage):
         liste.append({"name": d.stem, "titel": titel, "text": text, "inhalt": quelle,
                       "test": d.with_name(f"test_{d.name}").read_text("utf-8")})
     return web.json_response(liste)
+
+
+# ---- Codehilfe im Editor ----
+
+async def _bekannte_topics(z):
+    """Alle Topics am Broker und in den Tabellen, dazu der letzte Wert, soweit bekannt"""
+    t = tabellen.lies(await z.repo.datei("main", tabellen.TOPICS))
+    return {*z.beobachter.topics, *(w["nach"] for w in t.get("werte") or []), *(b["von"] for b in t.get("befehle") or [])}
+
+
+@routen.get("/api/code/topics")
+async def code_topics(anfrage):
+    """Vorschläge für ein Topic: einheitliche zuerst, dann solche, die mit der Suche beginnen."""
+    z, suche = anfrage.app[Z], anfrage.query.get("suche", "").lower()
+    treffer = sorted((t for t in await _bekannte_topics(z) if all(w in t.lower() for w in suche.split())),
+                     key=lambda t: (not t.startswith("haus/"), not t.lower().startswith(suche), t))[:100]
+    werte = {t: z.beobachter.eintrag(t, kurz=True) for t in treffer}
+    return web.json_response([{"topic": t, "wert": e["wert"][:60] if (e := werte[t]) and not e["binaer"] else None}
+                              for t in treffer])
+
+
+@routen.post("/api/code/{art}")
+async def code(anfrage):
+    z, d, art = anfrage.app[Z], await _daten(anfrage, "pfad", "text"), anfrage.match_info["art"]
+    if art not in ("vervollstaendige", "beschreibe", "signatur", "doku", "pruefe"):
+        raise Meldung("Das gibt es nicht.", 404)
+    pfad, text = _pfad(d["pfad"]), d["text"]
+    if not pfad.endswith(".py") or not isinstance(text, str) or len(text) > 500_000:
+        raise Meldung("Ungültige Anfrage", 400)
+    mehr = {}
+    if art != "pruefe":
+        if type(d.get("stelle")) is not int or not 0 <= d["stelle"] <= 1_000_000:
+            raise Meldung("Ungültige Anfrage", 400)
+        mehr["stelle"] = d["stelle"]
+    if art == "beschreibe":
+        mehr["name"] = str(d.get("name", ""))
+    antwort = await z.codehilfe.frage(art, text=text, pfad=pfad, **mehr)
+    if art == "pruefe":
+        antwort = {"funde": antwort.get("funde", []) + await _unbekannte_topics(z, antwort.get("topics", []))}
+    return web.json_response(antwort)
+
+
+async def _unbekannte_topics(z, benutzt):
+    if not benutzt or not z.beobachter.verbunden:       # ohne Broker wäre jedes Topic unbekannt
+        return []
+    bekannt = await _bekannte_topics(z)
+    return [{"von": t["von"], "bis": t["bis"], "stufe": "info",
+             "text": "Zu diesem Topic kam noch keine Nachricht, und in den Tabellen steht es auch nicht. Vertippt?"}
+            for t in benutzt if t["topic"] not in bekannt]
 
 
 # ---- Topics und Tabellen ----

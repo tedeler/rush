@@ -2,12 +2,12 @@
 
 Python-Skripte für die Hausautomation über MQTT, mit Weboberfläche. Ersatz für Node-RED und Monit, Home Assistant bleibt.
 
-- **Skripte** im Browser schreiben, als Zip hochladen, testen und schalten. Darunter arbeitet [HABApp](https://habapp.readthedocs.io).
+- **Skripte** im Browser schreiben, als Zip hochladen, testen und schalten, auf Wunsch in Ordnern, auch verschachtelt. Darunter arbeitet [HABApp](https://habapp.readthedocs.io).
 - **Befehle mit Bestätigung**: `self.befehl(...)` prüft, ob das Gerät reagiert hat, und versucht es sonst noch einmal.
 - **Ablaufprotokoll**: Wann welches Skript mit welchem Wert ausgelöst wurde und was es wohin gesendet hat, 30 Tage zurück.
 - **Laufzeit**: Speicher, CPU, Nachrichten und Aufrufe über den letzten Tag, dazu je Skript alle Auslöser und Timer mit Anzahl,
   Dauer und nächstem Lauf.
-- **Topics** ansehen und uneinheitliche Topics und Formate nach `haus/...` übersetzen.
+- **Topics** ansehen und uneinheitliche Topics und Formate nach `haus/...` übersetzen (im Menü „⋯“).
 - **Live-Ansicht** aller Nachrichten. Das Kontextmenü einer Nachricht macht sie zum Auslöser, zur Bedingung oder zur Aktion,
   der Baukasten daneben setzt daraus ein Skript mit Test zusammen.
 - **Statistik** über Topics, Formate und uneinheitliche Schreibweisen, auch zum Herunterladen oder als Text für einen KI-Agenten.
@@ -51,6 +51,19 @@ auf gleichem Stand. Der Ablauf bei jedem Abgleich:
 2. In einem getrennten Ordner testen. Bei roten Tests läuft der alte Stand weiter.
 3. Live schalten. Nur die geänderten Skripte laden neu, Timer anderer Skripte laufen weiter.
 4. Den geprüften Stand an die Server übertragen.
+
+Die Ordner aus der Oberfläche sind echte Verzeichnisse unter `skripte/regeln/` und lassen sich auch dort anlegen. Ein Skript
+heißt überall nach seiner Datei, deshalb gibt es jeden Dateinamen nur einmal, auch in verschiedenen Ordnern. Beim Verschieben
+läuft es ohne Unterbrechung weiter und behält Test, Ablauf und Schalter. Die Tests liegen alle in `skripte/tests/`.
+
+## Skripte im Editor schreiben
+
+Der Editor schlägt beim Tippen vor, was an dieser Stelle passt: die Befehle von RUSH mit ihrer Beschreibung, eigene
+Funktionen, die Topics vom Broker und aus den Tabellen mit ihrem letzten Wert und die Felder einer JSON-Nachricht.
+Tab oder Enter übernimmt, Strg+Leertaste öffnet die Vorschläge von Hand. In den Klammern eines Aufrufs stehen seine Parameter,
+beim Zeigen mit der Maus erscheint die Beschreibung, über einem Topic die letzte Nachricht. Fehler sind sofort
+unterstrichen, auch solche, die nur hier welche sind: ein vertippter Befehl, eine Funktion mit der falschen Zahl von
+Werten oder ein Topic, das es nicht gibt. Alles davon läuft auf dem eigenen Server, nichts geht ins Internet.
 
 ## Überwachung und Neustart des Brokers
 
@@ -104,6 +117,7 @@ starten. Im Protokoll steht dann ein neuer Einrichtungscode.
 | `zentrale/` | Weboberfläche, Versionen, Autoupdate |
 | `habapp/` | Konfiguration und gemeinsamer Code der Skripte |
 | `tests/` | Tests für Tabellen, System und Vorlagen |
+| `werkzeuge/` | baut CodeMirror für den Editor neu: `npm ci && npm run baue` in `werkzeuge/codemirror` |
 | `neustart.py` | Helfer, der auf einem anderen Host den Broker neu startet |
 | `start.py` | startet alles und holt bei Problemen die vorige Version zurück |
 
@@ -133,5 +147,5 @@ in Dockge einen bestimmten Stand festhält, schaltet zusätzlich das Autoupdate 
 
 Einige Ideen stammen aus [she – smart home engine](https://github.com/hobbyquaker/she) von Sebastian Raff
 ([hobbyquaker](https://github.com/hobbyquaker)), GPL-3.0: Befehle mit Bestätigung, gebündelte Meldungen, das Alter eines
-Werts, Senden nur bei Änderung, Zeitfenster mit Sonnenstand, Szenen als Topic und die Seite Laufzeit. Sie sind hier neu geschrieben, Code aus
+Werts, Senden nur bei Änderung, Zeitfenster mit Sonnenstand, Szenen als Topic, Ordner für Skripte und die Seite Laufzeit. Sie sind hier neu geschrieben, Code aus
 she ist nicht enthalten. Die Weboberfläche nennt alle Projekte unter „Credits“.

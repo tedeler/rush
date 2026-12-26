@@ -1,0 +1,11 @@
+// Was die Oberfläche von CodeMirror braucht. Benutzt wird es in zentrale/static/editor.js.
+export {EditorView, basicSetup} from "codemirror"
+export {EditorState, StateEffect, StateField} from "@codemirror/state"
+export {keymap, hoverTooltip, showTooltip, ViewPlugin} from "@codemirror/view"
+export {indentWithTab} from "@codemirror/commands"
+export {indentUnit, syntaxHighlighting, HighlightStyle, syntaxTree} from "@codemirror/language"
+export {python} from "@codemirror/lang-python"
+export {yaml} from "@codemirror/lang-yaml"
+export {tags} from "@lezer/highlight"
+export {acceptCompletion, autocompletion, completionStatus, snippetCompletion, startCompletion} from "@codemirror/autocomplete"
+export {linter, lintGutter, forceLinting} from "@codemirror/lint"

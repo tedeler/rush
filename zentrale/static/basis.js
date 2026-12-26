@@ -21,6 +21,7 @@ const PFADE = {
   protokoll: "M6 3h9l4 4v14H6ZM9 11h7M9 15h7", einstellungen: "M4 7h9m4 0h3M4 17h3m4 0h9M15 9.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5ZM9 19.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5Z",
   laufzeit: "M4 4v16h16M8 16v-4m4 4V8m4 8v-6",
   gut: "m5 13 4 4L19 7", schlecht: "M12 7v6m0 4v.010M12 3 2.500 20h19Z", achtung: "M12 8v5m0 3v.010M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z",
+  ordner: "M3 7a1.500 1.500 0 0 1 1.500-1.500H9l2 2.500h8.500A1.500 1.500 0 0 1 21 9.500v8a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 17.500Z",
   weiter: "m9 5 7 7-7 7", zurueck: "m15 5-7 7 7 7",
   ruhig: "M7 12h10M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z",
 }
@@ -115,6 +116,11 @@ export function pruefung(p, springe) {
     h("ul", {class: "tests"}, rot.map(t => h("li", {}, h("b", {}, testname(t)), h("pre", {}, t.meldung),
       t.datei && springe && h("button", {type: "button", class: "knopf", onclick: () => springe(t.datei, t.zeile)}, `Zu ${t.datei.split("/").pop()}, Zeile ${t.zeile}`)))),
     h("details", {open: !rot.length}, h("summary", {class: "klein"}, "Vollständige Ausgabe"), h("pre", {}, p.ausgabe)))
+}
+/** Wo ein Skript im Repository liegt. Neue ohne Angabe auf der obersten Ebene */
+export function skriptPfad(status, datei, ordner = "") {
+  ordner = status.skripte.find(k => k.datei === datei)?.ordner ?? ordner
+  return `skripte/regeln/${ordner && ordner + "/"}${datei}`
 }
 /** Antwort nach dem Speichern: true, wenn die Änderung live ist */
 export function fertig(antwort, was = "Gespeichert") {
