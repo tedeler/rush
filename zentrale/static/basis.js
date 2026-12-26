@@ -19,6 +19,7 @@ const PFADE = {
   topics: "M4 6h16M4 12h10M4 18h6M18 11v8m-3-3 3 3 3-3", ueberwachung: "M3 12h4l3-7 4 14 3-7h4",
   versionen: "M6 4v10a4 4 0 0 0 4 4h4M6 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM16 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z",
   protokoll: "M6 3h9l4 4v14H6ZM9 11h7M9 15h7", einstellungen: "M4 7h9m4 0h3M4 17h3m4 0h9M15 9.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5ZM9 19.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5Z",
+  laufzeit: "M4 4v16h16M8 16v-4m4 4V8m4 8v-6",
   gut: "m5 13 4 4L19 7", schlecht: "M12 7v6m0 4v.010M12 3 2.500 20h19Z", achtung: "M12 8v5m0 3v.010M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z",
   weiter: "m9 5 7 7-7 7", zurueck: "m15 5-7 7 7 7",
   ruhig: "M7 12h10M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z",

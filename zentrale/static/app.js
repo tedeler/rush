@@ -1,11 +1,12 @@
 import {h, setze, bild, marke, knopf, api, hinweis, mache, dialog, frage, feld, haken, vor, uhr, datum, mehrzahl, pruefung, fertig} from "./basis.js"
 import {laeufe} from "./laeufe.js"
+import {laufzeit, laufzeitKasten} from "./laufzeit.js"
 import {einstellungen, mqttZustand, influxZustand, gitZustand} from "./einstellungen.js"
 import {flach, live, oeffne} from "./live.js"
 
 const app = document.getElementById("app")
 let status = null, getrennt = false, seite = null, verlassen = null
-const SEITEN = [["uebersicht", "Übersicht"], ["live", "Live"], ["skripte", "Skripte"], ["topics", "Topics"], ["ueberwachung", "Überwachung"], ["versionen", "Versionen"], ["protokoll", "Protokoll"], ["einstellungen", "Einstellungen"]]
+const SEITEN = [["uebersicht", "Übersicht"], ["live", "Live"], ["skripte", "Skripte"], ["topics", "Topics"], ["ueberwachung", "Überwachung"], ["laufzeit", "Laufzeit"], ["versionen", "Versionen"], ["protokoll", "Protokoll"], ["einstellungen", "Einstellungen"]]
 
 // ---------- Anmeldung ----------
 function tor(titel, text, felder, ja, tun) {
@@ -211,7 +212,7 @@ async function neuesSkript() {
   name.focus()
 }
 async function editorSeite(e, s, datei) {
-  const {editor} = await import("./editor.js"), schluessel = "entwurf:" + datei
+  const {editor} = await import("./editor.js"), schluessel = "entwurf:" + datei, kasten = laufzeitKasten(datei)
   const pfade = {skript: "skripte/regeln/" + datei, test: "skripte/tests/test_" + datei}
   let [a, b] = await Promise.all([api("datei?pfad=" + pfade.skript), api("datei?pfad=" + pfade.test)])
   if (seite !== s) return
@@ -260,10 +261,10 @@ async function editorSeite(e, s, datei) {
   setze(e, h("p", {class: "klein", style: "margin-bottom:8px"}, h("a", {href: "#skripte"}, "Alle Skripte")),
     h("div", {class: "seitenkopf"}, h("div", {}, h("h1", {}, datei), h("div", {style: "margin-top:8px"}, kopfzeile)), h("div", {class: "reihe"}, zustand, verwerfen, loeschen, a.plan && knopf("Im Baukasten öffnen", () => oeffne(a.plan, datei, {skript: a.blob, test: b.blob})), knopf("Nur testen", pruefe), knopf("Testen und live schalten", speichere, {art: "haupt", titel: "Strg+S"}))),
     h("div", {class: "reiter", role: "tablist"}, ["skript", "test"].map(k => reiter[k] = h("button", {type: "button", role: "tab", onclick: () => zu(k)}, k === "skript" ? "Skript" : "Test dazu"))),
-    ["skript", "test"].map(k => felder[k] = h("div", {class: "editor", role: "tabpanel"})), h("div", {style: "margin-top:16px"}, ergebnis))
+    ["skript", "test"].map(k => felder[k] = h("div", {class: "editor", role: "tabpanel"})), h("div", {style: "margin-top:16px"}, ergebnis), kasten)
   for (const k of ["skript", "test"]) eds[k] = editor({eltern: felder[k], inhalt: text[k], sprache: "python", beiSpeichern: () => speichere(), beiAenderung: t => { text[k] = t; setze(ergebnis); merke() }})
   zu("skript"); merke()
-  s.neu = () => kopfzeile.neu(); s.ende = () => { for (const k in eds) eds[k].weg() }
+  s.neu = () => { kopfzeile.neu(); kasten.neu() }; s.ende = () => { for (const k in eds) eds[k].weg() }
 }
 
 // ---------- Live ----------
@@ -481,6 +482,9 @@ function dienst(d, danach, alt) {
     tun: async () => { if (!fertig(await api("tabellen/dienste", {eintrag: {name: name.value.trim(), [art.value]: ziel.value.trim(), ...(alle.value !== "60" ? {alle: Number(alle.value)} : {}), ...(fehl.value !== "3" ? {fehlversuche: Number(fehl.value)} : {})}, alt}))) return false; await danach() }})
 }
 
+// ---------- Laufzeit ----------
+BAU.laufzeit = (e, s) => laufzeit(e, s, {kopf, status: () => status, aktuell: () => seite === s})
+
 // ---------- Versionen ----------
 const abgleiche = (ev, daten = {}) => mache(ev, async () => { await api("abgleich", daten); await hole(); seite.neu?.(); hinweis("Abgleich fertig") })
 BAU.versionen = async (e, s) => {
@@ -549,7 +553,7 @@ BAU.einstellungen = (e, s, wahl, name) => einstellungen(e, s, wahl, name, {kopf,
 // ---------- Credits ----------
 const CREDITS = [
   ["Ideen", [["she – smart home engine", "https://github.com/hobbyquaker/she", "Sebastian Raff (hobbyquaker)", "GPL-3.0",
-    "Von dort stammen die Ideen für Befehle mit Bestätigung, gebündelte Meldungen, das Alter eines Werts, Senden nur bei Änderung, Zeitfenster mit Sonnenstand und Szenen als Topic. In RUSH sind sie neu geschrieben, Code aus she ist nicht enthalten."]]],
+    "Von dort stammen die Ideen für Befehle mit Bestätigung, gebündelte Meldungen, das Alter eines Werts, Senden nur bei Änderung, Zeitfenster mit Sonnenstand, Szenen als Topic und die Seite Laufzeit. In RUSH sind sie neu geschrieben, Code aus she ist nicht enthalten."]]],
   ["Darauf baut RUSH auf", [
     ["HABApp", "https://github.com/spacemanspiff2007/HABApp", "spacemanspiff2007", "EUPL-1.2", "Führt die Skripte aus."],
     ["CodeMirror", "https://codemirror.net", "Marijn Haverbeke und Mitwirkende", "MIT", "Der Editor für Skripte und Tests."],

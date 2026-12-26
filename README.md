@@ -5,6 +5,8 @@ Python-Skripte für die Hausautomation über MQTT, mit Weboberfläche. Ersatz f�
 - **Skripte** im Browser schreiben, als Zip hochladen, testen und schalten. Darunter arbeitet [HABApp](https://habapp.readthedocs.io).
 - **Befehle mit Bestätigung**: `self.befehl(...)` prüft, ob das Gerät reagiert hat, und versucht es sonst noch einmal.
 - **Ablaufprotokoll**: Wann welches Skript mit welchem Wert ausgelöst wurde und was es wohin gesendet hat, 30 Tage zurück.
+- **Laufzeit**: Speicher, CPU, Nachrichten und Aufrufe über den letzten Tag, dazu je Skript alle Auslöser und Timer mit Anzahl,
+  Dauer und nächstem Lauf.
 - **Topics** ansehen und uneinheitliche Topics und Formate nach `haus/...` übersetzen.
 - **Live-Ansicht** aller Nachrichten. Das Kontextmenü einer Nachricht macht sie zum Auslöser, zur Bedingung oder zur Aktion,
   der Baukasten daneben setzt daraus ein Skript mit Test zusammen.
@@ -131,5 +133,5 @@ in Dockge einen bestimmten Stand festhält, schaltet zusätzlich das Autoupdate 
 
 Einige Ideen stammen aus [she – smart home engine](https://github.com/hobbyquaker/she) von Sebastian Raff
 ([hobbyquaker](https://github.com/hobbyquaker)), GPL-3.0: Befehle mit Bestätigung, gebündelte Meldungen, das Alter eines
-Werts, Senden nur bei Änderung, Zeitfenster mit Sonnenstand und Szenen als Topic. Sie sind hier neu geschrieben, Code aus
+Werts, Senden nur bei Änderung, Zeitfenster mit Sonnenstand, Szenen als Topic und die Seite Laufzeit. Sie sind hier neu geschrieben, Code aus
 she ist nicht enthalten. Die Weboberfläche nennt alle Projekte unter „Credits“.
