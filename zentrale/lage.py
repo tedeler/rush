@@ -49,16 +49,22 @@ async def stand(z):
     dienste = tabellen.lies(await z.repo.datei("main", tabellen.DIENSTE))
     wache, b = [], z.beobachter
 
+    def zustand(art, s, name):
+        """Solange nach einem Neustart noch nichts feststeht, gilt die letzte Meldung am Broker."""
+        if s and s["zustand"] != "unbekannt":
+            return {"zustand": s["zustand"], "zeit": s["zeit"]}
+        return meldungen.get(f"{art}/{name}", {"zustand": "unbekannt", "zeit": None})
+
     def alarm(zustand, beginn, frist):
         return beginn + frist if b.verbunden and beginn and zustand != "gestört" else None
 
     for d in dienste.get("dienste") or []:
+        p, versuche = z.ueberwachung.dienste.get(d["name"]), d.get("fehlversuche", 3)
         wache.append({"art": "dienst", "name": d["name"], "ziel": d.get("http") or d.get("tcp"),
-                      **(m := meldungen.get(f"dienst/{d['name']}", {"zustand": "unbekannt", "zeit": None}))})
-        p, versuche = z.motor.dienste.get(d["name"]), d.get("fehlversuche", 3)
-        if p:
-            wache[-1].update(geprueft=p["zeit"], fehler=p["fehler"], fehlversuche=versuche, grund=p["grund"],
-                             alarm_um=p["zeit"] + (versuche - p["fehler"]) * d.get("alle", 60)
+                      **(m := zustand("dienst", p, d["name"]))})
+        if p and p["geprueft"]:
+            wache[-1].update(geprueft=p["geprueft"], fehler=p["fehler"], fehlversuche=versuche, grund=p["grund"],
+                             alarm_um=p["geprueft"] + (versuche - p["fehler"]) * d.get("alle", 60)
                              if p["fehler"] and m["zustand"] != "gestört" else None)
     for g in dienste.get("gruppen") or []:
         wache.append({"art": "gruppe", "name": g["name"], "ziel": g["topic"], "stumm_nach": g["stumm_nach"],
@@ -70,8 +76,8 @@ async def stand(z):
         if "stumm_nach" in e:
             name = e["nach"].removeprefix("haus/")
             wache.append({"art": "geraet", "name": name, "ziel": e["von"], "stumm_nach": e["stumm_nach"],
-                          **(m := meldungen.get(f"geraet/{name}", {"zustand": "unbekannt", "zeit": None})),
-                          "alarm_um": alarm(m["zustand"], z.motor.geraete.get(name), e["stumm_nach"])})
+                          **(m := zustand("geraet", z.ueberwachung.geraete.get(name), name)),
+                          "alarm_um": alarm(m["zustand"], z.ueberwachung.frist_seit(name), e["stumm_nach"])})
     for w in wache:
         w.update(z.alarme.stand(f"{w['art']}/{w['name']}"))
     m = z.einstellungen["mqtt"]
@@ -108,7 +114,7 @@ def lage(s):
     punkt("motor", {"abgestürzt": "schlecht", "läuft": "gut"}.get(m["zustand"], "unklar"), "Die Skripte laufen nicht",
           "HABApp wurde unerwartet beendet und startet gleich neu.", "protokoll/system")
     if m["systemfehler"]:
-        punkt("system", "schlecht", "Vereinheitlichung oder Überwachung meldet einen Fehler", m["systemfehler"]["text"],
+        punkt("system", "schlecht", "Vereinheitlichung oder Szenen melden einen Fehler", m["systemfehler"]["text"],
               "protokoll/system")
     if b["eingerichtet"]:
         punkt("broker", "gut" if b["verbunden"] else "schlecht" if b["fehler"] else "unklar",

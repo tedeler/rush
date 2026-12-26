@@ -124,6 +124,17 @@ def test_puffer_uebersteht_neustart(datenbank, monkeypatch, tmp_path):
     assert datenbank.zeilen == ["m a=1.0 1", "m a=2.0 2"]
 
 
+def test_abbruch_rettet_was_im_speicher_ist(datenbank, monkeypatch, tmp_path):
+    """Vor dem Beenden eines hängenden HABApp, siehe haus/start.py"""
+    monkeypatch.setattr(influx.Schreiber, "_laufe", lambda self: None)
+    s = influx.Schreiber(datenbank.ziel, tmp_path)
+    monkeypatch.setattr(influx, "_schreiber", {("", "b"): s})
+    s.dazu("a v=1.0 1")
+    s.unterwegs = ["a v=0.0 0"]
+    influx.rette()
+    assert [d.read_text("utf-8") for d in tmp_path.rglob("*.lp")] == ["a v=0.0 0\na v=1.0 1\n"]
+
+
 def test_voller_puffer_verliert_das_aelteste(datenbank, monkeypatch, tmp_path):
     monkeypatch.setattr(influx, "PAUSEN", [60])
     monkeypatch.setattr(influx, "HOECHSTENS", 25)

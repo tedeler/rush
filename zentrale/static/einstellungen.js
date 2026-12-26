@@ -26,7 +26,8 @@ function gruppen(d, s) {
       git("github", "GitHub"), git("gitea", "Gitea")]},
     {titel: "Benachrichtigung", punkte: [
       {pfad: "meldungen", titel: "Was gemeldet wird", text: d.benachrichtigung.bericht ? `Fehler sofort, Tagesbericht um ${d.benachrichtigung.bericht_um} Uhr` : "Fehler sofort, kein Tagesbericht"},
-      weg("email", "E-Mail", "Meldungen an ein Postfach"), weg("signal", "Signal", "Meldungen aufs Handy, braucht einen eigenen Container")]},
+      weg("email", "E-Mail", "Meldungen an ein Postfach"), weg("signal", "Signal", "Meldungen aufs Handy, braucht einen eigenen Container"),
+      {pfad: "ausfall", titel: "Wenn RUSH ausfällt", text: "Ein kleiner Wächter außerhalb von RUSH meldet sich dann"}]},
     {titel: "Betrieb", punkte: [
       {pfad: "neustart", titel: "Neustart des Brokers", text: n.an ? `Container ${n.container}` : "Den Broker bei einer Störung von selbst neu starten", zustand: !n.an ? ["ruhig", "Aus"] : s.neustart.fehler ? ["schlecht", "Fehlgeschlagen"] : ["gut", "An"], fehler: n.an && s.neustart.fehler},
       {pfad: "update", titel: "Autoupdate", text: d.update.an ? `${takt(d.update.minuten)} nach Neuem sehen` : "Neue Versionen von Hand übernehmen", zustand: d.update.an ? ["gut", "An"] : ["ruhig", "Aus"]},
@@ -152,6 +153,33 @@ export async function einstellungen(e, s, wahl, name, {kopf, bereich, status, ho
       h("details", {open: !n.url}, h("summary", {}, "Helfer auf dem Host des Brokers einrichten"), h("p", {class: "hilfe", style: "margin:10px 0"}, "Dort als neuen Stack starten. Der Helfer kann nur diesen einen Container neu starten und nur mit diesem Schlüssel."), h("div", {class: "kasten"}, stack, h("div", {}, knopf("Kopieren", () => kopiere(helfer())))))],
       () => ({an: an.eingabe.checked, url: url.value, container: container.value}), "Prüfen und speichern", () => an.eingabe.checked ? "Helfer gefunden, Neustart eingerichtet" : "Gespeichert", {test: "neustart"})
   }
+  const ausfall = () => {
+    const wege = ["email", "signal"].filter(k => d[k].an), wert = x => JSON.stringify(String(x))
+    if (!wege.length) return h("p", {}, "Dafür zuerst ", h("a", {href: "#einstellungen/email"}, "E-Mail"), " oder ", h("a", {href: "#einstellungen/signal"}, "Signal"), " einrichten.")
+    const FELDER = {email: ["host", "port", "sicherheit", "nutzer", "passwort", "absender", "empfaenger"], signal: ["url", "absender", "empfaenger"]}
+    const inhalt = (k, f) => f === "passwort" ? d.email.hat_passwort ? "HIER DAS PASSWORT EINTRAGEN" : "" : [d[k][f]].flat().join(", ")
+    const stack = `services:
+  rush-ausfall:
+    image: ghcr.io/tedeler/rush:latest
+    pull_policy: always
+    container_name: rush-ausfall
+    command: python /app/ausfall.py
+    restart: unless-stopped
+    init: true
+    user: "1000:1000"
+    environment:
+      TZ: Europe/Berlin
+      RUSH_URL: ${wert(location.origin)}
+      NACH: 300               # Sekunden ohne Antwort
+      PRAEFIX: ${wert(d.benachrichtigung.praefix)}
+${wege.flatMap(k => FELDER[k].map(f => `      ${k.toUpperCase()}_${f.toUpperCase()}: ${wert(inhalt(k, f))}\n`)).join("")}`
+    return h("div", {class: "formular"},
+      h("p", {}, "Am besten auf einem anderen Docker-Host als RUSH als neuen Stack starten. Auf demselben Host bemerkt er nur einen Ausfall von RUSH, nicht den des ganzen Hosts. Fällt der Strom oder das Internet aus, kommt in keinem Fall etwas an."),
+      d.email.an && d.email.hat_passwort && h("p", {}, "Das Passwort des Mailkontos steht nicht darin. Trage es im Stack selbst ein."),
+      d.signal.an && h("p", {}, "Der Signal-Container muss von dort aus erreichbar sein, sonst die Zeilen mit SIGNAL weglassen."),
+      h("div", {class: "kasten"}, h("pre", {}, stack), h("div", {}, knopf("Kopieren", () => kopiere(stack)))),
+      h("p", {class: "leise"}, "Beim Start schickt der Wächter eine Nachricht. Kommt sie nicht an, steht der Grund im Protokoll des Containers."))
+  }
   const update = () => {
     const an = haken("Neue Versionen automatisch übernehmen", d.update.an, "Nur nach bestandenen Tests. Startet eine neue Version nicht, läuft von selbst wieder die vorige.")
     const minuten = h("select", {}, [1, 5, 15, 60, 360, 1440].map(n => h("option", {value: n, selected: n === d.update.minuten}, takt(n))))
@@ -171,6 +199,7 @@ export async function einstellungen(e, s, wahl, name, {kopf, bereich, status, ho
     meldungen: [meldungen, "Fehler meldet RUSH sofort, alles andere sammelt der Tagesbericht. Sind E-Mail und Signal an, gehen Nachrichten über beide."],
     email: [email, "RUSH schickt Meldungen über dein Mailkonto. Gespeichert wird erst, wenn eine Testnachricht hinausging."],
     signal: [signal, ["Braucht einen eigenen Container mit ", h("a", {href: "https://github.com/bbernhard/signal-cli-rest-api", target: "_blank", rel: "noreferrer"}, "signal-cli-rest-api"), " im selben Docker-Netz. Gespeichert wird erst, wenn eine Testnachricht hinausging."]],
+    ausfall: [ausfall, "Steht RUSH selbst still, kann es nichts mehr melden. Das übernimmt ein kleiner Container, der alle 30 Sekunden nachsieht und sich nach fünf Minuten ohne Antwort meldet."],
     neustart: [neustart, "RUSH kann den Container des Brokers über einen kleinen Helfer neu starten."],
     update: [update, "Woher neue Versionen kommen und was zuletzt lief, steht unter Versionen."],
     passwort: [passwort, "Nach dem Ändern sind alle anderen Geräte abgemeldet."]}
