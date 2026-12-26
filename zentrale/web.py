@@ -493,7 +493,7 @@ async def tabelle_aendern(anfrage):
     eintrag, alt = d["eintrag"], d.get("alt")
     if eintrag is None and alt is None or eintrag is not None and not isinstance(eintrag, dict):
         raise Meldung("Ungültiger Eintrag", 400)
-    pfad = {"werte": tabellen.TOPICS, "befehle": tabellen.TOPICS, "datenpunkte": tabellen.DATENPUNKTE,
+    pfad = {"muster": tabellen.DATENPUNKTE, "werte": tabellen.TOPICS, "befehle": tabellen.TOPICS, "datenpunkte": tabellen.DATENPUNKTE,
             "szenen": tabellen.SZENEN}.get(liste, tabellen.DIENSTE)
     if liste == "datenpunkte" and eintrag is None and (
             drin := [s.get("titel") or n for n, s in (await _punkte_und_szenen(z))[1].items() if alt in [m["punkt"] for m in s["punkte"]]]):
@@ -565,9 +565,13 @@ async def zeige_szenen(anfrage):
             stand.append({**m, "titel": e.get("titel") or e["name"], "ist": ist, "einheit": e.get("einheit"), "zaehlt": m["punkt"] in soll,
                           "stimmt": dp.stimmt(e, ist, m["wert"]), "offen": m["punkt"] in offen})
         liste.append({**s, "punkte": stand, "aktiv": all(p["stimmt"] for p in stand if p["zaehlt"])})
-    return web.json_response({
-        "szenen": liste, "datenpunkte": [{**e, "heikel": dp.ist_heikel(e), "wert": werte.get(n, (None, None))[0],
-                                          "zeit": werte.get(n, (None, None))[1]} for n, e in punkte.items()]})
+    alle = [{**e, "heikel": dp.ist_heikel(e), "geraeteart": dp.geraeteart(e, punkte), "wert": werte.get(n, (None, None))[0],
+             "zeit": werte.get(n, (None, None))[1]} for n, e in punkte.items()]
+    return web.json_response({"szenen": liste, "datenpunkte": alle, "muster": await _muster(z)})
+
+
+async def _muster(z):
+    return tabellen.lies(await z.repo.datei("main", tabellen.DATENPUNKTE)).get("muster") or []
 
 
 @routen.post("/api/szenen/{name}/schalten")
@@ -588,27 +592,56 @@ async def zeige_vorschlaege(anfrage):
     z = anfrage.app[Z]
     punkte, _ = await _punkte_und_szenen(z)
     t = tabellen.lies(await z.repo.datei("main", tabellen.TOPICS))
-    topics = {n: x["wert"] for n in list(z.beobachter.topics) if not (x := z.beobachter.eintrag(n))["binaer"]}
-    gefunden = vorschlaege.finde(topics, punkte, t.get("werte") or [], t.get("befehle") or [])
+    topics = _texte(z)
+    gefunden = vorschlaege.finde(topics, punkte, t.get("werte") or [], t.get("befehle") or [], await _muster(z))
+    return web.json_response(_mit_wert(gefunden, topics))
+
+
+def _texte(z):
+    return {n: x["wert"] for n in list(z.beobachter.topics) if not (x := z.beobachter.eintrag(n))["binaer"]}
+
+
+def _mit_wert(gefunden, topics):
     for v in gefunden:
         for topic, _ in dp.quellen(v["eintrag"]):
             if v.get("wert") is None and topic in topics:
                 v["wert"] = dp.lies(v["eintrag"], topic, tabellen.wie_habapp(topics[topic]))
-    return web.json_response(gefunden)
+    return gefunden
+
+
+@routen.post("/api/datenpunkte/muster/vorschau")
+async def zeige_muster(anfrage):
+    """Welche Geräte trifft diese Regel gerade? Gespeichert wird nichts."""
+    z, d = anfrage.app[Z], await _daten(anfrage, "eintrag")
+    text = tabellen.setze(tabellen.LEER[tabellen.DATENPUNKTE], "muster", d["eintrag"])
+    await _punkte_und_szenen(z, {tabellen.DATENPUNKTE: text, tabellen.SZENEN: tabellen.LEER[tabellen.SZENEN]})
+    topics, punkte = _texte(z), (await _punkte_und_szenen(z))[0]
+    alle, neu = (_mit_wert(vorschlaege.nur_muster(topics, p, d["eintrag"]), topics) for p in ({}, punkte))
+    return web.json_response({"treffer": len(alle), "neu": neu})
 
 
 @routen.post("/api/datenpunkte")
 async def nimm_datenpunkte(anfrage):
     """Übernimmt mehrere bestätigte Vorschläge in einer Version."""
     z, d = anfrage.app[Z], await _daten(anfrage, "eintraege")
-    if not isinstance(d["eintraege"], list) or not d["eintraege"] or not all(isinstance(e, dict) for e in d["eintraege"]):
+    regel = d.get("muster")
+    if not isinstance(d["eintraege"], list) or not all(isinstance(e, dict) for e in d["eintraege"]) or not isinstance(regel, dict | None):
+        raise Meldung("Ungültige Anfrage", 400)
+    if not d["eintraege"] and not regel:
         raise Meldung("Bitte mindestens einen Datenpunkt auswählen.", 400)
     text = await z.repo.datei("main", tabellen.DATENPUNKTE) or tabellen.LEER[tabellen.DATENPUNKTE]
     for e in d["eintraege"]:
         text = tabellen.setze(text, "datenpunkte", e)
+    if regel:
+        try:
+            text = tabellen.setze(text, "muster", regel, d.get("alt"))
+        except KeyError:
+            raise Meldung("Diese Regel gibt es nicht mehr.") from None
     await _punkte_und_szenen(z, {tabellen.DATENPUNKTE: text})
-    was = f"{len(d['eintraege'])} Datenpunkte" if len(d["eintraege"]) > 1 else d["eintraege"][0]["name"]
-    return web.json_response(await z.aendere({tabellen.DATENPUNKTE: text}, f"{was} hinzugefügt"))
+    was = [f"Regel {regel['name']}"] if regel else []
+    if n := len(d["eintraege"]):
+        was.append(f"{n} Datenpunkte" if n > 1 else d["eintraege"][0]["name"])
+    return web.json_response(await z.aendere({tabellen.DATENPUNKTE: text}, f"{' und '.join(was)} gespeichert"))
 
 
 # ---- Versionen ----

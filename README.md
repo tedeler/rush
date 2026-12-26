@@ -73,7 +73,10 @@ und Grenzen. RUSH erkennt viele davon an Home Assistant Discovery, Homie, CCU-Ja
 „Szenen“, „Datenpunkte“ vor. Benutzt wird nur, was dort bestätigt ist. Skripte lesen und setzen sie mit
 `self.lies("stehlampe")` und `self.setze("stehlampe", "ON")`.
 
-Eine Szene speichert den Zustand ausgewählter Datenpunkte:
+Gleichartige Geräte beschreibt eine Regel mit regulärem Ausdruck: lesen `quelle/([^/]+)/level`, setzen `quelle/\1/level/set`.
+Vor dem Speichern zeigt sie ihre Treffer. Was später dazukommt, erscheint als Vorschlag und rutscht nicht von selbst in eine Szene.
+
+Eine Szene speichert den Zustand ausgewählter Datenpunkte, auf Wunsch von allen Rollläden oder Lampen auf einmal:
 
 | Topic | Bedeutung |
 |---|---|

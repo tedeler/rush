@@ -146,20 +146,22 @@ def _ha(liste, art, c):
         if art != "light" or c.get("schema", "default") in ("default", "basic"):
             if art == "siren" or c.get("command_template"):      # dort steckt mehr drin als an und aus
                 return
-            lampe = schalter()
+            lampe = schalter(geraeteart="licht" if art == "light" else None)
             if art == "light" and lampe and c.get("brightness_command_topic"):
                 punkt(" Helligkeit", c.get("brightness_state_topic"), c.get("brightness_value_template"), c["brightness_command_topic"],
                       c.get("brightness_command_template"), typ="zahl", min=0, max=c.get("brightness_scale", 255), toleranz=3,
                       gehoert_zu=lampe)
         elif c.get("schema") == "json":
-            lampe = punkt("", c.get("state_topic"), "{{ value_json.state }}", c["command_topic"], roh='{"state":"{wert}"}', typ="schalter")
+            lampe = punkt("", c.get("state_topic"), "{{ value_json.state }}", c["command_topic"], roh='{"state":"{wert}"}', typ="schalter",
+                          geraeteart="licht")
             if lampe and (c.get("brightness") or set(c.get("supported_color_modes") or []) - {"onoff"}):
                 punkt(" Helligkeit", c.get("state_topic"), "{{ value_json.brightness }}", c["command_topic"], roh='{"brightness":{wert}}',
                       typ="zahl", min=0, max=c.get("brightness_scale", 255), toleranz=3, gehoert_zu=lampe)
     elif art == "cover" and c.get("set_position_topic"):
-        zu, auf = c.get("position_closed", 0), c.get("position_open", 100)
+        zu, auf, tor = c.get("position_closed", 0), c.get("position_open", 100), c.get("device_class") in GARAGE
         punkt(" Position", c.get("position_topic"), c.get("position_template"), c["set_position_topic"], c.get("set_position_template"),
-              typ="zahl", min=min(zu, auf), max=max(zu, auf), toleranz=2, einheit="%", heikel=c.get("device_class") in GARAGE or None)
+              typ="zahl", min=min(zu, auf), max=max(zu, auf), toleranz=2, einheit="%", heikel=tor or None,
+              geraeteart="andere" if tor else "rollladen")
     elif art == "number" and c.get("command_topic"):
         punkt("", c.get("state_topic"), c.get("value_template"), c["command_topic"], c.get("command_template"), typ="zahl",
               min=c.get("min", 1), max=c.get("max", 100), einheit=c.get("unit_of_measurement"))
@@ -260,7 +262,8 @@ def _ccu_jack(liste, topic, roh, _):
         liste.dazu("CCU-Jack", name, KEIN_SCHLOSS + " Ein Kontakt meldet zwar STATE, lässt sich aber nicht setzen.", **gemein,
                    heikel=True, typ="schalter", an="true", aus="false")
     elif letzter == "LEVEL" and _art(wert) == "zahl":
-        liste.dazu("CCU-Jack", name, "0 bis 1. Bei Homematic IP meldet oft ein anderer Kanal, als geschaltet wird.", **gemein,
+        liste.dazu("CCU-Jack", name, "0 bis 1. Rollladen oder Licht? Bitte auswählen. "
+                   "Bei Homematic IP meldet oft ein anderer Kanal, als geschaltet wird.", **gemein,
                    typ="zahl", min=0, max=1, toleranz=0.02)
     elif letzter in ("SET_POINT_TEMPERATURE", "SET_TEMPERATURE") and _art(wert) == "zahl":
         liste.dazu("CCU-Jack", name, **gemein, typ="zahl", min=4.5, max=30.5, toleranz=0.25, einheit="°C")
@@ -272,23 +275,44 @@ def _shelly(liste, topic, roh, _):
         hinweis = "Am Shelly muss „MQTT Control“ eingeschaltet sein."
         if fund[3] == "cover" and "current_pos" in daten:
             liste.dazu("Shelly", titel, hinweis, lesen=topic, feld="current_pos", setzen=ziel, vorlage="pos,{wert}", typ="zahl", min=0,
-                       max=100, toleranz=2, einheit="%")
+                       max=100, toleranz=2, einheit="%", geraeteart="rollladen")
         elif fund[3] != "cover" and "output" in daten:
-            liste.dazu("Shelly", titel, hinweis, lesen=topic, feld="output", setzen=ziel, typ="schalter", an="on", aus="off")
-    elif re.fullmatch(r"shellies/.+/relay/\d+", topic):
+            liste.dazu("Shelly", titel, hinweis, lesen=topic, feld="output", setzen=ziel, typ="schalter", an="on", aus="off",
+                       geraeteart="licht" if fund[3] == "light" else None)
+    elif fund := re.fullmatch(r"(shellies/(.+)/roller/(\d+))/pos", topic):
+        liste.dazu("Shelly", f"{fund[2]} roller {fund[3]}".replace("/", " "), lesen=topic, setzen=f"{fund[1]}/command/pos", typ="zahl",
+                   min=0, max=100, toleranz=2, einheit="%", geraeteart="rollladen")
+    elif fund := re.fullmatch(r"shellies/.+/(relay|light)/\d+", topic):
         liste.dazu("Shelly", topic.removeprefix("shellies/").replace("/", " "), lesen=topic, setzen=f"{topic}/command", typ="schalter",
-                   an="on", aus="off")
+                   an="on", aus="off", geraeteart="licht" if fund[1] == "light" else None)
 
 
 def _tasmota(liste, topic, roh, _):
+    if (fund := re.fullmatch(r"tele/(.+)/SENSOR", topic)) and (daten := _json(roh)):
+        for k in [k for k, w in daten.items() if re.fullmatch(r"Shutter\d+", k) and "Position" in w]:
+            liste.dazu("Tasmota", f"{fund[1]} Rollladen {k.removeprefix('Shutter')}", lesen=f"stat/{fund[1]}/RESULT", feld=f"{k}.Position",
+                       ersatz=topic, ersatz_feld=f"{k}.Position", setzen=f"cmnd/{fund[1]}/ShutterPosition{k.removeprefix('Shutter')}",
+                       typ="zahl", min=0, max=100, toleranz=2, einheit="%", geraeteart="rollladen")
     if not (fund := re.fullmatch(r"tele/(.+)/STATE", topic)) or not (daten := _json(roh)):
         return
     geraet, ausgaenge = fund[1], [k for k in daten if re.fullmatch(r"POWER\d*", k)]
+    dimmbar = "Dimmer" in daten and len(ausgaenge) == 1
     namen = [liste.dazu("Tasmota", f"{geraet} {k.removeprefix('POWER')}".strip(), lesen=f"stat/{geraet}/{k}", ersatz=topic,
-                        ersatz_feld=k, setzen=f"cmnd/{geraet}/{k}", typ="schalter") for k in ausgaenge]
-    if "Dimmer" in daten and len(namen) == 1 and namen[0]:
+                        ersatz_feld=k, setzen=f"cmnd/{geraet}/{k}", typ="schalter",
+                        geraeteart="licht" if dimmbar else None) for k in ausgaenge]
+    if dimmbar and namen[0]:
         liste.dazu("Tasmota", f"{geraet} Helligkeit", lesen=f"stat/{geraet}/RESULT", feld="Dimmer", ersatz=topic, ersatz_feld="Dimmer",
                    setzen=f"cmnd/{geraet}/Dimmer", typ="zahl", min=0, max=100, toleranz=1, einheit="%", gehoert_zu=namen[0])
+
+
+def _muster(liste, topics, muster):
+    """Regeln aus der Oberfläche. Sie gehen vor, denn da hat jemand gesagt, was die Topics bedeuten."""
+    for m in muster:
+        ausdruck, rest = re.compile(m["lesen"]), {k: v for k, v in m.items() if k not in ("name", "lesen", "setzen", "titel")}
+        for topic in topics:
+            if not topic.endswith("/set") and (fund := ausdruck.fullmatch(topic)):
+                titel = fund.expand(m.get("titel") or r"\1").strip() or topic
+                liste.dazu(f"Regel {m['name']}", titel, lesen=topic, setzen=fund.expand(m["setzen"]), **rest)
 
 
 def _mit_set(liste, topics, benutzt):
@@ -302,9 +326,10 @@ def _mit_set(liste, topics, benutzt):
                        setzen=ziel, typ=typ, **mehr)
 
 
-def finde(topics, vorhanden, werte=(), befehle=()):
-    """topics: {Topic: Text der letzten Nachricht}, vorhanden: {Name: Datenpunkt}. [{eintrag, quelle, hinweis}]"""
+def finde(topics, vorhanden, werte=(), befehle=(), muster=()):
+    """topics: {Topic: Text der letzten Nachricht}, vorhanden: {Name: Datenpunkt}. [{eintrag, quelle, hinweis, geraeteart}]"""
     liste = _Liste(vorhanden)
+    _muster(liste, topics, muster)
     _uebersetzungen(liste, werte, befehle)
     for erkenne in (_discovery, _homie, _ccu_jack, _shelly, _tasmota):
         for topic, roh in topics.items():
@@ -313,4 +338,18 @@ def finde(topics, vorhanden, werte=(), befehle=()):
             except (TypeError, ValueError, AttributeError, KeyError):      # am Broker kann alles Mögliche stehen
                 continue
     _mit_set(liste, topics, {v["eintrag"].get("setzen") for v in liste.liste} | {e.get("setzen") for e in vorhanden.values()})
+    return _mit_art(liste, vorhanden)
+
+
+def nur_muster(topics, vorhanden, muster):
+    liste = _Liste(vorhanden)
+    _muster(liste, topics, [muster])
+    return _mit_art(liste, vorhanden)
+
+
+def _mit_art(liste, vorhanden):
+    """Was nur geraten ist, steht nicht im Eintrag, sondern daneben."""
+    alle = {**vorhanden, **{v["eintrag"]["name"]: v["eintrag"] for v in liste.liste}}
+    for v in liste.liste:
+        v["geraeteart"] = dp.geraeteart(v["eintrag"], alle)
     return liste.liste

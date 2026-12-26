@@ -11,12 +11,28 @@ from haus.wandeln import FeldFehlt, feld_lesen, schalter, text, zahl
 HEIKEL = re.compile(r"(?<![a-zäöüß])(lock|nuki|tor|hoftor|gartentor|gate|herd|ofen|gas|gasventil|scharf|unscharf)(?![a-zäöüß])"
                     r"|schloss(?!en)|schloß|alarm|siren|garage|keymatic|verriegel|öffner|oeffner")
 
+GERAETEARTEN = ("rollladen", "licht", "andere")
+# Nur ein Anhaltspunkt aus den Namen. Was in der Tabelle steht, geht vor.
+ERKENNE = (("rollladen", re.compile(r"rolll?[aä]den|rolll?aeden|rollo|jalousie|raffstore|(?<![a-z])(cover|shutter|blinds?)(?![a-z])")),
+           ("licht", re.compile(r"licht(?!schranke|sensor)|lampe|leuchte|strahler|dimmer|(?<![a-z])(lights?|led|lamp)(?![a-z])")))
+
 
 def ist_heikel(e):
     """Schlösser, Alarmanlagen und Ähnliches. Die Angabe in der Tabelle geht vor."""
     if "heikel" in e:
         return bool(e["heikel"])
     return bool(HEIKEL.search(" ".join(str(e.get(k, "")) for k in ("name", "titel", "lesen", "setzen")).lower()))
+
+
+def geraeteart(e, punkte):
+    """rollladen, licht oder None. So findet die Oberfläche „alle Rollläden“, auch solche ohne Angabe in der Tabelle."""
+    e = punkte.get(e.get("gehoert_zu"), e)      # die Helligkeit gehört zur Lampe
+    if "geraeteart" in e:
+        return None if e["geraeteart"] == "andere" else e["geraeteart"]
+    if "setzen" not in e or e["typ"] == "text" or ist_heikel(e):
+        return None
+    worte = " ".join(str(e.get(k, "")) for k in ("name", "titel", "lesen", "setzen")).lower().replace("_", " ")
+    return next((art for art, muster in ERKENNE if muster.search(worte)), None)
 
 
 def quellen(e):
