@@ -25,6 +25,14 @@ def test_zip_ordnet_skripte_und_tests_zu(ordner):
     assert [u["name"] for u in r["uebergangen"]] == ["LIESMICH.md", "Licht 2.py", "tests/licht.py"]
 
 
+def test_ordner_unter_regeln_bleiben_erhalten():
+    r = lies("a.zip", archiv({"haus-main/skripte/regeln/Licht/Außen/a.py": "a", "skripte/regeln/a.b/c.py": "c",
+                              "skripte/regeln/Licht/test_a.py": "t"}))
+    assert set(r["dateien"]) == {"skripte/regeln/Licht/Außen/a.py", "skripte/regeln/c.py", "skripte/tests/test_a.py"}
+    with pytest.raises(Meldung):
+        lies("a.zip", archiv({"skripte/regeln/Licht/a.py": "1", "skripte/regeln/a.py": "2"}))
+
+
 def test_pfade_koennen_nicht_ausbrechen():
     r = lies("a.zip", archiv({"../../zentrale/web.py": "a", "/etc/x.py": "b", "a\\b\\y.py": "c"}))
     assert set(r["dateien"]) == {"skripte/regeln/x.py", "skripte/regeln/y.py"}
