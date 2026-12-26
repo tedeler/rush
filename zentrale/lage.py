@@ -111,13 +111,13 @@ def lage(s):
               "protokoll/system")
     if b["eingerichtet"]:
         punkt("broker", "gut" if b["verbunden"] else "schlecht" if b["fehler"] else "unklar",
-              "Keine Verbindung zum Broker", b["fehler"], "einstellungen")
+              "Keine Verbindung zum Broker", b["fehler"], "einstellungen/mqtt")
     ziele = [("InfluxDB", s["influx"])] if s["influx"]["eingerichtet"] else []
     for titel, i in ziele + [(f"InfluxDB {i['name']}", i) for i in s["influx"]["weitere"]]:
         wartend = i.get("wartend", 0)
         punkt(f"influx/{i.get('name', '')}", "schlecht" if i.get("fehler") else "gut" if i.get("zuletzt") else "unklar",
               f"{titel} nimmt keine Werte an", f"{i.get('fehler')}. {wartend} {'Wert wartet' if wartend == 1 else 'Werte warten'}"
-              ", bis es wieder geht.", "einstellungen")
+              ", bis es wieder geht.", "einstellungen/influx" + (f"/{i['name']}" if i.get("name") else ""))
     for k in s["skripte"]:
         if k["zustand"] == "fehler":      # ob es behoben ist, zeigt erst der nächste Auslöser, deshalb nie „gut“
             punkt(f"skript/{k['datei']}", "schlecht", f"{k['titel']} meldet einen Fehler", k["fehler"]["text"],
@@ -139,7 +139,8 @@ def lage(s):
                   f"{v['name']}: {v.get('text')}", "Der bisherige Stand läuft weiter.", "versionen")
     for k in s["benachrichtigung"]["kanaele"]:
         if k["fehler"]:
-            punkt(f"kanal/{k['kanal']}", "schlecht", f"Zustellung per {k['name']} gestört", k["fehler"], "einstellungen")
+            punkt(f"kanal/{k['kanal']}", "schlecht", f"Zustellung per {k['name']} gestört", k["fehler"],
+                  f"einstellungen/{k['kanal']}")
     return punkte
 
 
