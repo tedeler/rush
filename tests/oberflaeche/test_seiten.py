@@ -32,8 +32,11 @@ class KiErsatz(BaseHTTPRequestHandler):
 
     def do_POST(self):
         gefragt = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["messages"][0]["content"]
-        neu = gefragt.split("<skript>\n")[1].split("</skript>")[0].replace("pass", "self.log.info('geht')")
-        text = json.dumps({"erklaerung": "Schreibt jetzt ins Protokoll.", "skript": neu, "test": None})
+        neu = "<skript>" in gefragt and gefragt.split("<skript>\n")[1].split("</skript>")[0].replace("pass", "self.log.info('geht')")
+        text = json.dumps({"erklaerung": "Schreibt jetzt ins Protokoll.", "skript": neu, "test": None} if neu else {
+            "erklaerung": "Klein geschrieben.", "regel": {
+                "name": "lampen", "lesen": "teil2/(teil3_[^/]+)/state", "setzen": r"teil2/\1/set", "typ": "schalter", "geraeteart": "licht",
+                "angaben": [{"feld": "an", "wert": "on"}, {"feld": "aus", "wert": "off"}]}})
         nachricht = {"id": "m", "type": "message", "role": "assistant", "model": "x", "content": [], "stop_reason": None,
                      "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}}
         self._antworte("text/event-stream", "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in (
@@ -379,8 +382,9 @@ async def test_regel_zeigt_erst_ihre_treffer(seite, rush):
     await fenster.get_by_label("Name der Regel").fill("laeden")
     await fenster.get_by_label("Topic zum Lesen").fill("q/([^/]+)")
     await fenster.get_by_label("Topic zum Setzen").fill(r"q/\1/set")
+    await fenster.get_by_text("Weitere Angaben").click()
+    await fenster.get_by_label("Art", exact=True).select_option("zahl")
     await fenster.get_by_label("Umrechnen: mal").fill("100")
-    await fenster.get_by_role("button", name="Speichern und live schalten").click()
     await expect(fenster.get_by_label("Bad bestätigen")).to_be_checked()
     await fenster.get_by_role("button", name="Speichern und live schalten").click()
     await expect(seite.get_by_role("button", name="laeden q/([^/]+)")).to_be_visible(timeout=60000)
@@ -409,3 +413,80 @@ async def test_versionen_trennen_programm_und_eigenes(seite, rush):
     await seite.get_by_role("button", name="Testen und wiederherstellen").click()
     await expect(seite.locator(".version").first).to_contain_text("Überwachung zurück auf den Stand", timeout=60000)
     assert rush.api("tabellen")["dienste"] == [dienst] and rush.status()["version"] == "0.01"
+
+
+async def test_geraet_und_regel_aus_der_live_ansicht(seite, rush):
+    punkt = {"name": "lmp_a", "titel": "LMP A", "lesen": "/bus/LMP_A/state", "setzen": "/bus/LMP_A/set", "typ": "schalter", "an": "on",
+             "aus": "off"}
+    regel = {"name": "lampen", "lesen": "/bus/(LMP_[^/]+)/state", "setzen": r"/bus/\1/set", "typ": "schalter", "an": "on", "aus": "off",
+             "geraeteart": "licht"}
+    neu = {"eintrag": punkt, "wert": "ON", "hinweis": "Aus den Namen geraten.", "geraeteart": "licht", "quelle": "Live-Ansicht"}
+    nachricht = {"nummer": 1, "zeit": 1.7e9, "topic": punkt["lesen"], "wert": "on", "retained": False, "binaer": False}
+    await seite.route("**/api/nachrichten?*", lambda r: r.fulfill(
+        json={"nummer": 1, "nachrichten": [nachricht] if "ab=0" in r.request.url else []}))
+    await seite.route("**/api/datenpunkte/aus_topic", lambda r: r.fulfill(json={"da": None, "neu": [neu], "regel": regel}))
+    await seite.route("**/api/datenpunkte/muster/vorschau", lambda r: r.fulfill(json={"treffer": 1, "neu": [neu]}))
+    await seite.goto(seite.url.split("#")[0] + "#live")
+    await seite.get_by_role("button", name="Menü zu /bus/LMP_A/state").click()
+    await seite.get_by_role("menuitem", name="Gerät für Szenen").click()
+    fenster = seite.get_by_role("dialog")
+    await expect(fenster.get_by_label("Topic zum Setzen")).to_have_value("/bus/LMP_A/set")
+    await fenster.get_by_role("button", name="Regel für alle gleichartigen").click()
+    await expect(fenster.get_by_label("LMP A bestätigen")).to_be_checked()      # die Treffer stehen sofort da
+    await fenster.get_by_role("button", name="Speichern und live schalten").click()
+    await expect(fenster).to_have_count(0, timeout=60000)
+    d = rush.api("szenen")
+    assert regel in d["muster"] and "lmp_a" in [p["name"] for p in d["datenpunkte"]]
+
+
+async def test_regel_erklaert_was_nicht_stimmt(seite, rush):
+    """Ohne Broker, deshalb kommen die Treffer von hier. Fehler im Ausdruck findet RUSH selbst."""
+    async def vorschau(route):
+        e = route.request.post_data_json["eintrag"]
+        if "LMP" not in e["lesen"] or e["lesen"].count("(") != e["lesen"].count(")"):
+            return await route.continue_()
+        punkt = {**e, "name": "lmp_c", "titel": "LMP_C", "lesen": "q/LMP_C/state", "setzen": "q/LMP_C/set"}
+        await route.fulfill(json={"treffer": 1, "neu": [{"eintrag": punkt, "wert": "ON"}], "vorschlag": {
+            "typ": "schalter", "geraeteart": "licht", "an": "on", "aus": "off"}})
+    await seite.route("**/api/datenpunkte/muster/vorschau", vorschau)
+    await seite.goto(seite.url.split("#")[0] + "#szenen/datenpunkte")
+    await seite.get_by_role("button", name="Regel anlegen").click()
+    fenster, lesen = seite.get_by_role("dialog"), seite.get_by_label("Topic zum Lesen")
+    await fenster.get_by_label("Name der Regel").fill("Leselampen Süd")
+    await expect(fenster.get_by_text("Gespeichert als leselampen_sued")).to_be_visible()
+    await lesen.fill("q/(LMP_.*/state")
+    await expect(fenster.locator("label", has=lesen).get_by_role("alert")).to_contain_text("Der reguläre Ausdruck stimmt nicht")
+    await fenster.get_by_role("button", name="Speichern und live schalten").click()
+    await expect(lesen).to_be_focused()
+    await fenster.get_by_label("Gerät", exact=True).select_option("rollladen")
+    await fenster.get_by_text("Weitere Angaben").click()
+    await fenster.get_by_label("Senden für An").fill("ON")
+    await fenster.get_by_label("Topic zum Setzen").fill(r"q/\1/set")
+    await lesen.fill("q/(LMP_.*)/state")
+    await expect(fenster.get_by_text("Den Topics nach sind es Lampen")).to_be_visible()
+    await expect(fenster.get_by_text("Die Geräte melden on und off, gesendet würde ON und")).to_be_visible()
+    while await fenster.get_by_role("button", name="Übernehmen").count():
+        vorher = await fenster.get_by_role("button", name="Übernehmen").count()
+        await fenster.get_by_role("button", name="Übernehmen").first.click()
+        await expect(fenster.get_by_role("button", name="Übernehmen")).to_have_count(vorher - 1)
+    await fenster.get_by_role("button", name="Speichern und live schalten").click()
+    await expect(fenster).to_have_count(0, timeout=60000)
+    regel = next(m for m in rush.api("szenen")["muster"] if m["name"] == "leselampen_sued")
+    assert (regel["geraeteart"], regel["an"], regel["aus"]) == ("licht", "on", "off")
+
+
+async def test_ki_hilft_bei_der_regel(seite, rush):
+    assert rush.api("einstellungen/ki", {"token": "sk-ant-probe", "modell": "claude-opus-5-6"})["ok"]
+    await seite.reload()
+    await seite.goto(seite.url.split("#")[0] + "#szenen/datenpunkte")
+    await seite.get_by_role("button", name="Regel anlegen").click()
+    await seite.get_by_label("Topic zum Lesen").fill("erika/(MINKA_.*)/state")
+    await seite.get_by_role("button", name="KI fragen").click()
+    await seite.get_by_role("button", name="Vorschau ansehen").click()
+    await expect(seite.locator(".ki-gesendet")).to_contain_text("teil2/(teil3_.*)/state")
+    assert not {"erika", "minka"} & set(re.findall("[a-z]+", (await seite.locator(".ki-gesendet").inner_text()).lower()))
+    await seite.get_by_role("button", name="Senden", exact=True).click()
+    await seite.get_by_role("button", name="In die Regel übernehmen").click()
+    await expect(seite.get_by_label("Topic zum Lesen")).to_have_value("erika/(MINKA_[^/]+)/state")
+    await expect(seite.get_by_label("Topic zum Setzen")).to_have_value(r"erika/\1/set")
+    await expect(seite.get_by_text("Weitere Angaben, sendet on und off")).to_be_visible()

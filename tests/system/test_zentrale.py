@@ -127,8 +127,9 @@ def test_datenpunkte_und_szenen(z):
     assert antwort["code"] == 400 and "film.py" in antwort["fehler"]
 
     regel = {"name": "laeden", "lesen": "q/([^/]+)/level", "setzen": r"q/\1/level/set", "typ": "zahl", "geraeteart": "rollladen"}
-    assert z.api("datenpunkte/muster/vorschau", {"eintrag": regel}) == {"treffer": 0, "neu": []}
-    assert z.api("datenpunkte/muster/vorschau", {"eintrag": {**regel, "lesen": "q/("}})["code"] == 400
+    assert z.api("datenpunkte/muster/vorschau", {"eintrag": regel})["treffer"] == 0
+    assert z.api("datenpunkte/muster/vorschau", {"eintrag": {**regel, "lesen": "q/("}})["feld"] == "lesen"
+    assert z.api("datenpunkte", {"muster": {**regel, "lesen": "q/("}, "eintraege": []})["code"] == 400
     laden = {"name": "laden", "lesen": "q/a/level", "setzen": "q/a/level/set", "typ": "zahl", "geraeteart": "rollladen"}
     assert z.api("datenpunkte", {"muster": regel, "eintraege": [laden]})["ok"]
     assert z.api("datenpunkte", {"muster": {**regel, "typ": "text"}, "alt": "weg", "eintraege": []})["code"] == 409

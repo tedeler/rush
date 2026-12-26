@@ -19,6 +19,16 @@ TEXT = re.compile(r"([a-zA-Z]*)(\"\"\"|'''|\"|')(.*)\2", re.S)
 PLATZHALTER = re.compile(r"(?<![^\W_])(?:(?:teil|text|name|funktion|test_funktion|Klasse|Kommentar)\d+|900\d{4})(?!\w)")
 
 
+# Übliche Teile von Topics und Nachrichten, die nichts über einen Haushalt verraten
+AUFBAU = ALLGEMEIN | {"setLevel", "level", "LEVEL", "STATE", "POWER", "RESULT", "SENSOR", "Dimmer", "Position", "status", "command", "pos",
+                      "position", "current", "brightness", "temperature", "output", "light", "cover", "switch", "roller", "relay",
+                      "open", "closed", "value", "wert", "ja", "nein", "an", "aus", "auf", "zu", "C"}
+# Ein regulärer Ausdruck oder ein Topic: erst, was zur Schreibweise gehört, dann Wörter
+BAUSTEIN = re.compile(r"(\(\?P[<=]|\\g<|\(\?<(?![=!]))(\w+)|\(\?(?:[:=!]|<[=!]|[aiLmsux]+[:)])|\\.|\{\d+(?:,\d*)?\}"
+                      r"|\[\^?[^\w\s]*(?:\w-\w[^\w\s]*)*\]|([^\W_]+)|.", re.S)
+TEIL = re.compile(r"(?:(?<![^\W_])|(?<=\\\w))(?:teil|name)\d+(?![^\W_])")
+
+
 class NichtLesbar(ValueError):
     """Der Quelltext lässt sich nicht zerlegen, also auch nicht sicher bereinigen"""
 
@@ -83,6 +93,22 @@ class Platzhalter:
                       f[0][len(f[0].rstrip(".?!:")):], text)
         bekannt = {o.casefold(): n for (art, o), n in self.fuer.items() if len(o) > 2 and art not in ("Kommentar", "zahl")}
         return re.sub(r"\w+", lambda f: f[0] if PLATZHALTER.fullmatch(f[0]) else bekannt.get(f[0].casefold(), f[0]), text)
+
+    def muster(self, text):
+        """Ein Topic oder ein regulärer Ausdruck dafür. Gleiche Wörter werden gleich ersetzt: aus LMP_Bad wird teil1_teil2."""
+        def ersetze(f):
+            if f[2]:
+                return f[1] + self._ersatz("name", f[2])
+            return f[0] if not f[3] or f[3] in AUFBAU else self._ersatz("teil", f[3])
+        return BAUSTEIN.sub(ersetze, text)
+
+    def frage_zum_muster(self, text):
+        text = re.sub(r"[^\s\"'„“‚‘,;]*/[^\s\"'„“‚‘,;]*", lambda f: self.muster(f[0]), text)
+        bekannt = {o.casefold(): n for (_, o), n in self.fuer.items() if len(o) > 1}
+        return re.sub(r"[^\W_]+", lambda f: f[0] if TEIL.fullmatch(f[0]) else bekannt.get(f[0].casefold(), f[0]), text)
+
+    def muster_zurueck(self, text):
+        return TEIL.sub(lambda f: self.original.get(f[0], f[0]), text)
 
     def zurueck(self, text):
         return PLATZHALTER.sub(lambda f: self.original.get(f[0], f[0]), text)

@@ -21,7 +21,11 @@ EIGENE = ("haus/szene/", "haus/ueberwachung/")       # veröffentlicht RUSH selb
 
 
 class TabellenFehler(ValueError):
-    pass
+    """feld: welche Angabe nicht stimmt, damit die Oberfläche sie markieren kann"""
+
+    def __init__(self, text, feld=None):
+        super().__init__(text)
+        self.feld = feld
 
 
 def _lesen(datei):
@@ -166,12 +170,12 @@ def _pruefe_datenpunkt(e, wo):
         _pruefe_topic(e["ersatz"], wo)
     for feld in ("titel", "feld", "ersatz_feld", "vorlage", "einheit"):
         if feld in e and not isinstance(e[feld], str):
-            raise TabellenFehler(f"{wo}: {feld} ist ein Text")
+            raise TabellenFehler(f"{wo}: {feld} ist ein Text", feld)
     for feld in ("min", "max", "toleranz", "faktor", "versatz"):
         if feld in e and (isinstance(e[feld], bool) or not isinstance(e[feld], (int, float))):
-            raise TabellenFehler(f"{wo}: {feld} ist eine Zahl")
+            raise TabellenFehler(f"{wo}: {feld} ist eine Zahl", feld)
         if feld in e and e["typ"] != "zahl":
-            raise TabellenFehler(f"{wo}: {feld} gibt es nur bei Zahlen")
+            raise TabellenFehler(f"{wo}: {feld} gibt es nur bei Zahlen", feld)
     if e.get("faktor", 1) == 0:
         raise TabellenFehler(f"{wo}: Mit dem Faktor 0 wäre jeder Wert gleich")
     if e.get("toleranz", 0) < 0 or e.get("min", float("-inf")) > e.get("max", float("inf")):
@@ -200,24 +204,26 @@ def _pruefe_muster(m, wo):
     try:
         ausdruck = re.compile(m["lesen"])
     except re.error as fehler:
-        raise TabellenFehler(f"{wo}: Der reguläre Ausdruck stimmt nicht ({fehler})") from None
+        raise TabellenFehler(f"{wo}: Der reguläre Ausdruck stimmt nicht ({fehler})", "lesen") from None
     if SCHACHTEL.search(m["lesen"]):
-        raise TabellenFehler(f"{wo}: Eine Wiederholung in einer Wiederholung wie (a+)+ kann RUSH anhalten. Bitte einfacher schreiben")
+        raise TabellenFehler(f"{wo}: Eine Wiederholung in einer Wiederholung wie (a+)+ kann RUSH anhalten. Bitte einfacher schreiben",
+                             "lesen")
     if not ausdruck.groups:
-        raise TabellenFehler(f"{wo}: In lesen fehlt eine Gruppe in runden Klammern, zum Beispiel ([^/]+)")
+        raise TabellenFehler(f"{wo}: In lesen fehlt eine Gruppe in runden Klammern, zum Beispiel ([^/]+)", "lesen")
     for feld in ("setzen", "titel"):
         if not isinstance(m.get(feld, ""), str) or "\\" in VERWEIS.sub("", m.get(feld, "")):
-            raise TabellenFehler(f"{wo}: In {feld} geht der umgekehrte Schrägstrich nur mit der Nummer einer Gruppe, zum Beispiel \\1")
+            raise TabellenFehler(f"{wo}: In {feld} geht der umgekehrte Schrägstrich nur mit der Nummer einer Gruppe, zum Beispiel \\1",
+                                 feld)
         for nummer, name in VERWEIS.findall(m.get(feld, "")):
             if nummer and not 0 < int(nummer) <= ausdruck.groups or name and name not in ausdruck.groupindex:
-                raise TabellenFehler(f"{wo}: Die Gruppe {nummer or name} aus {feld} gibt es in lesen nicht")
+                raise TabellenFehler(f"{wo}: Die Gruppe {nummer or name} aus {feld} gibt es in lesen nicht", feld)
     if m["setzen"] and not VERWEIS.search(m["setzen"]):
-        raise TabellenFehler(f"{wo}: In setzen fehlt \\1, sonst bekämen alle Geräte denselben Befehl")
+        raise TabellenFehler(f"{wo}: In setzen fehlt \\1, sonst bekämen alle Geräte denselben Befehl", "setzen")
     if m.get("heikel") is False:
         raise TabellenFehler(f"{wo}: Als harmlos gilt ein Gerät nur einzeln, nicht über eine Regel")
     _pruefe_datenpunkt({**{k: v for k, v in m.items() if k != "setzen"}, "lesen": "x"}, wo)
     if m["setzen"].startswith((*NUR_LESEN, *EIGENE)):
-        raise TabellenFehler(f"{wo}: Auf {m['setzen'].split('/')[0]}/ sendet RUSH nichts")
+        raise TabellenFehler(f"{wo}: Auf {m['setzen'].split('/')[0]}/ sendet RUSH nichts", "setzen")
 
 
 def muster(datei=ORDNER / "datenpunkte.yml"):

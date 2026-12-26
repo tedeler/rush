@@ -52,7 +52,11 @@ export async function api(pfad, daten) {
 
 export function hinweis(text, schlecht) {
   const e = h("div", {class: schlecht ? "schlecht" : ""}, text)
-  document.getElementById("hinweise").replaceChildren(e)
+  const platz = document.getElementById("hinweise")
+  platz.replaceChildren(e)
+  // Ein offenes Fenster liegt über allem. Als neu geöffnetes Popover liegt der Hinweis noch darüber
+  platz.popover = "manual"; if (platz.matches(":popover-open")) platz.hidePopover()
+  platz.showPopover()
   setTimeout(() => e.remove(), schlecht ? 8000 : 4000)
 }
 /** Führt eine Aktion aus, sperrt solange den Knopf und zeigt Fehler verständlich an. */
@@ -67,8 +71,16 @@ export async function mache(ereignis, tun) {
 }
 
 export function dialog(titel, inhalt, {ja = "Speichern", tun, links, nur} = {}) {
-  const f = h("form", {novalidate: true, onsubmit: e => mache(e, async () => { if (!f.reportValidity()) return; if (await tun() !== false) d.close() })},
-    h("h2", {}, titel), inhalt,
+  const fehler = h("div", {class: "kasten schlecht", role: "alert", hidden: true})
+  const f = h("form", {novalidate: true, onsubmit: e => mache(e, async () => {
+    fehler.hidden = true
+    if (!f.reportValidity()) return
+    try { if (await tun() !== false) d.close() } catch (x) {
+      if (!(x instanceof Fehler)) throw x
+      setze(fehler, x.message); fehler.hidden = false; fehler.scrollIntoView({block: "nearest"})
+    }
+  })},
+    h("h2", {}, titel), inhalt, fehler,
     h("div", {class: "fuss"}, links && h("div", {class: "links"}, links(() => d.close())),
       !nur && knopf("Abbrechen", () => d.close()), h("button", {class: "knopf haupt"}, ja)))
   const d = h("dialog", {onclose: () => d.remove(), "aria-label": titel}, f)
@@ -81,6 +93,13 @@ let laufend = 0
 export function feld(text, eingabe, hilfe) {
   eingabe.id ||= "f" + ++laufend
   return h("label", {class: "feld", for: eingabe.id}, text, eingabe, hilfe && h("small", {}, hilfe))
+}
+/** Zeigt einen Fehler direkt am Feld, text = null nimmt ihn wieder weg. */
+export function feldFehler(eingabe, text) {
+  const l = eingabe.closest("label"); l.querySelector(".feld-fehler")?.remove()
+  eingabe.setAttribute("aria-invalid", String(!!text)); if (!text) return
+  eingabe.after(h("small", {class: "feld-fehler", role: "alert"}, text))
+  const zu = l.closest("details"); if (zu) zu.open = true
 }
 export const haken = (text, an, hilfe, tun) => { const e = h("input", {type: "checkbox", role: "switch", class: "schalter", checked: an, onchange: tun}); const l = h("label", {class: "haken"}, e, h("span", {}, text, hilfe && h("small", {}, hilfe))); l.eingabe = e; return l }
 
