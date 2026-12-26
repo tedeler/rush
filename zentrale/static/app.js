@@ -1,4 +1,5 @@
 import {h, setze, bild, marke, knopf, api, hinweis, mache, dialog, frage, feld, haken, vor, uhr, datum, mehrzahl, pruefung, fertig} from "./basis.js"
+import {laeufe} from "./laeufe.js"
 import {flach, live, oeffne} from "./live.js"
 
 const app = document.getElementById("app")
@@ -43,8 +44,8 @@ function baueGeruest() {
 }
 const probleme = s => {
   const p = []
-  if (s.motor.zustand === "abgestürzt") p.push({t: "Die Skripte laufen nicht", d: "HABApp wurde unerwartet beendet und startet gleich neu.", z: "protokoll"})
-  if (s.motor.systemfehler) p.push({t: "Vereinheitlichung oder Überwachung meldet einen Fehler", d: s.motor.systemfehler.text, z: "protokoll"})
+  if (s.motor.zustand === "abgestürzt") p.push({t: "Die Skripte laufen nicht", d: "HABApp wurde unerwartet beendet und startet gleich neu.", z: "protokoll/system"})
+  if (s.motor.systemfehler) p.push({t: "Vereinheitlichung oder Überwachung meldet einen Fehler", d: s.motor.systemfehler.text, z: "protokoll/system"})
   if (s.mqtt.eingerichtet && !s.mqtt.verbunden && s.mqtt.fehler) p.push({t: "Keine Verbindung zum Broker", d: s.mqtt.fehler, z: "einstellungen"})
   if (s.influx.fehler) p.push({t: "InfluxDB nimmt keine Werte an", d: `${s.influx.fehler}. ${mehrzahl(s.influx.wartend, "Wert wartet", "Werte warten")}, bis es wieder geht.`, z: "einstellungen"})
   for (const k of s.skripte) if (k.zustand === "fehler") p.push({t: `${k.titel} meldet einen Fehler`, d: k.fehler.text, z: "skripte/" + k.datei})
@@ -168,7 +169,7 @@ BAU.skripte = async (e, s, datei) => {
   const liste = bereich(() => status.skripte, () => status.skripte.length ? h("ul", {class: "liste"}, status.skripte.map(k => h("li", {},
     h("input", {type: "checkbox", role: "switch", class: "schalter", checked: k.an, "aria-label": `${k.titel} einschalten`, onchange: ev => { ev.target.disabled = true; schalte(k, ev.target.checked).then(() => { ev.target.disabled = false; ev.target.checked = status.skripte.find(x => x.datei === k.datei)?.an }) }}),
     h("a", {class: "haupt-text", href: "#skripte/" + k.datei}, h("b", {}, k.titel), h("span", {}, k.zustand === "fehler" ? k.fehler.text : k.text || k.datei)),
-    !k.getestet && h("span", {class: "leise klein"}, "Ohne eigenen Test"), skriptMarke(k))))
+    !k.getestet && h("span", {class: "leise klein"}, "Ohne eigenen Test"), h("a", {class: "klein", href: "#protokoll/" + k.datei, title: "Ablauf ansehen"}, k.zuletzt ? "Zuletzt " + vor(k.zuletzt) : "Ablauf"), skriptMarke(k))))
     : h("div", {class: "leer"}, h("h2", {}, "Noch keine Skripte"), h("p", {}, "Stelle eines aus echten Nachrichten zusammen, wähle eine Vorlage oder lass Claude ein Skript in dein Repository legen."), h("a", {class: "knopf haupt", href: "#live"}, "Zusammenstellen")))
   setze(e, kopf("Skripte", "Jedes Skript wird vor dem Einschalten getestet.", h("a", {class: "knopf haupt", href: "#live"}, "Zusammenstellen"), knopf("Aus Vorlage", neuesSkript)), liste)
   s.neu = () => liste.neu()
@@ -306,13 +307,13 @@ BAU.topics = async (e, s, teil, wort) => {
 const zahlText = n => n.toLocaleString("de-DE")
 const anzahl = (n, eins, viele) => `${zahlText(n)} ${n === 1 ? eins : viele}`
 const takte = s => s < 1 ? "Sekunde oder öfter" : s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 172800 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} Tage`
-async function fuerKi() {
-  const {text} = await api("statistik/text")
+async function zeigeText(text, name) {
   try { await navigator.clipboard.writeText(text); hinweis(`Kopiert, ${zahlText(text.length)} Zeichen`) } catch {
     const t = h("textarea", {rows: 16, readonly: true, onfocus: () => t.select()}); t.value = text
-    dialog("Für KI kopieren", [h("p", {}, "Der Browser erlaubt das Kopieren hier nicht. Der Text ist markiert, drücke Strg+C."), feld("Statistik als Text", t)], {ja: "Schließen", nur: true, tun: () => true}); t.focus()
+    dialog("Text kopieren", [h("p", {}, "Der Browser erlaubt das Kopieren hier nicht. Der Text ist markiert, drücke Strg+C."), feld(name, t)], {ja: "Schließen", nur: true, tun: () => true}); t.focus()
   }
 }
+const fuerKi = async () => zeigeText((await api("statistik/text")).text, "Statistik als Text")
 async function statistik(e, s, reiter) {
   const link = (t, text = t) => h("a", {class: "mono", href: "#topics/suche/" + encodeURIComponent(t)}, text)
   const tabelle = (spalten, zeilen) => h("div", {class: "tabelle"}, h("table", {}, h("thead", {}, h("tr", {}, spalten.map(([t, z]) => h("th", {scope: "col", class: z ? "zahl" : ""}, t)))), h("tbody", {}, zeilen.map(z => h("tr", {}, z.map((x, i) => h("td", {class: spalten[i][1] ? "zahl" : ""}, x)))))))
@@ -471,7 +472,11 @@ const faerbe = t => t.split("\n").flatMap(z => {
 })
 
 // ---------- Protokoll ----------
-BAU.protokoll = async (e, s, suchtext = "") => {
+BAU.protokoll = async (e, s, teil, suchtext = "") => {
+  const system = teil === "system"
+  const reiter = h("div", {class: "reiter", role: "tablist"}, [["", "Skripte"], ["system", "System"]].map(([k, t]) => h("button", {type: "button", role: "tab", "aria-selected": String(system === !!k), onclick: () => location.hash = "protokoll" + (k && "/" + k)}, t)))
+  const oben = [kopf("Protokoll", system ? "Meldungen von RUSH, HABApp und den Skripten." : "Wann welches Skript mit welchem Wert ausgelöst wurde und was es gesendet hat.", knopf("Skripte neu starten", () => frage("Skripte neu starten?", "Laufende Timer beginnen dabei von vorn.", "Neu starten", async () => { await api("motor/neustart", {}); hinweis("Skripte starten neu") }))), reiter]
+  if (!system) return laeufe(e, s, teil, {oben, status: () => status, zeigeText})
   const stufe = h("select", {"aria-label": "Stufe", style: "width:auto"}, [["", "Alles"], ["WARNING", "Warnungen und Fehler"], ["ERROR", "Nur Fehler"]].map(([k, t]) => h("option", {value: k}, t))), suche = h("input", {type: "search", value: suchtext, placeholder: "Protokoll durchsuchen", "aria-label": "Protokoll durchsuchen", style: "flex:1 1 220px;width:auto"})
   const log = h("div", {class: "log", tabindex: 0, role: "log", "aria-label": "Protokoll"}); let ab = 0, alle = [], laedt = false
   const passt = z => (!stufe.value || ["ERROR", "CRITICAL"].includes(z.stufe) || stufe.value === "WARNING" && z.stufe === "WARNING") && (!suche.value || (z.quelle + " " + z.text).toLowerCase().includes(suche.value.toLowerCase()))
@@ -488,7 +493,7 @@ BAU.protokoll = async (e, s, suchtext = "") => {
     } finally { laedt = false }
   }
   stufe.onchange = suche.oninput = male
-  setze(e, kopf("Protokoll", null, knopf("Skripte neu starten", () => frage("Skripte neu starten?", "Laufende Timer beginnen dabei von vorn.", "Neu starten", async () => { await api("motor/neustart", {}); hinweis("Skripte starten neu") }))), h("div", {class: "reihe", style: "margin-bottom:12px"}, suche, stufe), log)
+  setze(e, oben, h("div", {class: "reihe", style: "margin-bottom:12px"}, suche, stufe), log)
   s.neu = () => { if (status.protokoll !== ab) lade().catch(() => {}) }
   await lade(); if (!alle.length) male()
 }

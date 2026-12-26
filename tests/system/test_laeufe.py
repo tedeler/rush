@@ -1,0 +1,104 @@
+"""Ablaufprotokoll: was ein Skript meldet und wie RUSH es ablegt."""
+import pytest
+
+from haus import laeufe
+from haus.regel import Regel
+from zentrale.laeufe import JE_SKRIPT, OHNE_BEFEHL, Laeufe, als_text
+
+
+@pytest.fixture
+def gemeldet(monkeypatch):
+    liste = []
+    monkeypatch.setattr(laeufe, "melde", lambda quelle, daten: liste.append(daten))
+    return liste
+
+
+@pytest.fixture
+async def protokoll(tmp_path):
+    p = Laeufe(tmp_path / "laeufe.db", lambda *a: pytest.fail(str(a)))
+    yield p
+    p.ende()
+
+
+async def test_aufruf_mit_allen_schritten(broker, gemeldet, protokoll):
+    class R(Regel):
+        def start(self):
+            self.wenn("melder", self.los, feld="bewegung", gleich=True)
+            self.merke("helligkeit")
+
+        def los(self, wert):
+            if self.gilt("helligkeit", kleiner=50):
+                self.nacheinander(lambda: self.sende("licht/set", "ON"), 300, lambda: self.sende("licht/set", "OFF"))
+    R()
+    await broker.empfange("helligkeit", "80")
+    await broker.empfange("melder", '{"bewegung": true}')
+    await broker.empfange("helligkeit", "20")
+    await broker.empfange("melder", '{"bewegung": true}')
+    await broker.warte(301)
+    for d in gemeldet:
+        protokoll.dazu(d)
+    neueste, davor, start = protokoll.liste()["laeufe"]
+    assert start["anlass"] == "Start" and start["skript"] == "test_laeufe.py"
+    assert (davor["topic"], davor["wert"]) == ("melder (bewegung)", "true")
+    assert davor["schritte"][0]["text"] == \
+        "Bedingung trifft nicht zu: helligkeit ist 80, verlangt ist kleiner als 50"
+    assert [(s["topic"], s["wert"], s["gesendet"]) for s in neueste["schritte"]] == \
+        [("licht/set", "ON", True), ("licht/set", "OFF", True)]
+    assert len(protokoll.liste(art="befehle")["laeufe"]) == 1
+    assert len(protokoll.liste(suche="licht/set")["laeufe"]) == 1
+    assert protokoll.liste(suche="100%")["laeufe"] == []
+    assert "melder (bewegung) = true" in als_text(protokoll.liste()["laeufe"])
+
+
+async def test_uhr_fehler_und_nur_zuhoeren(broker, gemeldet, monkeypatch):
+    monkeypatch.setenv("NUR_LESEN", "true")
+
+    class R(Regel):
+        def start(self):
+            self.uhr = self.timer(5, lambda: self.sende("a", 1))
+            self.uhr.starte()
+            self.alle(60, self.spaeter)
+
+        async def spaeter(self):
+            self.sende("b", {"x": 1})
+    R()
+    await broker.warte(61)
+    assert [d.get("anlass") for d in gemeldet if d["art"] == "aufruf"] == ["Start", "Timer abgelaufen", "Alle 60 Sekunden"]
+    assert [(d["topic"], d["wert"], d["gesendet"]) for d in gemeldet if d["art"] == "sendet"] == \
+        [("a", "1", False), ("b", '{"x": 1}', False)]
+    with pytest.raises(ZeroDivisionError):
+        laeufe.rufe(R(), "Nachricht", lambda w: 1 / w, 0, topic="t", wert=0)
+    assert gemeldet[-1]["text"] == "ZeroDivisionError: division by zero"
+
+
+def _aufruf(i, skript="s.py", zeit=None):
+    import time
+    return {"lauf": str(i), "skript": skript, "zeit": zeit or time.time(), "art": "aufruf", "anlass": "Nachricht",
+            "topic": "t", "wert": str(i)}
+
+
+async def test_aufraeumen_und_seiten(protokoll):
+    for i in range(OHNE_BEFEHL + 50):
+        protokoll.dazu(_aufruf(i))
+    protokoll.dazu(_aufruf("alt", "alt.py", 1000))
+    protokoll.dazu({**_aufruf("x", "licht.py"), "wert": "1"})
+    protokoll.dazu({"lauf": "x", "skript": "licht.py", "zeit": 1, "art": "sendet", "topic": "l", "wert": "ON"})
+    protokoll.raeume_auf()
+    assert protokoll.db.execute("SELECT count(*) FROM laeufe WHERE skript = 's.py'").fetchone()[0] == OHNE_BEFEHL < JE_SKRIPT
+    assert protokoll.liste("alt.py")["laeufe"] == []
+    assert protokoll.liste("licht.py")["laeufe"][0]["schritte"][0]["wert"] == "ON"
+    erste = protokoll.liste("s.py")
+    zweite = protokoll.liste("s.py", vor=erste["laeufe"][-1]["id"])
+    assert erste["mehr"] and int(zweite["laeufe"][0]["wert"]) == int(erste["laeufe"][-1]["wert"]) - 1
+    # Ein Befehl nach einer langen Pause, dessen Aufruf schon aufgeräumt ist
+    protokoll.dazu({"lauf": "weg", "skript": "s.py", "zeit": 1, "art": "sendet", "topic": "l", "wert": "OFF"})
+    assert protokoll.liste("s.py")["laeufe"][0]["anlass"] == "Fortsetzung"
+
+
+async def test_beschaedigte_datei(tmp_path):
+    (tmp_path / "laeufe.db").write_bytes(b"kaputt" * 1000)
+    meldungen = []
+    p = Laeufe(tmp_path / "laeufe.db", lambda *a: meldungen.append(a))
+    p.dazu(_aufruf(1))
+    assert p.liste()["laeufe"] and p.zuletzt["s.py"] and meldungen
+    p.ende()

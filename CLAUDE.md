@@ -21,6 +21,9 @@ Commits auf `main` gehen über das Autoupdate nach bestandenen Tests von selbst 
 - Skripte nutzen nur `haus/...`-Topics. Fehlt eines, zuerst `skripte/tabellen/topics.yml` ergänzen. Ausnahme sind Skripte
   aus dem Baukasten.
 
+- Der Ablauf (Auslöser, Werte, gesendete Befehle) wird von selbst mitgeschrieben, wenn das Skript die Befehle von `Regel`
+  nutzt. Deshalb nie `self.mqtt.publish` oder `self.listen_event` direkt aufrufen.
+
 ## Topics
 
 - `haus/<raum>/<größe>` für Werte (retained), `haus/<raum>/<gerät>/set` für Befehle (nicht retained).

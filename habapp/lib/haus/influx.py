@@ -11,11 +11,12 @@ import urllib.parse
 import urllib.request
 from collections import deque
 
+from haus.laeufe import melde
+
 HOECHSTENS = 100_000      # wartende Werte, danach fallen die ältesten weg
 STAPEL = 5000
 PAUSEN = [2, 5, 15, 30, 60]
 log = logging.getLogger("haus.influx")
-melder = logging.getLogger("haus.influx.stand")     # liest RUSH für die Oberfläche, steht nicht im Protokoll
 
 
 class Abgewiesen(Exception):
@@ -153,8 +154,8 @@ class Schreiber:
     def _melde(self, sofort):
         if sofort or time.monotonic() - self._gemeldet > 10:
             self._gemeldet = time.monotonic()
-            melder.info(json.dumps({"geschrieben": self.geschrieben, "zuletzt": self.zuletzt,
-                                    "wartend": len(self.wartend), "fehler": self.fehler}, ensure_ascii=False))
+            melde("influx", {"geschrieben": self.geschrieben, "zuletzt": self.zuletzt,
+                             "wartend": len(self.wartend), "fehler": self.fehler})
 
     def _letzte(self):
         try:

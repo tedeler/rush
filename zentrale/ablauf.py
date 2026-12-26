@@ -8,6 +8,7 @@ from pathlib import Path
 
 from zentrale import ablage
 from zentrale.ablage import DATEN, IMAGE, QUELLE, REPO, VERSIONEN, WURZEL, aktiv, setze_aktiv
+from zentrale.laeufe import Laeufe
 from zentrale.motor import Motor, Protokoll
 from zentrale.mqtt import Beobachter
 from zentrale.pruefung import pruefe
@@ -41,7 +42,8 @@ class Zentrale:
         self.einstellungen = ablage.Einstellungen()
         self.protokoll = Protokoll()
         self.repo = Repo(REPO)
-        self.motor = Motor(self.protokoll, self.einstellungen)
+        self.laeufe = Laeufe(DATEN / "laeufe.db", self.melde)
+        self.motor = Motor(self.protokoll, self.einstellungen, self.laeufe)
         self.beobachter = Beobachter(self.protokoll, self.einstellungen)
         self.waechter = Waechter(self.protokoll, self.einstellungen, self.beobachter,
                                  lambda: self.repo.datei("main", DIENSTE))
@@ -93,6 +95,7 @@ class Zentrale:
         await self.waechter.beende()
         await self.beobachter.beende()
         await self.motor.beende()
+        self.laeufe.ende()
 
     async def _pflege(self):
         while aktiv().get("probe"):
@@ -104,6 +107,7 @@ class Zentrale:
                 self.melde(f"{schritt.__name__}: {fehler}", "ERROR")
         while not self.neustart.is_set():
             try:
+                self.laeufe.raeume_auf()
                 await self.gleiche_ab()
             except Meldung as fehler:
                 self.melde(str(fehler), "WARNING")

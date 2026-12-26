@@ -12,7 +12,7 @@ from aiohttp import web
 from haus import influx
 from haus.tabellen import TabellenFehler
 
-from zentrale import baukasten, mqtt, tabellen
+from zentrale import baukasten, laeufe, mqtt, tabellen
 from zentrale.ablage import QUELLE, WURZEL, aktiv
 from zentrale.ablauf import SERVER, Meldung, git_klartext
 from zentrale.motor import SYSTEMREGEL
@@ -193,13 +193,29 @@ async def status(anfrage):
         "neustart": {"an": z.einstellungen["neustart"]["an"], "letzter": z.waechter.neustart["letzter"],
                      "fehler": z.waechter.neustart["fehler"]},
         "quelle": z.quelle, "update": z.einstellungen["update"], "letzter_abgleich": z.letzter_abgleich,
-        "image_neu_bauen": z.image_veraltet(), "protokoll": z.protokoll.nummer})
+        "image_neu_bauen": z.image_veraltet(), "protokoll": z.protokoll.nummer, "laeufe": z.laeufe.stand})
 
 
 @routen.get("/api/protokoll")
 async def protokoll(anfrage):
     ab = int(anfrage.query.get("ab", 0))
     return web.json_response([e for e in anfrage.app[Z].protokoll.zeilen if e["nr"] > ab])
+
+
+def _laeufe(anfrage, grenze):
+    q = anfrage.query
+    vor = int(q["vor"]) if q.get("vor", "").isdigit() else 0
+    return anfrage.app[Z].laeufe.liste(q.get("skript", ""), q.get("art", ""), q.get("suche", "").strip(), vor, grenze)
+
+
+@routen.get("/api/laeufe")
+async def zeige_laeufe(anfrage):
+    return web.json_response(_laeufe(anfrage, 100))
+
+
+@routen.get("/api/laeufe/text")
+async def laeufe_als_text(anfrage):
+    return web.json_response({"text": laeufe.als_text(_laeufe(anfrage, 300)["laeufe"])})
 
 
 @routen.post("/api/motor/neustart")
@@ -236,6 +252,7 @@ async def _skripte(z):
         zustand = "aus" if name in aus else "fehler" if frisch else "läuft" if name in z.motor.geladen else "wartet"
         liste.append({"datei": name, "titel": merker[0] or name, "text": merker[1], "an": name not in aus,
                       "zustand": zustand, "fehler": fehler, "geladen": z.motor.geladen.get(name),
+                      "zuletzt": z.laeufe.zuletzt.get(name),
                       "getestet": f"skripte/tests/test_{name}" in dateien})
     return sorted(liste, key=lambda s: s["titel"].lower())
 
