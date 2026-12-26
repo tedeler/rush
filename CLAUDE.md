@@ -24,6 +24,8 @@ Commits auf `main` gehen über das Autoupdate nach bestandenen Tests von selbst 
 
 - Ein Skript ist eine Datei `skripte/regeln/<name>.py`: Klasse von `haus.regel.Regel`, am Ende eine Instanz.
   Name nur aus Kleinbuchstaben, Ziffern und `_`.
+- Zusammengehörige Skripte dürfen in Ordnern liegen: `skripte/regeln/<Ordner>/<name>.py`, auch verschachtelt. Der Dateiname
+  bleibt über alle Ordner hinweg eindeutig, Tests liegen immer direkt in `skripte/tests/` und laden mit `skript("<name>.py")`.
 - Erste Zeile des Docstrings ist der Titel in der Oberfläche, der Rest die Beschreibung.
 - Dazu gehört immer ein Test `skripte/tests/test_<name>.py` mit den Fixtures `broker` und `skript`. Die Zeit ist
   simuliert: `await broker.warte(300)`, nie `sleep`.

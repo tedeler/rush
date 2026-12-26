@@ -2,7 +2,7 @@
 
 Python-Skripte für die Hausautomation über MQTT, mit Weboberfläche. Ersatz für Node-RED und Monit, Home Assistant bleibt.
 
-- **Skripte** im Browser schreiben, als Zip hochladen, testen und schalten. Darunter arbeitet [HABApp](https://habapp.readthedocs.io).
+- **Skripte** im Browser schreiben, als Zip hochladen, testen und schalten, auf Wunsch in Ordnern, auch verschachtelt. Darunter arbeitet [HABApp](https://habapp.readthedocs.io).
 - **Befehle mit Bestätigung**: `self.befehl(...)` prüft, ob das Gerät reagiert hat, und versucht es sonst noch einmal.
 - **Ablaufprotokoll**: Wann welches Skript mit welchem Wert ausgelöst wurde und was es wohin gesendet hat, 30 Tage zurück.
 - **Topics** ansehen und uneinheitliche Topics und Formate nach `haus/...` übersetzen.
@@ -49,6 +49,10 @@ auf gleichem Stand. Der Ablauf bei jedem Abgleich:
 2. In einem getrennten Ordner testen. Bei roten Tests läuft der alte Stand weiter.
 3. Live schalten. Nur die geänderten Skripte laden neu, Timer anderer Skripte laufen weiter.
 4. Den geprüften Stand an die Server übertragen.
+
+Die Ordner aus der Oberfläche sind echte Verzeichnisse unter `skripte/regeln/` und lassen sich auch dort anlegen. Ein Skript
+heißt überall nach seiner Datei, deshalb gibt es jeden Dateinamen nur einmal, auch in verschiedenen Ordnern. Beim Verschieben
+läuft es ohne Unterbrechung weiter und behält Test, Ablauf und Schalter. Die Tests liegen alle in `skripte/tests/`.
 
 ## Skripte im Editor schreiben
 
@@ -141,5 +145,5 @@ in Dockge einen bestimmten Stand festhält, schaltet zusätzlich das Autoupdate 
 
 Einige Ideen stammen aus [she – smart home engine](https://github.com/hobbyquaker/she) von Sebastian Raff
 ([hobbyquaker](https://github.com/hobbyquaker)), GPL-3.0: Befehle mit Bestätigung, gebündelte Meldungen, das Alter eines
-Werts, Senden nur bei Änderung, Zeitfenster mit Sonnenstand und Szenen als Topic. Sie sind hier neu geschrieben, Code aus
+Werts, Senden nur bei Änderung, Zeitfenster mit Sonnenstand, Szenen als Topic und Ordner für Skripte. Sie sind hier neu geschrieben, Code aus
 she ist nicht enthalten. Die Weboberfläche nennt alle Projekte unter „Credits“.
