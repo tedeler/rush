@@ -25,7 +25,7 @@ function gruppen(d, s) {
       influx("", d.influx, s.influx), ...Object.entries(d.influx_weitere).map(([name, i]) => influx(name, i, s.influx.weitere.find(x => x.name === name))),
       git("github", "GitHub"), git("gitea", "Gitea")]},
     {titel: "Benachrichtigung", punkte: [
-      {pfad: "meldungen", titel: "Was gemeldet wird", text: d.benachrichtigung.behoben ? "Störungen, und wenn es wieder geht" : "Nur Störungen"},
+      {pfad: "meldungen", titel: "Was gemeldet wird", text: d.benachrichtigung.bericht ? `Fehler sofort, Tagesbericht um ${d.benachrichtigung.bericht_um} Uhr` : "Fehler sofort, kein Tagesbericht"},
       weg("email", "E-Mail", "Meldungen an ein Postfach"), weg("signal", "Signal", "Meldungen aufs Handy, braucht einen eigenen Container")]},
     {titel: "Betrieb", punkte: [
       {pfad: "neustart", titel: "Neustart des Brokers", text: n.an ? `Container ${n.container}` : "Den Broker bei einer Störung von selbst neu starten", zustand: !n.an ? ["ruhig", "Aus"] : s.neustart.fehler ? ["schlecht", "Fehlgeschlagen"] : ["gut", "An"], fehler: n.an && s.neustart.fehler},
@@ -104,8 +104,17 @@ export async function einstellungen(e, s, wahl, name, {kopf, bereich, status, ho
       {test: "git/" + wahl, neben: g.url && trenne(`${titel} trennen?`, "Hier läuft alles weiter. Das Repository dort bleibt bestehen.", "git/" + wahl, {url: ""})})
   }
   const meldungen = () => {
-    const b = d.benachrichtigung, behoben = haken("Auch melden, wenn es wieder geht", b.behoben), praefix = text(b.praefix, {maxlength: 40, placeholder: "ohne"})
-    return formular("benachrichtigung", [behoben, feld("Präfix", praefix, "Steht am Anfang jeder Nachricht, bei E-Mails im Betreff. Zum Beispiel [RUSH].")], () => ({behoben: behoben.eingabe.checked, praefix: praefix.value}), "Speichern", "Gespeichert")
+    const b = d.benachrichtigung, behoben = haken("Auch melden, wenn es wieder geht", b.behoben, "Für den Broker, die Skripte und Topics, die nach dem Neustart ausblieben."), praefix = text(b.praefix, {maxlength: 40, placeholder: "ohne"})
+    const um = h("input", {type: "time", value: b.bericht_um, required: true}), uhrzeit = feld("Uhrzeit", um), bericht = haken("Einmal am Tag einen Bericht schicken", b.bericht, null, () => { uhrzeit.hidden = !bericht.eingabe.checked })
+    uhrzeit.hidden = !b.bericht
+    return [formular("benachrichtigung", [
+      block("Sofort", h("p", {class: "hilfe"}, "Jeder Fehler aus dem Protokoll und jedes Topic, das trotz Neustart des Brokers ausbleibt."), behoben),
+      block("Tagesbericht", h("p", {class: "hilfe"}, "Zustand von RUSH, Skripten, Diensten und Geräten, dazu alle Fehler und Warnungen seit dem letzten Bericht. Nicht erreichbare Dienste stehen nur hier."), bericht, uhrzeit),
+      block("Text", feld("Präfix", praefix, "Steht am Anfang jeder Nachricht, bei E-Mails im Betreff. Zum Beispiel [RUSH]."))],
+      () => ({behoben: behoben.eingabe.checked, praefix: praefix.value, bericht: bericht.eingabe.checked, bericht_um: um.value || b.bericht_um}), "Speichern", "Gespeichert"),
+    h("div", {class: "einst-mehr"}, h("h2", {}, "Bericht ausprobieren"), d.email.an || d.signal.an
+      ? [h("p", {class: "leise"}, "Schickt den Bericht mit dem jetzigen Stand sofort, mit den gespeicherten Einstellungen."), h("div", {}, knopf("Bericht jetzt schicken", ev => mache(ev, async () => { await api("einstellungen/bericht", {}); hinweis("Bericht verschickt") })))]
+      : h("p", {class: "leise"}, "Dafür zuerst ", h("a", {href: "#einstellungen/email"}, "E-Mail"), " oder ", h("a", {href: "#einstellungen/signal"}, "Signal"), " einrichten."))]
   }
   const weg = (titel, felder, werte, danach) => [formular("benachrichtigung/" + wahl, felder, () => ({an: true, ...werte()}), d[wahl].an ? "Testen und speichern" : "Testen und einschalten", `Testnachricht per ${titel} verschickt und gespeichert`,
     {neben: d[wahl].an && knopf("Ausschalten", ev => mache(ev, async () => { await api("einstellungen/benachrichtigung/" + wahl, {an: false}); hinweis(`${titel} ausgeschaltet`); await frisch() }))}),
@@ -159,7 +168,7 @@ export async function einstellungen(e, s, wahl, name, {kopf, bereich, status, ho
     "influx-neu": [influx, "Ein zusätzliches Ziel, das Skripte mit seinem Namen ansprechen."],
     github: [() => git("GitHub", "https://github.com/name/skripte", "In GitHub unter Settings, Developer settings, Fine-grained tokens. Nur dieses Repository auswählen und bei Contents „Read and write“ erlauben."), sichern],
     gitea: [() => git("Gitea", "https://gitea.example.org/name/skripte", "In Gitea unter Einstellungen, Anwendungen. Bei repository „Lesen und Schreiben“ erlauben."), sichern],
-    meldungen: [meldungen, "RUSH meldet sich, wenn auf der Übersicht etwas Aufmerksamkeit braucht. Was sich in ein paar Minuten von selbst erledigt, wird nicht gemeldet. Sind E-Mail und Signal an, gehen Nachrichten über beide."],
+    meldungen: [meldungen, "Fehler meldet RUSH sofort, alles andere sammelt der Tagesbericht. Sind E-Mail und Signal an, gehen Nachrichten über beide."],
     email: [email, "RUSH schickt Meldungen über dein Mailkonto. Gespeichert wird erst, wenn eine Testnachricht hinausging."],
     signal: [signal, ["Braucht einen eigenen Container mit ", h("a", {href: "https://github.com/bbernhard/signal-cli-rest-api", target: "_blank", rel: "noreferrer"}, "signal-cli-rest-api"), " im selben Docker-Netz. Gespeichert wird erst, wenn eine Testnachricht hinausging."]],
     neustart: [neustart, "RUSH kann den Container des Brokers über einen kleinen Helfer neu starten."],
