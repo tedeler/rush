@@ -5,6 +5,8 @@ import os
 import re
 
 import HABApp
+from astral import sun
+from eascheduler.producers import prod_sun
 from HABApp.core.errors import ItemNotFoundException
 from HABApp.core.events import EventFilter
 from HABApp.mqtt.connection.messages import MessagesHandler
@@ -13,7 +15,7 @@ from HABApp.mqtt.items import MqttItem
 
 from haus import influx, laeufe
 from haus.laeufe import als_text
-from haus.wandeln import FeldFehlt, feld_lesen, zahl
+from haus.wandeln import FeldFehlt, feld_lesen, schalter, zahl
 
 _original = MessagesHandler.msg_to_event
 _empfang = {"gespeichert": False}
@@ -93,6 +95,95 @@ def passt(wert, gleich=None, ungleich=None, groesser=None, kleiner=None):
     return (groesser is None or z > groesser) and (kleiner is None or z < kleiner)
 
 
+def _bestaetigt(wert, erwartet, toleranz):
+    """Wie _gleich, aber ON, true und 1 bedeuten dasselbe, und Zahlen dürfen um toleranz abweichen."""
+    try:
+        return schalter(wert) == schalter(erwartet)
+    except ValueError:
+        pass
+    try:
+        return abs(zahl(wert, stellen=6) - zahl(erwartet, stellen=6)) <= toleranz + 1e-9
+    except ValueError:
+        return _gleich(wert, erwartet)
+
+
+SONNE = re.compile(r"(sonnenaufgang|sonnenuntergang)\s*([+-]\s*\d+)?")
+
+
+def _uhrzeit(angabe):
+    """'22:00' bleibt, 'sonnenuntergang-30' wird zur heutigen Uhrzeit 30 Minuten vor Sonnenuntergang."""
+    if not (fund := SONNE.fullmatch(angabe.strip().lower())):
+        if not re.fullmatch(r"\d{1,2}:\d\d(:\d\d)?", angabe):
+            raise ValueError(f"Keine Uhrzeit: {angabe!r}. Möglich sind '07:30', 'sonnenaufgang' und 'sonnenuntergang-30'")
+        return angabe if angabe[2] == ":" else "0" + angabe
+    rechne = sun.sunrise if fund[1] == "sonnenaufgang" else sun.sunset
+    zeit = rechne(prod_sun.OBSERVER, datetime.date.today()).astimezone()
+    return (zeit + datetime.timedelta(minutes=int((fund[2] or "0").replace(" ", "")))).strftime("%H:%M")
+
+
+class Befehl:
+    """Ein gesendeter Befehl, der auf seine Bestätigung wartet. Angelegt wird er mit Regel.befehl()."""
+
+    def __init__(self, regel, topic, wert, bestaetigung, feld, erwartet, toleranz, zeit, versuche, bei_erfolg, bei_fehler):
+        self._regel, self._topic, self._wert, self._status = regel, topic, wert, bestaetigung
+        self._feld, self._erwartet, self._toleranz = feld, erwartet, toleranz
+        self._zeit, self._versuche, self._versuch = zeit, versuche, 0
+        self._bei_erfolg, self._bei_fehler = bei_erfolg, bei_fehler
+        self._uhr = None
+        self._erfolg = laeufe.fortsetzung(regel, self._bestaetigt)      # gehört zum selben Aufruf wie der Befehl
+        stand_schon = self._passt(regel.merke(bestaetigung).value)
+        self._hoerer = regel.listen_event(bestaetigung, self._nachricht, MqttValueUpdateEventFilter())
+        regel._befehle[topic] = self
+        self._sende()
+        if stand_schon and self._hoerer:       # viele Geräte melden sich nur, wenn sich etwas ändert
+            self._erfolg()
+
+    def _passt(self, roh):
+        try:
+            wert = feld_lesen(roh, self._feld) if self._feld else roh
+        except FeldFehlt:
+            return False
+        return wert is not None and _bestaetigt(wert, self._erwartet, self._toleranz)
+
+    def _nachricht(self, e):
+        if self._hoerer and self._passt(e.value):
+            self._erfolg()
+
+    def _sende(self):
+        self._versuch += 1
+        self._uhr = self._regel.run.once(self._zeit, laeufe.fortsetzung(self._regel, self._abgelaufen))
+        self._regel.sende(self._topic, self._wert)
+
+    def _bestaetigt(self):
+        self.stoppe()
+        laeufe.schritt(self._regel, "bestaetigt", text=f"Bestätigt von {self._status}" + (
+            f" nach {self._versuch} Versuchen" if self._versuch > 1 else ""))
+        if self._bei_erfolg:
+            self._bei_erfolg()
+
+    def _abgelaufen(self):
+        self._uhr = None
+        if self._versuch < self._versuche:
+            self._sende()
+            return
+        self.stoppe()
+        text = (f"{self._topic} = {als_text(self._wert)} wurde nicht bestätigt: {self._status} meldet nach "
+                f"{self._versuche} {'Versuch' if self._versuche == 1 else 'Versuchen'} nicht {als_text(self._erwartet)}")
+        laeufe.schritt(self._regel, "fehler", text=text)
+        self._regel.log.warning("%s", text)
+        if self._bei_fehler:
+            self._bei_fehler()
+
+    def stoppe(self):
+        """Wartet nicht weiter und sendet nicht noch einmal."""
+        if self._uhr:
+            self._uhr.cancel()
+            self._uhr = None
+        if self._hoerer:
+            self._hoerer.cancel()
+            self._hoerer = None
+
+
 class Timer:
     """Läuft nach einer Zeit ab. starte() beginnt immer wieder von vorn."""
 
@@ -114,6 +205,8 @@ class Regel(HABApp.Rule):
         self.datei = laeufe.dateiname()
         self.log = logging.getLogger(f"haus.{type(self).__name__}")
         self._pause = None
+        self._gesendet = {}      # {Topic: zuletzt mit nur_aenderung gesendeter Wert}
+        self._befehle = {}       # {Topic: Befehl, der auf seine Bestätigung wartet}
         laeufe.rufe(self, "Start", self.start)
 
     def start(self):
@@ -207,7 +300,8 @@ class Regel(HABApp.Rule):
         return False
 
     def uhrzeit_zwischen(self, von, bis):
-        """'22:00' bis '06:00' geht über Mitternacht."""
+        """'22:00' bis '06:00' geht über Mitternacht. Auch 'sonnenaufgang' und 'sonnenuntergang-30' (Minuten davor)."""
+        von, bis = _uhrzeit(von), _uhrzeit(bis)
         jetzt = datetime.datetime.now().strftime("%H:%M")
         drin = von <= jetzt < bis if von <= bis else jetzt >= von or jetzt < bis
         if not drin:
@@ -231,7 +325,72 @@ class Regel(HABApp.Rule):
                 schritt()
         weiter()
 
-    def sende(self, topic, wert, behalten=False):
+    def gebuendelt(self, sekunden, funktion, spaetestens=None):
+        """Macht aus vielen Meldungen einen Aufruf: self.bei(topic, self.gebuendelt(5, self.neu))
+
+        funktion läuft erst, wenn so viele Sekunden lang nichts mehr kam, und bekommt die letzte Meldung.
+        spaetestens: nach so vielen Sekunden auch dann, wenn ständig etwas kommt."""
+        uhren, letzte = {}, [None]
+
+        def ablauf():
+            for uhr in uhren.values():
+                uhr.cancel()
+            uhren.clear()
+            letzte[0]()
+
+        def rufe(*werte):
+            letzte[0] = laeufe.fortsetzung(self, lambda: funktion(*werte))
+            if "ruhe" in uhren:
+                uhren.pop("ruhe").cancel()
+            uhren["ruhe"] = self.run.once(sekunden, ablauf)
+            if spaetestens is not None and "ende" not in uhren:
+                uhren["ende"] = self.run.once(spaetestens, ablauf)
+        return rufe
+
+    def seit(self, topic, meldung=False):
+        """Sekunden, seit sich der Wert zuletzt geändert hat, oder None, solange keiner bekannt ist.
+
+        meldung=True: seit der letzten Nachricht, auch wenn sie denselben Wert brachte.
+        In start() einmal self.merke(topic) aufrufen, sonst zählt es erst ab der ersten Abfrage.
+        Nach einem Neustart der Skripte beginnt die Zeit mit dem gespeicherten Wert von vorn."""
+        item = self.merke(topic)
+        if item.value is None:
+            return None
+        return (item.last_update if meldung else item.last_change).delta_now().total("seconds")
+
+    def befehl(self, topic, wert, bestaetigung, feld=None, erwartet=None, toleranz=0, zeit=10, versuche=3,
+               bei_erfolg=None, bei_fehler=None):
+        """Sendet einen Befehl und prüft, ob das Gerät ihn ausführt. Sonst sendet er ihn noch einmal.
+
+        befehl("haus/bad/heizung/set", 21, "haus/bad/heizung", toleranz=0.5)
+        bestaetigung: Topic, auf dem das Gerät seinen Zustand meldet. feld: Wert aus einer JSON-Nachricht.
+        erwartet: was dort stehen soll, ohne Angabe der gesendete Wert. ON, true und 1 gelten als gleich.
+        Steht es dort schon, geht der Befehl einmal hinaus und gilt als bestätigt.
+        zeit: Sekunden je Versuch. bei_erfolg, bei_fehler: Funktionen ohne Werte. Ein Fehlschlag steht auch im Protokoll.
+        Ein neuer Befehl an dasselbe Topic ersetzt den wartenden. Nicht für Befehle zum Umschalten wie TOGGLE."""
+        if erwartet is None:
+            if isinstance(wert, (dict, list)):
+                raise ValueError("Bei JSON-Befehlen bitte erwartet angeben")
+            erwartet = wert
+        if als_text(wert).strip().casefold() in ("toggle", "umschalten"):
+            raise ValueError("Umschalten lässt sich nicht wiederholen. Bitte ON oder OFF senden")
+        if versuche < 1:
+            raise ValueError("versuche muss mindestens 1 sein")
+        if alt := self._befehle.pop(topic, None):
+            alt.stoppe()
+        if os.environ.get("NUR_LESEN") == "true":      # es geht nichts hinaus, also kommt auch keine Bestätigung
+            self.sende(topic, wert)
+            return
+        Befehl(self, topic, wert, bestaetigung, feld, erwartet, toleranz, zeit, versuche, bei_erfolg, bei_fehler)
+
+    def sende(self, topic, wert, behalten=False, nur_aenderung=False):
+        """nur_aenderung: nur, wenn dieses Skript zuletzt etwas anderes gesendet hat. Für berechnete Werte, nicht für Befehle:
+        Ein von Hand geschaltetes Gerät bekäme den Befehl sonst nicht noch einmal."""
+        if nur_aenderung:
+            zuletzt = self._gesendet.get(topic, self._letzter(topic))
+            if zuletzt is not None and _gleich(zuletzt, wert):
+                return
+            self._gesendet[topic] = wert
         laeufe.schritt(self, "sendet", topic=topic, wert=wert, gesendet=os.environ.get("NUR_LESEN") != "true")
         self.mqtt.publish(topic, wert, retain=behalten)
 

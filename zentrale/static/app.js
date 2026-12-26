@@ -73,7 +73,7 @@ function maleRahmen() {
   if (neu === rahmenAlt && navi.childElementCount) return
   rahmenAlt = neu
   setze(navi, SEITEN.map(([k, t]) => h("a", {href: "#" + k, "aria-current": k === jetzt && "page"}, bild(k), t, k === "uebersicht" && p.length > 0 && h("span", {class: "zahl", title: mehrzahl(p.length, "Problem", "Probleme")}, p.length))))
-  setze(fuss, h("div", {}, "Version ", h("b", {}, status.version)), h("button", {type: "button", onclick: async () => { await api("abmelden", {}); beginne() }}, "Abmelden"))
+  setze(fuss, h("div", {}, "Version ", h("b", {}, status.version)), h("a", {href: "#credits", "aria-current": jetzt === "credits" && "page"}, "Credits"), h("button", {type: "button", onclick: async () => { await api("abmelden", {}); beginne() }}, "Abmelden"))
   setze(meldung, getrennt ? h("div", {class: "getrennt", role: "alert"}, "Verbindung unterbrochen. Es geht gleich weiter …")
     : status.startet_neu ? h("div", {class: "getrennt", role: "status"}, "Eine neue Version startet …")
       : status.vorgang && h("div", {class: "vorgang", role: "status"}, h("span", {class: "dreher"}), status.vorgang.text + " …"))
@@ -104,7 +104,7 @@ async function zeige() {
   app.firstChild.classList.remove("offen"); app.querySelector(".kopfzeile button")?.setAttribute("aria-expanded", "false")
   const bau = BAU[name] || BAU.uebersicht
   setze(inhalt); window.scrollTo(0, 0)
-  document.title = `${SEITEN.find(s => s[0] === name)?.[1] || "Übersicht"} – RUSH`
+  document.title = `${name === "credits" ? "Credits" : SEITEN.find(s => s[0] === name)?.[1] || "Übersicht"} – RUSH`
   const diese = seite = {}
   maleRahmen()
   try { await bau(inhalt, diese, ...rest) } catch (f) { if (seite === diese) setze(inhalt, h("div", {class: "leer"}, h("h2", {}, f.message), knopf("Noch einmal versuchen", zeige))) }
@@ -545,5 +545,16 @@ BAU.protokoll = async (e, s, teil, suchtext = "") => {
 
 // ---------- Einstellungen ----------
 BAU.einstellungen = (e, s, wahl, name) => einstellungen(e, s, wahl, name, {kopf, bereich, status: () => status, hole, zeige, aktuell: () => seite === s, kopiere, sperre: darf => { verlassen = darf }})
+
+// ---------- Credits ----------
+const CREDITS = [
+  ["Ideen", [["she – smart home engine", "https://github.com/hobbyquaker/she", "Sebastian Raff (hobbyquaker)", "GPL-3.0",
+    "Von dort stammen die Ideen für Befehle mit Bestätigung, gebündelte Meldungen, das Alter eines Werts, Senden nur bei Änderung, Zeitfenster mit Sonnenstand und Szenen als Topic. In RUSH sind sie neu geschrieben, Code aus she ist nicht enthalten."]]],
+  ["Darauf baut RUSH auf", [
+    ["HABApp", "https://github.com/spacemanspiff2007/HABApp", "spacemanspiff2007", "EUPL-1.2", "Führt die Skripte aus."],
+    ["CodeMirror", "https://codemirror.net", "Marijn Haverbeke und Mitwirkende", "MIT", "Der Editor für Skripte und Tests."],
+    ["Figtree", "https://github.com/erikdkennedy/figtree", "Erik Kennedy", "SIL Open Font License", "Die Schrift der Oberfläche."]]]]
+BAU.credits = e => setze(e, kopf("Credits", "Danke an die Menschen, auf deren Arbeit und Ideen RUSH aufbaut."), CREDITS.map(([titel, liste]) => h("section", {class: "abschnitt credits"}, h("h2", {}, titel), h("ul", {class: "liste"},
+  liste.map(([name, url, autor, lizenz, text]) => h("li", {}, h("div", {class: "haupt-text"}, h("a", {href: url, target: "_blank", rel: "noopener noreferrer"}, h("b", {}, name)), h("span", {}, "von " + autor + (lizenz && ", Lizenz " + lizenz)), h("p", {}, text))))))))
 
 beginne(); takt()
