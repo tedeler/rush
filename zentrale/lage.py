@@ -6,7 +6,7 @@ import ast
 import time
 from pathlib import Path
 
-from zentrale import tabellen
+from zentrale import ordner, tabellen
 from zentrale.ablage import SERVER, WURZEL, aktiv
 from zentrale.motor import SYSTEMREGEL
 
@@ -22,8 +22,7 @@ def beschreibung(quelltext):
     return titel.strip().rstrip("."), " ".join(rest.split())
 
 
-async def _skripte(z):
-    dateien = await z.repo.dateien("main", "skripte")
+async def _skripte(z, dateien):
     aus = set(tabellen.lies(await z.repo.datei("main", tabellen.AUS)) or [])
     liste = []
     for pfad, blob in dateien.items():
@@ -35,7 +34,7 @@ async def _skripte(z):
         fehler = z.motor.fehler.get(name)
         frisch = fehler and (name not in z.motor.geladen or time.time() - fehler["zeit"] < 3600)
         zustand = "aus" if name in aus else "fehler" if frisch else "läuft" if name in z.motor.geladen else "wartet"
-        liste.append({"datei": name, "titel": merker[0] or name, "text": merker[1], "an": name not in aus,
+        liste.append({"datei": name, "ordner": ordner.von(pfad), "titel": merker[0] or name, "text": merker[1], "an": name not in aus,
                       "zustand": zustand, "fehler": fehler, "geladen": z.motor.geladen.get(name),
                       "zuletzt": z.laeufe.zuletzt.get(name),
                       "getestet": f"skripte/tests/test_{name}" in dateien})
@@ -44,7 +43,8 @@ async def _skripte(z):
 
 async def stand(z):
     meldungen = z.beobachter.ueberwachung()
-    skripte = await _skripte(z)
+    dateien = await z.repo.dateien("main", "skripte")
+    skripte = await _skripte(z, dateien)
     topics = tabellen.lies(await z.repo.datei("main", tabellen.TOPICS))
     dienste = tabellen.lies(await z.repo.datei("main", tabellen.DIENSTE))
     wache, b = [], z.beobachter
@@ -84,7 +84,8 @@ async def stand(z):
                  "fehler": z.beobachter.fehler, "topics": len(z.beobachter.topics), "nur_lesen": m["nur_lesen"]},
         "influx": {"eingerichtet": bool(z.einstellungen["influx"]["url"]), **z.motor.influx.get("", {}),
                    "weitere": [{"name": n, **z.motor.influx.get(n, {})} for n in z.einstellungen["influx_weitere"]]},
-        "jetzt": time.time(), "wache": wache, "skripte": skripte, "uebersetzt": len(topics.get("werte") or []),
+        "jetzt": time.time(), "wache": wache, "skripte": skripte, "ordner": sorted(ordner.alle(dateien), key=str.casefold),
+        "uebersetzt": len(topics.get("werte") or []),
         "server": {k: {"name": n, "eingerichtet": bool(z.einstellungen["git"][k]["url"]),
                        **{x: y for x, y in z.server.get(k, {}).items() if x != "pruefung"}}
                    for k, n in SERVER.items()},

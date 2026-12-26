@@ -107,9 +107,13 @@ class Repo:
         await self.git("commit", "-q", "-m", nachricht, cwd=ordner)
         return await self.git("rev-parse", "HEAD", cwd=ordner)
 
-    async def aendere(self, basis, aenderungen, nachricht):
-        """Commit auf basis mit {Pfad: Inhalt oder None zum Löschen}. None, wenn sich nichts ändert."""
+    async def aendere(self, basis, aenderungen, nachricht, umzug=None):
+        """Commit auf basis mit {Pfad: Inhalt oder None zum Löschen}, vorher umzug {alter Pfad: neuer Pfad}.
+        None, wenn sich nichts ändert."""
         async with self.arbeitskopie(basis) as ordner:
+            for alt, neu in (umzug or {}).items():
+                (ordner / neu).parent.mkdir(parents=True, exist_ok=True)
+                os.replace(ordner / alt, ordner / neu)
             for pfad, inhalt in aenderungen.items():
                 ziel = ordner / pfad
                 if inhalt is None:

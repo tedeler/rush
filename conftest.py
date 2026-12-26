@@ -53,8 +53,8 @@ def broker(rule_testing, mqtt_msg_handler, time_control):
 
 @pytest.fixture
 def skript(rule_testing):
-    """Lädt ein Skript aus skripte/regeln genau so, wie HABApp es tut."""
-    return lambda name: runpy.run_path(str(REGELN / name))
+    """Lädt ein Skript aus skripte/regeln genau so, wie HABApp es tut. Der Dateiname genügt, egal in welchem Ordner es liegt."""
+    return lambda name: runpy.run_path(str(next(REGELN.rglob(Path(name).name), REGELN / name)))
 
 
 @pytest.fixture
