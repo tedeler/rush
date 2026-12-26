@@ -4,7 +4,6 @@ import os
 import pytest
 
 from umgebung import SKRIPT, WURZEL, Umgebung, warte_bis
-from zentrale.repo import kopiere
 
 pytestmark = pytest.mark.skipif(bool(os.environ.get("ZENTRALE_IM_TEST")), reason="läuft schon im Systemtest")
 
@@ -17,8 +16,10 @@ def z(tmp_path):
 
 
 def test_skripte_speichern_pruefen_und_schalten(z):
-    assert z.status()["version"] == "0.01"
-    assert z.speichere("licht.py", SKRIPT.format(titel="Licht"))["version"] == "0.02"
+    anfang = z.status()["sha"]
+    assert z.speichere("licht.py", SKRIPT.format(titel="Licht"))["ok"]
+    stand = z.status()["sha"]
+    assert stand != anfang
     skript = warte_bis(lambda: next((s for s in z.status()["skripte"] if s["zustand"] == "läuft"), None))
     assert skript["titel"] == "Licht"
     # Nach einem Neustart läuft weiter der neueste Stand, nicht der vom letzten Start von HABApp
@@ -31,7 +32,7 @@ def test_skripte_speichern_pruefen_und_schalten(z):
     assert not antwort["ok"]
     fehler = next(t for t in antwort["pruefung"]["tests"] if not t["ok"])
     assert (fehler["datei"], fehler["zeile"]) == ("skripte/regeln/kaputt.py", 1)
-    assert z.status()["version"] == "0.02"
+    assert z.status()["sha"] == stand
 
     assert z.speichere("licht.py", "# veraltet\n", blob="0" * 40)["code"] == 409
     assert z.speichere("../../x.py", "")["code"] == 400
@@ -40,10 +41,33 @@ def test_skripte_speichern_pruefen_und_schalten(z):
     assert z.api("skripte/schalten", {"datei": "licht.py", "an": False})["ok"]
     assert z.status()["skripte"][0]["zustand"] == "aus"
 
-    erste = z.api("versionen")[-1]
-    assert z.api(f"versionen/{erste['sha']}/herstellen", {})["ok"]
-    assert z.status()["skripte"] == [] and z.status()["version"] == "0.04"
-    warte_bis(lambda: z.server_stand() == z.status()["sha"])
+    # Das Programm hat damit nichts zu tun, im Gitea steht nur Eigenes
+    assert z.api("versionen") == []
+    assert [(e["betreff"], e["bereiche"]) for e in z.api("aenderungen")[:2]] == [
+        ("licht.py ausgeschaltet", ["Skripte ein und aus"]), ("licht.py angelegt", ["Skripte"])]
+    warte_bis(z.ist_uebertragen)
+    assert z.git("ls-tree", "--name-only", "main", cwd=z.server).split() == ["CLAUDE.md", "skripte"]
+
+
+def test_geloeschtes_skript_kommt_mit_test_und_ordner_zurueck(z):
+    quelle, test = SKRIPT.format(titel="Licht"), "def test_x():\n    pass\n"
+    pfad, tests = "skripte/regeln/licht.py", "skripte/tests/test_licht.py"
+    assert z.speichere("licht.py", quelle)["ok"]
+    assert z.api("speichern", {"aenderungen": [{"pfad": tests, "inhalt": test, "blob": None}]})["ok"]
+    assert z.api("skripte/verschieben", {"datei": "licht.py", "ordner": "Flur"})["ok"]
+    neu = z.api("datei?pfad=skripte/regeln/Flur/licht.py")
+    assert z.api("speichern", {"aenderungen": [{"pfad": neu["pfad"], "inhalt": quelle + "# neu\n", "blob": neu["blob"]}]})["ok"]
+    stand = {p: z.api(f"datei?pfad={p}")["blob"] for p in (neu["pfad"], tests)}
+    assert z.api("speichern", {"aenderungen": [{"pfad": p, "inhalt": None, "blob": b} for p, b in stand.items()]})["ok"]
+    assert z.status()["skripte"] == []
+
+    liste = z.api("aenderungen")
+    assert "gelöscht" in liste[0]["betreff"] and liste[0]["aktuell"]
+    assert z.api(f"aenderungen/{liste[1]['sha']}/herstellen", {})["ok"]
+    assert {p: z.api(f"datei?pfad={p}")["blob"] for p in stand} == stand
+    # Aus der Zeit vor dem Verschieben: das Skript liegt danach nur am alten Ort
+    assert z.api(f"aenderungen/{next(e['sha'] for e in liste if e['betreff'] == 'licht.py angelegt')}/herstellen", {})["ok"]
+    assert z.api(f"datei?pfad={pfad}")["blob"] and z.api(f"datei?pfad={neu['pfad']}")["blob"] is None
 
 
 def test_benachrichtigung_einstellen(z):
@@ -79,7 +103,6 @@ def test_tabelle_behaelt_kommentare(z):
 
 
 def test_datenpunkte_und_szenen(z):
-    leer = z.api("versionen")[0]["sha"]
     licht = {"name": "licht", "titel": "Licht", "lesen": "x/licht", "setzen": "x/licht/set", "typ": "schalter"}
     schloss = {"name": "tuer", "titel": "Tür", "lesen": "x/schloss", "setzen": "x/schloss/set", "typ": "schalter", "heikel": True}
     assert z.api("datenpunkte", {"eintraege": []})["code"] == 400
@@ -114,9 +137,28 @@ def test_datenpunkte_und_szenen(z):
     assert d["muster"] == [regel] and [p["geraeteart"] for p in d["datenpunkte"]] == ["licht", None, "rollladen"]
     assert z.api("tabellen/muster", {"eintrag": None, "alt": "laeden"})["ok"] and len(z.api("szenen")["datenpunkte"]) == 3
 
-    # Eine Version ohne diese Tabellen lässt auch im laufenden Betrieb keine Szene übrig
+    stand = z.api("szenen")
+    # Der Änderungsverlauf holt Gelöschtes zurück und lässt den Rest in Ruhe
+    assert z.api("tabellen/szenen", {"eintrag": None, "alt": "abend"})["ok"]
+    assert z.api("tabellen/datenpunkte", {"eintrag": None, "alt": "licht"})["ok"]
+    liste = z.api("aenderungen")
+    assert [(e["betreff"], e["bereiche"], e["aktuell"]) for e in liste[:2]] == [
+        ("licht gelöscht", ["Datenpunkte"], True), ("Szene abend gelöscht", ["Szenen"], True)]
+    assert "abend" in z.api(f"aenderungen/{liste[1]['sha']}")["unterschied"]
+    szene_da = next(e["sha"] for e in liste if e["betreff"] == "Szene abend hinzugefügt")
+    antwort = z.api(f"aenderungen/{szene_da}/herstellen", {})
+    assert antwort["code"] == 400 and "Den Datenpunkt licht gibt es nicht" in antwort["fehler"]
+    punkte_da = next(e["sha"] for e in liste if e["betreff"] == "laeden gelöscht")
+    assert z.api(f"aenderungen/{punkte_da}/herstellen", {})["ok"] and z.api("szenen")["szenen"] == []
+    assert z.api(f"aenderungen/{szene_da}/herstellen", {})["ok"]
+    assert z.api("szenen") == stand
+    assert z.api(f"aenderungen/{'0' * 40}/herstellen", {})["code"] == 404
+
+    # Eine Tabelle, die es nicht mehr gibt, lässt auch im laufenden Betrieb keine Szene übrig
     warte_bis((z.daten / "lauf/tabellen/szenen.yml").exists)
-    assert z.api(f"versionen/{leer}/herstellen", {})["ok"]
+    warte_bis(z.ist_uebertragen)
+    z.schiebe({"skripte/tabellen/szenen.yml": None, "skripte/tabellen/datenpunkte.yml": None})
+    z.api("abgleich", {})
     assert z.api("szenen") == {"szenen": [], "datenpunkte": [], "muster": []}
     warte_bis(lambda: not (z.daten / "lauf/tabellen/szenen.yml").exists())
 
@@ -124,27 +166,27 @@ def test_datenpunkte_und_szenen(z):
 def test_autoupdate_nimmt_nur_gepruefte_skripte(z):
     gut = z.schiebe({"skripte/regeln/a.py": SKRIPT.format(titel="A")})
     z.api("abgleich", {})
-    assert z.status()["sha"] == gut
+    assert z.eigenes() == gut
 
     z.schiebe({"skripte/regeln/a.py": "kaputt("})
     z.api("abgleich", {})
     status = z.status()
-    assert status["sha"] == gut and status["server"]["gitea"]["zustand"] == "abgelehnt"
+    assert z.eigenes() == gut and status["server"]["gitea"]["zustand"] == "abgelehnt"
     assert any(not t["ok"] for t in z.api("abgleich/gitea")["tests"])
 
     besser = z.schiebe({"skripte/regeln/a.py": SKRIPT.format(titel="A2")})
     z.api("abgleich", {})
-    assert z.status()["sha"] == besser
+    assert z.eigenes() == besser
 
 
 def test_gleichzeitige_aenderungen(z):
     assert z.speichere("a.py", SKRIPT.format(titel="A"))["ok"]
-    warte_bis(lambda: z.server_stand() == z.status()["sha"])
+    warte_bis(z.ist_uebertragen)
     # Server vor neuem Stand schützen, damit beide Seiten auseinanderlaufen
     z.schiebe({"skripte/regeln/b.py": SKRIPT.format(titel="B")})
     assert z.speichere("c.py", SKRIPT.format(titel="C"))["ok"]
     warte_bis(lambda: len(z.status()["skripte"]) == 3)
-    warte_bis(lambda: z.server_stand() == z.status()["sha"])
+    warte_bis(z.ist_uebertragen)
 
     z.schiebe({"skripte/regeln/a.py": SKRIPT.format(titel="Vom Server")})
     blob = z.api("datei?pfad=skripte/regeln/a.py")["blob"]
@@ -153,21 +195,14 @@ def test_gleichzeitige_aenderungen(z):
     assert z.status()["server"]["gitea"]["dateien"] == ["skripte/regeln/a.py"]
     z.api("abgleich", {"server": "gitea", "bevorzugt": "fremd"})
     assert {s["titel"] for s in z.status()["skripte"]} == {"Vom Server", "B", "C"}
-    warte_bis(lambda: z.server_stand() == z.status()["sha"])
+    warte_bis(z.ist_uebertragen)
 
 
-def test_systemupdate_und_automatischer_rueckweg(z):
-    datei = "zentrale/ablage.py"
-    alt = (WURZEL / datei).read_text("utf-8")
-    neu = z.schiebe({datei: alt + "\n# neue Version\n"})
+def test_programm_im_eigenen_repository_wirkt_nicht(z):
+    z.schiebe({"skripte/regeln/a.py": SKRIPT.format(titel="A"), "zentrale/__main__.py": "raise SystemExit(1)\n"})
     z.api("abgleich", {})
-    warte_bis(lambda: z.status()["lauf"] == neu and not z.status()["startet_neu"])
-
-    z.schiebe({"zentrale/__main__.py": "raise SystemExit(1)\n"})
-    z.api("abgleich", {})
-    warte_bis(lambda: z.status()["server"]["gitea"].get("zustand") == "abgelehnt")
-    assert z.status()["sha"] == neu
-    warte_bis(lambda: z.status()["motor"]["zustand"] == "läuft")
+    assert [s["titel"] for s in z.status()["skripte"]] == ["A"] and not z.status()["startet_neu"]
+    assert "SystemExit(1)" not in z.git("show", "main:zentrale/__main__.py", cwd=z.daten / "repo")
 
 
 def test_neuinstallation_uebernimmt_den_stand_vom_server(tmp_path):
@@ -180,39 +215,78 @@ def test_neuinstallation_uebernimmt_den_stand_vom_server(tmp_path):
         eins.git("commit", "-q", "-m", "Neuer Anfang")
         eins.git("push", "-q", "-f", "origin", "HEAD:main")
         eins.api("abgleich", {})
-        assert eins.status()["sha"] == eins.git("rev-parse", "HEAD")
+        assert eins.eigenes() == eins.git("rev-parse", "HEAD")
         assert eins.status()["skripte"][0]["titel"] == "A"
     finally:
         eins.ende()
 
 
-def test_neue_version_von_rush_laesst_skripte_in_ruhe(tmp_path):
+def test_neue_version_und_rueckweg_lassen_eigenes_in_ruhe(tmp_path):
     z = Umgebung(tmp_path, quelle=True)
-    quelle = tmp_path / "rush"
-
-    def veroeffentliche(name, inhalt):
-        (quelle / name).write_text(inhalt)
-        z.git("add", "-A", cwd=quelle)
-        z.git("commit", "-q", "-m", "Verbessert", cwd=quelle)
-        z.git("push", "-q", tmp_path / "quelle.git", "HEAD:main", cwd=quelle)
-        z.api("abgleich", {})
-
     try:
+        warte_bis(lambda: z.status()["version"] == "0.01")
         assert z.speichere("a.py", SKRIPT.format(titel="A"))["ok"]
-        kopiere(z.image, quelle)
-        z.git("init", "-q", "-b", "main", cwd=quelle)
-        (quelle / "skripte/regeln/fremd.py").write_text(SKRIPT.format(titel="Fremd"))
+        (z.quelle / "skripte/regeln/fremd.py").write_text(SKRIPT.format(titel="Fremd"))
         alt = (WURZEL / "zentrale/ablage.py").read_text("utf-8")
-        veroeffentliche("zentrale/ablage.py", alt + "\n# neue Version\n")
-        warte_bis(lambda: z.status()["version"] == "0.03" and not z.status()["startet_neu"])
+        zweite = z.veroeffentliche({"zentrale/ablage.py": alt + "\n# neue Version\n"})
+        warte_bis(lambda: z.status()["version"] == "0.02" and not z.status()["startet_neu"])
         warte_bis(lambda: z.status()["quelle"].get("zustand") == "ok")
         gut = z.status()["sha"]
         assert [s["titel"] for s in z.status()["skripte"]] == ["A"]
         assert (z.daten / "versionen" / gut / "zentrale/ablage.py").read_text("utf-8").endswith("# neue Version\n")
-        warte_bis(lambda: z.server_stand() == gut)
+        warte_bis(z.ist_uebertragen)
+        assert "zentrale" not in z.git("ls-tree", "--name-only", "main", cwd=z.server)
 
-        veroeffentliche("zentrale/__main__.py", "raise SystemExit(1)\n")
+        # Von Hand auf eine ältere Version, das Skript bleibt, und das Autoupdate springt nicht gleich zurück
+        ziel = z.api("versionen")[-1]["sha"]
+        assert z.api(f"versionen/{ziel}/herstellen", {})["ok"]
+        warte_bis(lambda: z.status()["version"] == "0.01" and not z.status()["startet_neu"])
+        z.api("abgleich", {})
+        assert z.status()["version"] == "0.01" and [s["titel"] for s in z.status()["skripte"]] == ["A"]
+        assert z.api(f"versionen/{zweite}/herstellen", {})["ok"]
+        warte_bis(lambda: z.status()["version"] == "0.02" and not z.status()["startet_neu"])
+        warte_bis(lambda: z.status()["quelle"].get("zustand") == "ok")
+
+        z.veroeffentliche({"zentrale/__main__.py": "raise SystemExit(1)\n"})
         warte_bis(lambda: z.status()["quelle"].get("zustand") == "abgelehnt")
-        assert z.status()["sha"] == gut
+        warte_bis(lambda: z.status()["motor"]["zustand"] == "läuft")
+        assert z.status()["version"] == "0.02" and [s["titel"] for s in z.status()["skripte"]] == ["A"]
+        assert [(v["nummer"], v["live"]) for v in z.api("versionen")] == [("0.03", False), ("0.02", True), ("0.01", False)]
+    finally:
+        z.ende()
+
+
+def test_umzug_aus_dem_gemeinsamen_repository(tmp_path):
+    """Vor der Trennung lag auf dem Server auch das Programm."""
+    z = Umgebung(tmp_path, quelle=True)
+    try:
+        assert z.speichere("a.py", SKRIPT.format(titel="A"))["ok"]
+        assert z.api("tabellen/dienste", {"eintrag": {"name": "x", "tcp": "127.0.0.1:1"}})["ok"]
+        warte_bis(z.ist_uebertragen)
+        z.halte_an()
+        repo = z.daten / "repo"
+        alt = z.git("rev-parse", "main", cwd=repo)
+        z.git("update-ref", "-d", "refs/heads/eigenes", cwd=repo)
+        z.git("push", "-q", "-f", z.server, "main:main", cwd=repo)
+        z.git("update-ref", "refs/server/gitea", alt, cwd=repo)
+
+        z.starte()
+        warte_bis(lambda: z.server_stand() != alt and z.ist_uebertragen())
+        z.git("merge-base", "--is-ancestor", alt, "main", cwd=z.server)
+        assert z.git("ls-tree", "--name-only", "main", cwd=z.server).split() == ["CLAUDE.md", "skripte"]
+        assert z.status()["sha"] == alt and [s["titel"] for s in z.status()["skripte"]] == ["A"]
+        assert z.api("tabellen")["dienste"][0]["name"] == "x"
+        assert {"a.py angelegt", "x hinzugefügt"} <= {e["betreff"] for e in z.api("aenderungen")}
+
+        # Jemand arbeitet noch mit einem Klon von vorher
+        z.git("clone", "-q", z.server, z.kopie, cwd=z.server)
+        z.git("checkout", "-q", "-b", "von_vorher", alt)
+        (z.kopie / "skripte/regeln/b.py").write_text(SKRIPT.format(titel="B"))
+        z.git("add", "-A")
+        z.git("commit", "-q", "-m", "B dazu")
+        z.git("merge", "-q", "--no-edit", "origin/main")
+        z.git("push", "-q", "origin", "HEAD:main")
+        z.api("abgleich", {})
+        assert {s["titel"] for s in z.status()["skripte"]} == {"A", "B"}
     finally:
         z.ende()

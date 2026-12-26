@@ -13,6 +13,8 @@ DATENPUNKTE, SZENEN = "skripte/tabellen/datenpunkte.yml", "skripte/tabellen/szen
 AUS = "skripte/tabellen/ausgeschaltet.yml"
 SCHLUESSEL = {"werte": "nach", "befehle": "von", "dienste": "name", "gruppen": "name", "datenpunkte": "name", "szenen": "name",
               "muster": "name"}
+TITEL = {"topics.yml": "Topics", "dienste.yml": "Überwachung", "datenpunkte.yml": "Datenpunkte", "szenen.yml": "Szenen",
+         "ausgeschaltet.yml": "Skripte ein und aus"}
 # Diese Tabellen entstehen erst mit dem ersten Eintrag
 LEER = {DATENPUNKTE: "# Was sich im Haus lesen und setzen lässt. Pflegen lässt es sich unter Szenen, Datenpunkte.\ndatenpunkte: []\n",
         SZENEN: "# Gespeicherte Szenen. Pflegen lassen sie sich unter Szenen.\nszenen: []\n"}

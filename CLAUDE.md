@@ -20,8 +20,8 @@ Commits auf `main` gehen über das Autoupdate nach bestandenen Tests von selbst 
 
 - `https://github.com/tedeler/rush` ist öffentlich und enthält RUSH selbst. Dort keine eigenen Skripte, Adressen, Namen
   oder Topics aus einem Haushalt ablegen.
-- Eigene Skripte liegen im privaten Repository, dort nur `skripte/` ändern. Alles andere überschreibt die nächste
-  Version von RUSH.
+- Eigene Skripte liegen im privaten Repository, dort nur `skripte/` ändern. Das Programm liegt dort nicht. Wie man vor dem
+  Übertragen testet, steht in `zentrale/vorlagen/eigenes.md`.
 
 ## Skripte schreiben
 

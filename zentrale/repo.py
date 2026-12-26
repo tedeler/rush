@@ -1,4 +1,9 @@
-"""Git-Zugriffe. Jede Änderung wird ein Commit, der Zweig main ist immer der live geschaltete Stand."""
+"""Git-Zugriffe. Drei Verläufe liegen in einem lokalen Repository:
+
+main                  was live ist, Programm und Eigenes zusammen. Bleibt hier, damit der Rückweg immer beides betrifft.
+eigenes               nur skripte/ mit Skripten, Szenen und anderen Tabellen. Das geht zu GitHub und Gitea.
+refs/server/rush      das Programm, wie es veröffentlicht ist. Von dort kommen Versionen und ihre Nummern.
+"""
 import asyncio
 import io
 import os
@@ -10,6 +15,8 @@ from pathlib import Path
 
 ASKPASS = Path(__file__).with_name("askpass.sh")
 NAME, MAIL = "RUSH", "rush@localhost"
+EIGENES, PROGRAMM = "refs/heads/eigenes", "refs/server/rush"
+HINWEIS = "zentrale/vorlagen/eigenes.md"      # wird im eigenen Repository zur CLAUDE.md. Fehlt es, kennt die Version die Trennung nicht
 
 
 class GitFehler(RuntimeError):
@@ -64,10 +71,13 @@ class Repo:
         await self.git("update-ref", "refs/heads/main", sha)
 
     async def nummer(self, sha):
-        """Versionsnummer: 0.01 für den ersten Commit, jeder weitere zählt 0.01 hoch."""
+        """Versionsnummer eines Commits von RUSH: 0.01 für den ersten, jeder weitere zählt 0.01 hoch, wie in .github/version.py."""
         if sha not in self._nummern:
             self._nummern[sha] = f"{int(await self.git('rev-list', '--count', sha)) / 100:.2f}"
         return self._nummern[sha]
+
+    async def gibt_es(self, ref):
+        return bool(await self.git("for-each-ref", "--format=%(refname)", ref))
 
     async def ist_vorfahre(self, alt, neu):
         try:
@@ -159,11 +169,55 @@ class Repo:
                 await self.git("commit", "-q", "--no-edit", cwd=ordner)
             return await self.git("rev-parse", "HEAD", cwd=ordner), []
 
-    async def wie(self, basis, alt, nachricht):
-        """Neuer Commit auf basis mit exakt dem Inhalt eines alten Stands."""
-        if await self.git("rev-parse", f"{basis}^{{tree}}") == await self.git("rev-parse", f"{alt}^{{tree}}"):
+    async def ersetze_eigenes(self, basis, quelle, nachricht):
+        """Übernimmt nur skripte/ aus einem Commit. None, wenn sich nichts ändert."""
+        async with self.arbeitskopie(basis) as ordner:
+            await self._nimm_skripte(ordner, quelle)
+            return await self._commit(ordner, nachricht)
+
+    async def _nimm_skripte(self, ordner, quelle):
+        shutil.rmtree(ordner / "skripte", ignore_errors=True)
+        if await self.dateien(quelle, "skripte"):
+            await self.git("checkout", quelle, "--", "skripte", cwd=ordner)
+
+    async def halte_eigenes_fest(self, zeit):
+        """Bringt den Verlauf des Eigenen auf den Stand von main. Beim ersten Mal entsteht er: Gab es schon einen gemeinsamen,
+        entfernt ein weiterer Commit daraus das Programm, damit die Geschichte der Skripte erhalten bleibt und ein Server ihn
+        ohne Force-Push annimmt. True, wenn etwas dazukam."""
+        main = await self.kopf()
+        alt = await self.kopf(EIGENES) if await self.gibt_es(EIGENES) else None
+        frisch = alt is None and int(await self.git("rev-list", "--count", main)) == 1
+        gemischt = alt is None or await self.datei(alt, "zentrale/ablauf.py") is not None
+        if not gemischt and await self.dateien(alt, "skripte") == await self.dateien(main, "skripte"):
+            return False
+        async with self.arbeitskopie(alt or main) as ordner:
+            if gemischt:
+                for eintrag in ordner.iterdir():
+                    if eintrag.name != ".git":
+                        shutil.rmtree(eintrag) if eintrag.is_dir() else eintrag.unlink()
+                (ordner / "CLAUDE.md").write_text(await self.datei(main, HINWEIS) or "", "utf-8")
+            await self._nimm_skripte(ordner, main)
+            await self.git("add", "-A", cwd=ordner)
+            baum = await self.git("write-tree", cwd=ordner)
+        if frisch:
+            sha = await self.git("commit-tree", baum, "-m", "Eigene Skripte für RUSH", zeit=zeit)
+        else:
+            text = "Programm entfernt, es kommt jetzt direkt von RUSH" if gemischt else await self.git("log", "-1", "--format=%s", main)
+            sha = await self.git("commit-tree", baum, "-p", alt or main, "-m", text)
+        await self.git("update-ref", EIGENES, sha)
+        return True
+
+    async def programm(self, sha):
+        """Welcher veröffentlichte Commit von RUSH steckt in diesem Stand? None, wenn es keiner ist."""
+        async def inhalt(ref):
+            return [z for z in (await self.git("ls-tree", ref)).splitlines() if not z.endswith("\tskripte")]
+        if not await self.gibt_es(PROGRAMM):
             return None
-        return await self.git("commit-tree", f"{alt}^{{tree}}", "-p", basis, "-m", nachricht)
+        hier = await inhalt(sha)
+        for kandidat in (await self.git("log", "-300", "--format=%H", PROGRAMM)).splitlines():
+            if await inhalt(kandidat) == hier:
+                return kandidat
+        return None
 
     async def auspacken(self, sha, ziel):
         """Legt einen Stand als schreibgeschützt gedachten Ordner ab."""
@@ -177,21 +231,46 @@ class Repo:
         os.replace(neu, ziel)
         return ziel
 
-    async def verlauf(self, sha, anzahl=30, ab=0):
-        text = await self.git("log", f"--skip={ab}", f"-{anzahl}", "--format=%H%x1f%an%x1f%aI%x1f%s%x1f%P%x1e", sha)
+    async def _log(self, sha, anzahl, ab, *pfade):
+        text = await self.git("log", "--full-history", f"--skip={ab}", f"-{anzahl}",
+                              "--format=%H%x1f%an%x1f%aI%x1f%s%x1f%P%x1e", sha, "--", *pfade)
         liste = []
         for eintrag in filter(None, (e.strip("\n") for e in text.split("\x1e"))):
             kennung, autor, zeit, betreff, eltern = eintrag.split("\x1f")
             liste.append({"sha": kennung, "autor": autor, "zeit": zeit, "betreff": betreff,
                           "zusammengefuehrt": " " in eltern})
-        for e in liste:
-            e["nummer"] = await self.nummer(e["sha"])
         return liste
 
-    async def unterschied(self, sha):
+    async def verlauf(self, laeuft, anzahl=30, ab=0):
+        """Versionen von RUSH, die neueste zuerst. laeuft: der Commit, der gerade live ist"""
+        if not await self.gibt_es(PROGRAMM):
+            return []
+        liste = await self._log(PROGRAMM, anzahl, ab)
+        for e in liste:
+            e.update(nummer=await self.nummer(e["sha"]), live=e["sha"] == laeuft,
+                     herstellbar=await self.datei(e["sha"], HINWEIS) is not None)
+        return liste
+
+    async def eigenes(self):
+        return EIGENES if await self.gibt_es(EIGENES) else "main"       # solange eine neue Version auf Probe läuft
+
+    async def aenderungen(self, anzahl=30, ab=0):
+        """Verlauf des Eigenen. aktuell: Die betroffenen Dateien sehen heute noch genauso aus."""
+        liste, jetzt = await self._log(await self.eigenes(), anzahl, ab, "skripte"), await self.dateien("main", "skripte")
+        for e in liste:
+            pfade, damals = await self.geaenderte_skripte(e["sha"]), await self.dateien(e["sha"], "skripte")
+            e.update(dateien=pfade, aktuell=all(damals.get(p) == jetzt.get(p) for p in pfade))
+        return liste
+
+    async def geaenderte_skripte(self, sha):
+        return [p for p in await self.geaendert(await self._davor(sha), sha) if p.startswith("skripte/") and p.endswith((".py", ".yml"))]
+
+    async def _davor(self, sha):
         eltern = (await self.git("rev-list", "--parents", "-1", sha)).split()[1:]
-        basis = eltern[0] if eltern else await self.git("hash-object", "-t", "tree", "/dev/null")
-        return await self.git("diff", "--no-color", "--no-ext-diff", basis, sha)
+        return eltern[0] if eltern else await self.git("hash-object", "-t", "tree", "/dev/null")
+
+    async def unterschied(self, sha, nur="."):
+        return await self.git("diff", "--no-color", "--no-ext-diff", await self._davor(sha), sha, "--", nur)
 
     async def hole(self, name, url, token):
         """Holt main vom Server. None, wenn das Repository dort noch leer ist."""
