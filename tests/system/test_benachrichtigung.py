@@ -201,6 +201,14 @@ def test_ohne_broker_gilt_kein_geraet_als_kaputt():
     assert [p["titel"] for p in probleme(s)] == ["Keine Verbindung zum Broker", "dienst ist nicht erreichbar"]
 
 
+def test_stoerung_fuehrt_zur_passenden_einstellung():
+    s = zustand(mqtt={"eingerichtet": True, "verbunden": False, "fehler": "weg"},
+                influx={"eingerichtet": True, "fehler": "weg", "weitere": [{"name": "neu", "fehler": "weg"}]},
+                benachrichtigung={"kanaele": [{"kanal": "email", "name": "E-Mail", "fehler": "weg"}]})
+    assert [p["seite"] for p in probleme(s)] == [
+        "einstellungen/mqtt", "einstellungen/influx", "einstellungen/influx/neu", "einstellungen/email"]
+
+
 # ---- Kanäle ----
 
 async def stelle_zu(*was):
