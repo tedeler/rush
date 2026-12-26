@@ -63,7 +63,12 @@ Container neu starten. Den fertigen Stack mit Schlüssel zeigen die Einstellunge
 RUSH meldet per E-Mail oder Signal, was auf der Übersicht unter „Das braucht Aufmerksamkeit“ steht: gestörte Dienste und
 Geräte, Fehler in Skripten, abgelehnte Versionen, ein fehlender Broker. Was sich oft von selbst erledigt, muss erst einige
 Minuten anhalten. Gleichzeitige Probleme kommen in einer Nachricht, dasselbe Problem höchstens einmal in der Stunde
-(Fehler in Skripten alle sechs Stunden). Geht gerade kein Weg, versucht RUSH es weiter.
+(Fehler in Skripten alle sechs Stunden). Geht gerade kein Weg, versucht RUSH es weiter. Das Präfix am Anfang
+jeder Nachricht ist frei wählbar.
+
+Jeder Versand steht mit allen Schritten und den Antworten des Servers in den Einstellungen unter „Letzte Nachrichten“ und im
+Protokoll unter „System“. „Übergeben“ heißt, dass der Postausgangsserver die Mail angenommen hat. Ob sie ankommt, weiß nur
+der Mailanbieter.
 
 Für Signal läuft zusätzlich ein Container mit
 [signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api) im selben Docker-Netz. Fällt RUSH selbst aus, kann es

@@ -122,6 +122,15 @@ def sende(ziel, text, zeitlimit=10):
         raise OSError(f"InfluxDB ist nicht erreichbar ({fehler.reason})") from None
 
 
+def fassung(url, zeitlimit=8):
+    """Versionsnummer, falls die Datenbank sie nennt"""
+    try:
+        with _oeffner.open(url + "/health", timeout=zeitlimit) as antwort:
+            return str(json.loads(antwort.read(5000)).get("version") or "").removeprefix("v")[:40] or None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def teste(ziel):
     """None, wenn Adresse, Schlüssel und Bucket stimmen. Schreibt nichts: Die leere Anfrage weist InfluxDB erst nach
     der Prüfung von Schlüssel und Bucket ab."""

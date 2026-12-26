@@ -8,6 +8,7 @@ import aiomqtt
 
 from zentrale.ablage import DATEN
 from zentrale.statistik import Statistik
+from zentrale.verbindung import loese_auf
 
 MAX_TOPICS, MAX_LAENGE = 10000, 20000
 VERLAUF = 5000       # so viele Nachrichten hält die Live-Ansicht vor
@@ -29,7 +30,7 @@ def klient(m, **mehr):
 
 
 def klartext(fehler):
-    text = str(fehler)
+    text = str(fehler) or type(fehler).__name__
     for muster, meldung in (
             ("disconnected", "Die Verbindung zum Broker ist abgerissen"),
             ("not authori", "Benutzer oder Passwort stimmt nicht"),
@@ -37,20 +38,49 @@ def klartext(fehler):
             ("certificate", "Das Zertifikat des Brokers ist nicht vertrauenswürdig. Bei einem selbst erstellten "
                             "„Zertifikat nicht prüfen“ einschalten"),
             ("refused", "Unter dieser Adresse antwortet kein Broker"),
+            ("[errno 111]", "Unter dieser Adresse antwortet kein Broker"), ("[errno 113]", "Der Broker ist nicht erreichbar"),
             ("name or service", "Diese Adresse gibt es nicht"), ("name resolution", "Diese Adresse gibt es nicht"),
-            ("timed out", "Der Broker antwortet nicht"), ("no route", "Der Broker ist nicht erreichbar"),
+            ("timed out", "Der Broker antwortet nicht"), ("timeout", "Der Broker antwortet nicht"),
+            ("no route", "Der Broker ist nicht erreichbar"),
             ("unreachable", "Der Broker ist nicht erreichbar")):
         if muster in text.lower():
             return meldung
-    return text or type(fehler).__name__
+    return text
 
 
-async def teste(m):
+def _beide(fehler):
+    """Verständlich und dazu, was wirklich gemeldet wurde"""
+    roh = str(fehler) or type(fehler).__name__
+    return klartext(fehler) if klartext(fehler) == roh else f"{klartext(fehler)} ({roh})"
+
+
+async def teste(m, schritt=lambda *_: None):
+    """None, wenn die Verbindung steht, sonst der Grund."""
+    host, port = m["host"], int(m["port"])
+    await loese_auf(host, port, schritt)
     try:
-        async with asyncio.timeout(10), klient(m):
-            return None
+        # Erst nur die Leitung, damit klar ist, woran es liegt
+        async with asyncio.timeout(8):
+            _, leitung = await asyncio.open_connection(host, port, ssl=_tls(m), server_hostname=host if m["tls"] else None)
+        tls = leitung.get_extra_info("ssl_object")
+        schritt(f"Verbunden, verschlüsselt mit {tls.version()}, Zertifikat {'nicht ' if m.get('ungeprueft') else ''}geprüft"
+                if tls else "Verbunden, unverschlüsselt")
+        leitung.close()
+        async with asyncio.timeout(10), klient(m) as k:
+            schritt(f"Angemeldet als {m['nutzer']}" if m["nutzer"] else "Angemeldet ohne Benutzer")
+            codes = await k.subscribe("#")
+            if any(getattr(c, "value", c) >= 128 for c in codes or ()):
+                schritt("Der Broker lässt diesen Benutzer nicht alle Topics lesen", False)
+                return None
+            schritt("Alle Topics abonniert")
+            try:
+                async with asyncio.timeout(3):
+                    schritt(f"Erste Nachricht empfangen: {(await anext(aiter(k.messages))).topic.value}")
+            except TimeoutError:
+                schritt("In 3 s kam keine Nachricht. Das kann stimmen, wenn gerade nichts sendet")
+        return None
     except (aiomqtt.MqttError, OSError, ValueError) as fehler:
-        return klartext(fehler)
+        return _beide(fehler)
 
 
 def lesbar(roh, laenge):
@@ -103,19 +133,24 @@ class Beobachter:
             self.gruppen = {f: self.gruppen.get(f) for f in filter_}
 
     async def _laufe(self):
-        pause = 1
+        pause, getrennt, m = 1, None, self.einstellungen["mqtt"]
+        ziel = f"{m['host']}:{m['port']}"
         while True:
             try:
                 async with klient(self.einstellungen["mqtt"]) as k:
                     await k.subscribe("#")
                     self._klient, self.verbunden, self.fehler, pause = k, True, None, 1
                     self.verbunden_seit = time.time()
+                    self.protokoll.dazu("INFO", "mqtt", f"Verbunden mit {ziel}" + (
+                        f" nach {time.time() - getrennt:.0f} s Unterbrechung" if getrennt else ""))
+                    getrennt = None
                     self.statistik.verbunden(f"{self.einstellungen['mqtt']['host']}:{self.einstellungen['mqtt']['port']}")
                     async for n in k.messages:
                         self._merke(n)
             except (aiomqtt.MqttError, OSError, ValueError) as fehler:
                 if self.fehler is None:
-                    self.protokoll.dazu("ERROR", "zentrale", f"MQTT: {klartext(fehler)}")
+                    self.protokoll.dazu("ERROR", "mqtt", f"{ziel}: {_beide(fehler)}. RUSH versucht es weiter, höchstens alle 30 s")
+                getrennt = getrennt or time.time()
                 self.fehler = klartext(fehler)
             finally:
                 self._klient, self.verbunden = None, False

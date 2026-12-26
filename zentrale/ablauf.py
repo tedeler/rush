@@ -16,6 +16,7 @@ from zentrale.mqtt import Beobachter
 from zentrale.pruefung import pruefe
 from zentrale.repo import GitFehler, Repo
 from zentrale.tabellen import DIENSTE
+from zentrale.verbindung import Verbindungstests
 from zentrale.waechter import Waechter
 
 ERSTER_COMMIT = "2026-12-26T12:00:00+0000"
@@ -43,13 +44,15 @@ class Zentrale:
         self.einstellungen = ablage.Einstellungen()
         self.protokoll = Protokoll()
         self.repo = Repo(REPO)
+        self.tests = Verbindungstests(DATEN / "verbindungstests.json", self.protokoll)
         self.laeufe = Laeufe(DATEN / "laeufe.db", self.melde)
         self.alarme = Alarme(DATEN / "alarme.json", self.melde)
         self.motor = Motor(self.protokoll, self.einstellungen, self.laeufe, self.alarme)
         self.beobachter = Beobachter(self.protokoll, self.einstellungen)
         self.waechter = Waechter(self.protokoll, self.einstellungen, self.beobachter,
                                  lambda: self.repo.datei("main", DIENSTE), alarme=self.alarme)
-        self.benachrichtiger = Benachrichtiger(DATEN / "benachrichtigt.json", self.einstellungen, self._lage, self.melde)
+        self.benachrichtiger = Benachrichtiger(DATEN / "benachrichtigt.json", self.einstellungen, self._lage,
+                                              lambda text, stufe="INFO": self.protokoll.dazu(stufe, "benachrichtigung", text))
         self.server = {}
         self.quelle = {}
         self.vorgang = None
