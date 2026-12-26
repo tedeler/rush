@@ -7,6 +7,7 @@ import aiohttp
 import HABApp
 from HABApp.mqtt.events import MqttValueUpdateEventFilter
 
+from haus import laufzeit
 from haus.laeufe import melde
 from haus.tabellen import PREFIX, wandle
 
@@ -124,3 +125,22 @@ class Lebenszeichen(HABApp.Rule):
             "device": {"identifiers": ["habapp_ueberwachung"], "name": "Überwachung"}}, retain=True)
         self.run.at(self.run.trigger.interval(5, 60),
                     lambda: self.mqtt.publish(BASIS + "lebenszeichen", "ON", retain=False))
+
+
+class Laufzeitmelder(HABApp.Rule):
+    """Meldet RUSH alle fünf Sekunden, was die Skripte getan haben und wie lange HABApp selbst zuletzt aufgehalten war."""
+
+    def __init__(self, abstand=0.2):
+        super().__init__()
+        self._abstand = abstand
+        self.run.at(self.run.trigger.interval(5, 5), self._runde)
+
+    async def _runde(self):
+        verzug, uhr = 0.0, asyncio.get_running_loop().time
+        for _ in range(20):       # vier Sekunden lang nachsehen, ob HABApp pünktlich weitermacht
+            beginn = uhr()
+            await asyncio.sleep(self._abstand)
+            verzug = max(verzug, uhr() - beginn - self._abstand)
+        melde("laufzeit", {"verzug": round(verzug * 1000, 1)})
+        for daten in laufzeit.aenderungen():
+            melde("laufzeit", daten)

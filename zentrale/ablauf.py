@@ -13,6 +13,7 @@ from zentrale.benachrichtigung import Benachrichtiger
 from zentrale.codehilfe import Codehilfe
 from zentrale.ki import Ki
 from zentrale.laeufe import Laeufe
+from zentrale.laufzeit import Laufzeit
 from zentrale.meldung import Meldung
 from zentrale.motor import Motor, Protokoll
 from zentrale.mqtt import Beobachter
@@ -53,7 +54,8 @@ class Zentrale:
         self.tests = Verbindungstests(DATEN / "verbindungstests.json", self.protokoll)
         self.laeufe = Laeufe(DATEN / "laeufe.db", self.melde)
         self.alarme = Alarme(DATEN / "alarme.json", self.melde)
-        self.motor = Motor(self.protokoll, self.einstellungen, self.laeufe, self.alarme)
+        self.laufzeit = Laufzeit(DATEN / "laufzeit.db", self.melde)
+        self.motor = Motor(self.protokoll, self.einstellungen, self.laeufe, self.alarme, self.laufzeit)
         self.beobachter = Beobachter(self.protokoll, self.einstellungen)
         self.codehilfe = Codehilfe(self.melde)
         self.ki = Ki(self.einstellungen)
@@ -105,6 +107,7 @@ class Zentrale:
         await self.motor.starte(ordner)
         await self.beobachter.starte()
         await self.waechter.starte()
+        self.laufzeit.starte(self.motor.pid, lambda: self.beobachter.nummer)
         await self.benachrichtiger.starte()
         self._schleife = asyncio.create_task(self._pflege())
 
@@ -123,6 +126,7 @@ class Zentrale:
         await self.codehilfe.beende()
         await self.motor.beende()
         self.laeufe.ende()
+        await self.laufzeit.beende()
 
     async def _pflege(self):
         while aktiv().get("probe"):
