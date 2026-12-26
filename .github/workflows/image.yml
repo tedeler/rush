@@ -5,9 +5,10 @@ on:
   pull_request:
   workflow_dispatch:
 
-# Ein neuer Stand im Pull Request bricht den alten Lauf ab, auf main läuft jeder zu Ende
+# Ein neuer Stand im Pull Request bricht den alten Lauf ab. Auf main hat jeder Commit seine eigene Gruppe, sonst verwirft
+# GitHub wartende Läufe und deren Version bekäme keinen Tag.
 concurrency:
-  group: image-${{ github.ref }}
+  group: image-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -116,6 +117,38 @@ jobs:
           IMAGE: ghcr.io/${{ github.repository }}
         run: |
           echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker tag "$IMAGE:latest" "$IMAGE:$GITHUB_SHA"   # damit sich in Dockge ein bestimmter Stand eintragen lässt
+          docker tag "$IMAGE:latest" "$IMAGE:$GITHUB_SHA"
           docker push "$IMAGE:$GITHUB_SHA"
-          docker push "$IMAGE:latest"
+
+  # Erst hier, nach allen Prüfungen, bekommt der Stand seine Nummer: Git-Tag v0.36, Image 0.36 und latest
+  version:
+    needs: image
+    if: github.repository == 'tedeler/rush' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0      # die Nummer zählt alle Commits
+      - name: Version vergeben
+        run: |
+          nummer=$(python3 .github/version.py)
+          if stand=$(git rev-parse -q --verify "refs/tags/v$nummer^{commit}"); then
+            test "$stand" = "$GITHUB_SHA"      # derselbe Lauf noch einmal, sonst ist die Nummer schon vergeben
+          else
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/v$nummer" -f sha="$GITHUB_SHA"
+          fi
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create -t "$IMAGE:$nummer" "$IMAGE:$GITHUB_SHA"
+          # Läufe können sich überholen: latest bekommt nur die höchste Nummer
+          git fetch -q --tags origin
+          if [ "$(git tag -l 'v*' --sort=-v:refname | head -n 1)" = "v$nummer" ]; then
+            docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE:$GITHUB_SHA"
+          fi
+          echo "Version $nummer" >> "$GITHUB_STEP_SUMMARY"

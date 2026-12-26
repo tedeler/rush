@@ -6,8 +6,11 @@ Commits auf `main` gehen über das Autoupdate nach bestandenen Tests von selbst 
 
 - Für RUSH selbst nie direkt auf `main` arbeiten: Branch anlegen, Pull Request öffnen, CI abwarten. Zusammenführen heißt
   live schalten, das entscheidet der Mensch.
-- Ein Pull Request behandelt ein Thema und wird als ein Commit zusammengeführt (Squash). Sein Titel sagt auf Deutsch, was
-  sich für den Nutzer ändert, denn er erscheint in RUSH unter „Versionen“.
+- Nach `main` ausschließlich per Squash, nie per Merge-Commit oder Rebase (`merge_method=squash`). So ist jeder Pull Request
+  ein Commit und genau eine Version.
+- Ein Pull Request behandelt ein Thema. Sein Titel sagt auf Deutsch, was sich für den Nutzer ändert, denn er wird zur
+  Commit-Nachricht und erscheint in RUSH unter „Versionen“.
+- Tags wie `v0.36` vergibt die CI nach grünen Prüfungen. Nie von Hand setzen, verschieben oder löschen.
 - Ein Fehler bekommt zuerst einen Test, der ihn zeigt, dann die Korrektur.
 - Schlägt eine Prüfung fehl, die Ursache beheben. Tests nicht abschalten oder aufweichen.
 - Zurück geht es mit einem Revert als Pull Request, nie mit Force-Push auf `main`.
