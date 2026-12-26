@@ -167,3 +167,13 @@ async def test_bei_allen(broker):
         await broker.empfange(topic, "5")
     await broker.empfange("tele/alt/SENSOR", "5", gespeichert=True)
     assert gesehen == [("tele/a/SENSOR", 5), ("zigbee", 5), ("zigbee/x/y", 5)]
+
+    # Auch Gespeichertes, egal ob es vor oder nach dem Laden des Skripts ankommt
+    alle = []
+
+    class G(Regel):
+        def start(self):
+            self.bei_allen("tele/+/SENSOR", lambda t, w: alle.append((t, w)), gespeichert=True)
+    G()
+    await broker.empfange("tele/neu/SENSOR", "6", gespeichert=True)
+    assert alle == [("tele/alt/SENSOR", 5), ("tele/neu/SENSOR", 6)]

@@ -21,10 +21,10 @@ _muster = {}      # {Topic-Filter: passender regulärer Ausdruck}
 
 
 class MusterEvent:
-    """Eine neue Nachricht, deren Topic zu einem Filter mit + oder # passt."""
+    """Eine Nachricht, deren Topic zu einem Filter mit + oder # passt."""
 
-    def __init__(self, topic, value):
-        self.topic, self.value = topic, value
+    def __init__(self, topic, value, gespeichert):
+        self.topic, self.value, self.gespeichert = topic, value, gespeichert
 
 
 def _als_ausdruck(filter_):
@@ -41,10 +41,9 @@ def _msg_to_event(self, topic, payload, retain):
         _original(self, topic, payload, retain)
     finally:
         _empfang["gespeichert"] = False
-    if not retain:
-        for filter_, ausdruck in list(_muster.items()):
-            if ausdruck.fullmatch(topic):
-                self._event_bus.post_event(filter_, MusterEvent(topic, payload))
+    for filter_, ausdruck in list(_muster.items()):
+        if ausdruck.fullmatch(topic):
+            self._event_bus.post_event(filter_, MusterEvent(topic, payload, retain))
 
 
 MessagesHandler.msg_to_event = _msg_to_event
@@ -127,13 +126,21 @@ class Regel(HABApp.Rule):
         """Ruft funktion(wert) bei jeder Nachricht auf."""
         self.listen_event(topic, lambda e: self._rufe(funktion, topic, e.value), MqttValueUpdateEventFilter())
 
-    def bei_allen(self, filter_, funktion, ablauf=True):
+    def bei_allen(self, filter_, funktion, ablauf=True, gespeichert=False):
         """Ruft funktion(topic, wert) bei jeder neuen Nachricht auf, deren Topic passt: 'tele/+/SENSOR', 'zigbee2mqtt/#'.
 
-        ablauf=False: Bei sehr vielen Nachrichten stehen nur Fehler im Ablaufprotokoll."""
+        ablauf=False: Bei sehr vielen Nachrichten stehen nur Fehler im Ablaufprotokoll.
+        gespeichert=True: auch die gespeicherten Werte, die der Broker beim Verbinden schickt."""
+        def rufe(topic, wert):
+            laeufe.rufe(self, "Nachricht", funktion, topic, wert, topic=topic, wert=wert, still=not ablauf)
+
         _muster[filter_] = _als_ausdruck(filter_)
-        self.listen_event(filter_, lambda e: laeufe.rufe(
-            self, "Nachricht", funktion, e.topic, e.value, topic=e.topic, wert=e.value, still=not ablauf), EventFilter(MusterEvent))
+        self.listen_event(filter_, lambda e: rufe(e.topic, e.value) if gespeichert or not e.gespeichert else None,
+                          EventFilter(MusterEvent))
+        if gespeichert:       # kam schon an, bevor das Skript geladen war
+            for item in self.get_items(MqttItem):
+                if item.value is not None and _muster[filter_].fullmatch(item.name):
+                    rufe(item.name, item.value)
 
     def bei_aenderung(self, topic, funktion):
         """Ruft funktion(wert) auf, wenn sich der Wert ändert. Der erste Wert nach dem Start zählt mit."""
