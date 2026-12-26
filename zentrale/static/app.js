@@ -31,12 +31,13 @@ async function beginne() {
 window.addEventListener("abgemeldet", () => { if (seite) beginne() })
 
 // ---------- Gerüst ----------
-let navi, fuss, meldung, inhalt
+let navi, fuss, meldung, verbindungen, inhalt
 function baueGeruest() {
   const menue = h("button", {"aria-expanded": "false", onclick: () => menue.setAttribute("aria-expanded", app.firstChild.classList.toggle("offen"))}, "Menü")
-  navi = h("nav", {"aria-label": "Bereiche"}); fuss = h("footer"); inhalt = h("main", {tabindex: -1}); meldung = h("div")
+  navi = h("nav", {"aria-label": "Bereiche"}); fuss = h("footer"); inhalt = h("main", {tabindex: -1}); meldung = h("div"); verbindungen = h("ul", {class: "statusleiste", "aria-label": "Verbindungen und Zustand"})
   const name = () => h("div", {class: "marke"}, h("img", {src: "static/icon.svg", alt: ""}), "RUSH")
-  setze(app, h("div", {class: "geruest"}, h("header", {class: "kopfzeile"}, name(), menue), h("aside", {class: "leiste"}, name(), navi, fuss), h("div", {}, meldung, inhalt)))
+  setze(app, h("div", {class: "geruest"}, h("header", {class: "kopfzeile"}, name(), menue), h("aside", {class: "leiste"}, name(), navi, fuss), h("div", {}, h("div", {class: "oben"}, verbindungen, meldung), inhalt)))
+  leisteAlt = ""
   maleRahmen()
 }
 const probleme = s => {
@@ -49,9 +50,29 @@ const probleme = s => {
   for (const [k, v] of Object.entries({rush: {name: "RUSH", ...s.quelle}, ...s.server})) if (["fehler", "konflikt", "abgelehnt"].includes(v.zustand)) p.push({t: `${v.name}: ${v.text}`, d: "Der bisherige Stand läuft weiter.", z: "versionen"})
   return p
 }
+/** Alle Verbindungen auf einen Blick: [Name, Zustand, Text, Seite, Erklärung] */
+function lage(s) {
+  const m = s.mqtt, laufen = s.skripte.filter(k => k.zustand !== "aus").length, kaputt = s.skripte.filter(k => k.zustand === "fehler").length
+  const gestoert = s.wache.filter(w => w.zustand === "gestört").length, gut = s.wache.filter(w => w.zustand === "ok").length
+  const git = v => !v.eingerichtet ? ["ruhig", "nicht verbunden"] : ({ok: ["gut", "abgeglichen"], verfuegbar: ["achtung", "Update verfügbar"], konflikt: ["schlecht", "Entscheidung nötig"], abgelehnt: ["schlecht", "Update abgelehnt"], fehler: ["schlecht", "Fehler"]})[v.zustand] || ["ruhig", "wartet"]
+  return [
+    ["Broker", ...(!m.eingerichtet ? ["ruhig", "nicht eingerichtet"] : m.verbunden ? m.nur_lesen ? ["achtung", "hört nur zu"] : ["gut", "verbunden"] : m.fehler ? ["schlecht", "getrennt"] : ["ruhig", "verbindet"]), "einstellungen", m.fehler && !m.verbunden ? m.fehler : m.eingerichtet ? `${m.host}, ${mehrzahl(m.topics, "Topic", "Topics")}` : ""],
+    ["Skripte", ...(s.motor.zustand === "abgestürzt" ? ["schlecht", "abgestürzt"] : s.motor.zustand !== "läuft" ? ["ruhig", "starten"] : kaputt || s.motor.systemfehler ? ["schlecht", kaputt ? `${kaputt} mit Fehler` : "Fehler"] : ["gut", laufen ? `${laufen} aktiv` : "bereit"]), "skripte", "HABApp " + s.motor.zustand],
+    ["Überwachung", ...(gestoert ? ["schlecht", `${gestoert} gestört`] : gut ? ["gut", `${gut} OK`] : ["ruhig", s.wache.length ? "wartet" : "leer"]), "ueberwachung", `${gut} von ${s.wache.length} OK`],
+    ...Object.values(s.server).map(v => [v.name, ...git(v), v.eingerichtet ? "versionen" : "einstellungen", v.text || ""]),
+    ["RUSH", ...(s.startet_neu ? ["achtung", "startet neu"] : ({ok: ["gut", s.version], verfuegbar: ["achtung", "Update verfügbar"], abgelehnt: ["schlecht", "Update abgelehnt"], fehler: ["achtung", "Update nicht prüfbar"]})[s.quelle.zustand] || ["ruhig", s.version]), "versionen", s.quelle.text || ""]]
+}
+let leisteAlt = ""
+function maleLeiste() {
+  const l = getrennt ? [["RUSH", "schlecht", "nicht erreichbar", "uebersicht", "Der Browser erreicht RUSH gerade nicht"]] : lage(status), neu = JSON.stringify(l)
+  if (neu === leisteAlt) return
+  leisteAlt = neu
+  setze(verbindungen, l.map(([name, art, text, ziel, mehr]) => h("li", {}, h("a", {href: "#" + ziel, class: "z " + art, title: mehr || null}, bild(art), h("b", {}, name), h("span", {class: "sagt"}, text)))))
+}
 let rahmenAlt = ""
 function maleRahmen() {
   if (!navi) return
+  maleLeiste()
   const p = probleme(status), jetzt = (location.hash.slice(1) || "uebersicht").split("/")[0]
   const neu = JSON.stringify([p.length, jetzt, status.version, status.vorgang?.text, getrennt, status.startet_neu, status.motor.zustand])
   if (neu === rahmenAlt && navi.childElementCount) return
