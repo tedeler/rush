@@ -1,0 +1,35 @@
+"""Zeigt Störungen in Home Assistant: je Eintrag der Überwachung ein Problem-Sensor per MQTT."""
+import json
+import re
+
+from zentrale.mqtt import BASIS
+
+
+class Sensoren:
+    def __init__(self, beobachter, einstellungen):
+        self.beobachter, self.einstellungen = beobachter, einstellungen
+        self._gemeldet, self._verbindung = {}, None
+
+    async def zeige(self, staende):
+        """staende: {Pfad: (Name, Zustand)}. Geschickt wird nur, was sich geändert hat, nach einer Trennung alles."""
+        b = self.beobachter
+        if not b.verbunden or self.einstellungen["mqtt"]["nur_lesen"]:
+            return
+        if self._verbindung != b.verbunden_seit:
+            self._gemeldet, self._verbindung = {}, b.verbunden_seit
+        for pfad, (name, zustand) in staende.items():
+            if self._gemeldet.get(pfad) == zustand:
+                continue
+            kennung, topic = "habapp_" + re.sub(r"[^a-zA-Z0-9_-]", "_", pfad), BASIS + pfad
+            try:
+                if pfad not in self._gemeldet:
+                    await b.sende(f"homeassistant/binary_sensor/{kennung}/config", json.dumps({
+                        "name": name, "unique_id": kennung, "state_topic": topic,
+                        "payload_on": "gestört", "payload_off": "ok", "device_class": "problem",
+                        "device": {"identifiers": ["habapp_ueberwachung"], "name": "Überwachung"}},
+                        ensure_ascii=False), True)
+                if zustand != "unbekannt":
+                    await b.sende(topic, zustand, True)
+            except Exception:       # Verbindung gerade abgerissen, nächste Runde noch einmal
+                return
+            self._gemeldet[pfad] = zustand
