@@ -3,7 +3,10 @@ import asyncio
 import json
 import sqlite3
 import time
+from pathlib import Path
+from typing import Any
 
+from zentrale.ablage import Melder
 from zentrale.statistik import schwaerze
 
 TAGE = 30
@@ -20,9 +23,10 @@ CREATE INDEX IF NOT EXISTS nach_lauf ON schritte (lauf);
 
 
 class Laeufe:
-    def __init__(self, datei, melde):
-        self.datei, self._melde, self._timer, self._defekt = datei, melde, None, False
-        self.viele = {}      # {Skript: Anzahl und eine Zeile je Topic}, wenn es nicht einzeln mitschreibt
+    def __init__(self, datei: Path, melde: Melder) -> None:
+        self.datei, self._melde, self._defekt = datei, melde, False
+        self._timer: asyncio.TimerHandle | None = None
+        self.viele: dict[str, Any] = {}      # {Skript: Anzahl und eine Zeile je Topic}, wenn es nicht einzeln mitschreibt
         self.stand = time.time_ns()        # ändert sich mit jedem Eintrag, auch über Neustarts hinweg
         try:
             self._oeffne()
@@ -32,7 +36,7 @@ class Laeufe:
             self._oeffne()
             melde("Das Ablaufprotokoll war beschädigt und beginnt neu", "WARNING")
 
-    def _oeffne(self):
+    def _oeffne(self) -> None:
         self.db = sqlite3.connect(self.datei)
         self.db.row_factory = sqlite3.Row
         for befehl in ("journal_mode=WAL", "synchronous=NORMAL", "foreign_keys=ON"):
@@ -42,7 +46,7 @@ class Laeufe:
             "SELECT skript, max(zeit) FROM laeufe WHERE anlass != 'Start' GROUP BY skript").fetchall())
         self.raeume_auf()
 
-    def dazu(self, d):
+    def dazu(self, d: dict[str, Any]) -> None:
         """Nimmt eine Meldung aus haus.laeufe an."""
         try:
             self._schreibe(d)
@@ -54,14 +58,14 @@ class Laeufe:
         if not self._timer:
             self._timer = asyncio.get_running_loop().call_later(1, self.sichern)
 
-    def dazu_viele(self, d):
+    def dazu_viele(self, d: dict[str, Any]) -> None:
         self.stand += 1
         v, g = self.viele.setdefault(d["skript"], {"skript": d["skript"], "gruppen": {}}), d["gruppe"]
         v.update(seit=d["seit"], anzahl=d["anzahl"])
         v["gruppen"][g["topic"]] = {**g, "skript": d["skript"]}
         self.zuletzt[d["skript"]] = v["zuletzt"] = max(v.get("zuletzt", 0), g["zeit"])
 
-    def zusammengefasst(self, skript="", suche=""):
+    def zusammengefasst(self, skript: str = "", suche: str = "") -> list[dict[str, Any]]:
         """Je Skript die Zeilen nach Topic sortiert. Ohne Skript nur die Zahlen, es können sehr viele sein."""
         wort, aus = suche.lower(), []
         for v in self.viele.values():
@@ -72,7 +76,7 @@ class Laeufe:
                     aus.append({**v, "topics": len(v["gruppen"]), "gruppen": gruppen if skript or wort else []})
         return aus
 
-    def _schreibe(self, d):
+    def _schreibe(self, d: dict[str, Any]) -> None:
         self.stand += 1
         if d["art"] == "aufruf":
             self._lege_an(d, d["anlass"])
@@ -89,20 +93,20 @@ class Laeufe:
         if spalte:
             self.db.execute(f"UPDATE laeufe SET {spalte} = {spalte} + 1 WHERE id = ?", (nummer,))
 
-    def _lege_an(self, d, anlass):
+    def _lege_an(self, d: dict[str, Any], anlass: str) -> int | None:
         return self.db.execute(
             "INSERT INTO laeufe (kennung, zeit, skript, anlass, topic, wert) VALUES (?,?,?,?,?,?)",
             (d["lauf"], d["zeit"], d["skript"], anlass, *((d.get("topic"), d.get("wert")) if d["art"] == "aufruf"
                                                          else (None, None)))).lastrowid
 
-    def sichern(self):
+    def sichern(self) -> None:
         self._timer = None
         try:
             self.db.commit()
         except sqlite3.Error as fehler:
             self._melde(f"Ablaufprotokoll: {fehler}", "WARNING")
 
-    def raeume_auf(self):
+    def raeume_auf(self) -> None:
         try:
             self.db.execute("DELETE FROM laeufe WHERE zeit < ?", (time.time() - TAGE * 86400,))
             for (skript,) in self.db.execute("SELECT DISTINCT skript FROM laeufe").fetchall():
@@ -113,13 +117,14 @@ class Laeufe:
         except sqlite3.OperationalError as fehler:      # zum Beispiel Platte voll
             self._melde(f"Ablaufprotokoll: {fehler}", "WARNING")
 
-    def ende(self):
+    def ende(self) -> None:
         self.sichern()
         self.db.close()
 
-    def liste(self, skript="", art="", suche="", vor=0, grenze=100):
+    def liste(self, skript: str = "", art: str = "", suche: str = "", vor: int = 0, grenze: int = 100) -> dict[str, Any]:
         """Neueste zuerst. art: befehle, fehler oder alles"""
-        wo, werte = ["1"], []
+        wo = ["1"]
+        werte: list[str | int] = []
         if skript:
             wo.append("skript = ?")
             werte.append(skript)
@@ -144,7 +149,7 @@ class Laeufe:
         return {"stand": self.stand, "laeufe": list(laeufe.values()), "mehr": len(zeilen) > grenze}
 
 
-def _wert(text):
+def _wert(text: str) -> str:
     try:
         daten = json.loads(text or "")
     except ValueError:
@@ -152,7 +157,7 @@ def _wert(text):
     return json.dumps(schwaerze(daten), ensure_ascii=False) if isinstance(daten, (dict, list)) else text
 
 
-def als_text(laeufe):
+def als_text(laeufe: list[dict[str, Any]]) -> str:
     """Zum Weitergeben, zum Beispiel an einen KI-Agenten. Älteste zuerst, Zugangsdaten in JSON geschwärzt."""
     aus = ["# Ablaufprotokoll der Skripte", ""]
     for lauf in reversed(laeufe):

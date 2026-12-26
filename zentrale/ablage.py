@@ -2,7 +2,12 @@
 import json
 import os
 import secrets
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any, Protocol
+
+Melder = Callable[..., None]        # melde(text) oder melde(text, stufe)
+Uhr = Callable[[], float]
 
 WURZEL = Path(__file__).resolve().parents[1]          # die laufende Version
 IMAGE = Path(os.environ.get("ZENTRALE_IMAGE", WURZEL))
@@ -15,7 +20,7 @@ QUELLE = os.environ.get("RUSH_QUELLE", "https://github.com/tedeler/rush.git")   
 SERVER = {"github": "GitHub", "gitea": "Gitea"}
 
 
-def schreibe_json(datei, daten):
+def schreibe_json(datei: Path, daten: Any) -> None:
     neu = datei.with_suffix(".neu")
     with open(os.open(neu, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
         json.dump(daten, f, ensure_ascii=False, indent=1)
@@ -24,27 +29,34 @@ def schreibe_json(datei, daten):
     os.replace(neu, datei)
 
 
-def lies_json(datei):
+def lies_json(datei: Path) -> Any:
     try:
         return json.loads(datei.read_text("utf-8"))
     except FileNotFoundError:
         return {}
 
 
-def aktiv():
-    return lies_json(DATEN / "aktiv.json")
+def aktiv() -> dict[str, Any]:
+    stand: dict[str, Any] = lies_json(DATEN / "aktiv.json")
+    return stand
 
 
-def setze_aktiv(**werte):
+def setze_aktiv(**werte: Any) -> None:
     schreibe_json(DATEN / "aktiv.json", {**aktiv(), **werte})
+
+
+class Einstellbar(Protocol):
+    """Die Einstellungen oder, wo nur daraus gelesen wird, ein einfaches dict."""
+
+    def __getitem__(self, name: str, /) -> Any: ...
 
 
 class Einstellungen:
     DATEI = DATEN / "einstellungen.json"
 
-    def __init__(self):
+    def __init__(self) -> None:
         umgebung = os.environ
-        self.daten = {
+        self.daten: dict[str, Any] = {
             "passwort": None,
             "geheim": secrets.token_hex(32),
             "mqtt": {"host": umgebung.get("MQTT_HOST", ""), "port": int(umgebung.get("MQTT_PORT") or 1883),
@@ -69,8 +81,8 @@ class Einstellungen:
                 self.daten[name] = wert
         self.sichern()
 
-    def __getitem__(self, name):
+    def __getitem__(self, name: str) -> Any:
         return self.daten[name]
 
-    def sichern(self):
+    def sichern(self) -> None:
         schreibe_json(self.DATEI, self.daten)

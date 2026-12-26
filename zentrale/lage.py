@@ -5,15 +5,19 @@
 import ast
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from zentrale import ordner, tabellen
 from zentrale.ablage import SERVER, WURZEL, aktiv
 from zentrale.motor import SYSTEMREGEL
 
-_GELESEN = {}
+if TYPE_CHECKING:       # ablauf braucht selbst lage
+    from zentrale.ablauf import Zentrale
+
+_GELESEN: dict[str, tuple[str, str]] = {}
 
 
-def beschreibung(quelltext):
+def beschreibung(quelltext: str) -> tuple[str, str]:
     try:
         text = ast.get_docstring(ast.parse(quelltext)) or ""
     except SyntaxError:
@@ -22,7 +26,7 @@ def beschreibung(quelltext):
     return titel.strip().rstrip("."), " ".join(rest.split())
 
 
-async def _skripte(z, dateien):
+async def _skripte(z: "Zentrale", dateien: dict[str, str]) -> list[dict[str, Any]]:
     aus = set(tabellen.lies(await z.repo.datei("main", tabellen.AUS)) or [])
     liste = []
     for pfad, blob in dateien.items():
@@ -30,7 +34,7 @@ async def _skripte(z, dateien):
             continue
         name = Path(pfad).name
         if (merker := _GELESEN.get(blob)) is None:
-            merker = _GELESEN[blob] = beschreibung(await z.repo.datei("main", pfad))
+            merker = _GELESEN[blob] = beschreibung(await z.repo.datei("main", pfad) or "")
         fehler = z.motor.fehler.get(name)
         frisch = fehler and (name not in z.motor.geladen or time.time() - fehler["zeit"] < 3600)
         zustand = "aus" if name in aus else "fehler" if frisch else "läuft" if name in z.motor.geladen else "wartet"
@@ -41,7 +45,7 @@ async def _skripte(z, dateien):
     return sorted(liste, key=lambda s: s["titel"].lower())
 
 
-async def stand(z):
+async def stand(z: "Zentrale") -> dict[str, Any]:
     meldungen = z.beobachter.ueberwachung()
     dateien = await z.repo.dateien("main", "skripte")
     skripte = await _skripte(z, dateien)
@@ -49,13 +53,14 @@ async def stand(z):
     dienste = tabellen.lies(await z.repo.datei("main", tabellen.DIENSTE))
     wache, b = [], z.beobachter
 
-    def zustand(art, s, name):
+    def zustand(art: str, s: dict[str, Any] | None, name: str) -> dict[str, Any]:
         """Solange nach einem Neustart noch nichts feststeht, gilt die letzte Meldung am Broker."""
         if s and s["zustand"] != "unbekannt":
             return {"zustand": s["zustand"], "zeit": s["zeit"]}
-        return meldungen.get(f"{art}/{name}", {"zustand": "unbekannt", "zeit": None})
+        letzte: dict[str, Any] = meldungen.get(f"{art}/{name}", {"zustand": "unbekannt", "zeit": None})
+        return letzte
 
-    def alarm(zustand, beginn, frist):
+    def alarm(zustand: str, beginn: float | None, frist: float) -> float | None:
         return beginn + frist if b.verbunden and beginn and zustand != "gestört" else None
 
     for d in dienste.get("dienste") or []:
@@ -103,12 +108,12 @@ async def stand(z):
         "benachrichtigung": z.benachrichtiger.stand()}
 
 
-def lage(s):
+def lage(s: dict[str, Any]) -> dict[str, Any]:
     """{Schlüssel: Punkt} aus stand(). zustand ist schlecht, gut oder unklar, etwa solange nach einem Neustart noch nichts
     gemeldet wurde."""
     punkte = {}
 
-    def punkt(schluessel, zustand, titel, text="", seite="uebersicht", **mehr):
+    def punkt(schluessel: str, zustand: str, titel: str, text: str | None = "", seite: str = "uebersicht", **mehr: Any) -> None:
         punkte[schluessel] = {"zustand": zustand, "titel": titel, "text": text or "", "seite": seite, **mehr}
 
     m, b = s["motor"], s["mqtt"]
@@ -152,5 +157,5 @@ def lage(s):
     return punkte
 
 
-def probleme(s):
+def probleme(s: dict[str, Any]) -> list[dict[str, Any]]:
     return [{k: p.get(k) for k in ("titel", "text", "seite", "zeit")} for p in lage(s).values() if p["zustand"] == "schlecht"]

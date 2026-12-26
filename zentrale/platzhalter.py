@@ -34,19 +34,19 @@ class NichtLesbar(ValueError):
 
 
 class Platzhalter:
-    def __init__(self):
-        self.fuer = {}         # {(Art, Original): Platzhalter}
-        self.original = {}     # {Platzhalter: Original}
-        self._anzahl = {}
+    def __init__(self) -> None:
+        self.fuer: dict[tuple[str, str], str] = {}         # {(Art, Original): Platzhalter}
+        self.original: dict[str, str] = {}     # {Platzhalter: Original}
+        self._anzahl: dict[str, int] = {}
 
-    def _ersatz(self, art, original):
+    def _ersatz(self, art: str, original: str) -> str:
         if (art, original) not in self.fuer:
             nr = self._anzahl[art] = self._anzahl.get(art, 0) + 1
             neu = str(9000000 + nr) if art == "zahl" else f"{art}{nr}"
             self.fuer[art, original], self.original[neu] = neu, original
         return self.fuer[art, original]
 
-    def text(self, inhalt):
+    def text(self, inhalt: str) -> str:
         """Der Inhalt eines Textes. Topics behalten ihre Ebenen, alles andere wird ganz ersetzt."""
         if inhalt in ALLGEMEIN:
             return inhalt
@@ -54,7 +54,7 @@ class Platzhalter:
             return "/".join(t if t in ALLGEMEIN else self._ersatz("teil", t) for t in inhalt.split("/"))
         return self._ersatz("text", inhalt)
 
-    def code(self, quelle):
+    def code(self, quelle: str) -> str:
         """Quelltext ohne Private Texte, Kommentare und Namen"""
         if not quelle.strip():
             return ""
@@ -73,7 +73,9 @@ class Platzhalter:
             if art == "COMMENT":
                 neu = "# " + self._ersatz("Kommentar", m.string.removeprefix("#").strip()) if m.string.strip("# ") else None
             elif art == "STRING":
-                vorne, zeichen, inhalt = TEXT.fullmatch(m.string).groups()
+                if not (ganz := TEXT.fullmatch(m.string)):       # lieber gar nichts verschicken als einen Text im Klartext
+                    raise NichtLesbar("Einen Text im Quelltext kann RUSH nicht sicher ersetzen. Deshalb geht nichts hinaus.")
+                vorne, zeichen, inhalt = ganz.groups()
                 neu = f"{vorne}{zeichen}{self.text(inhalt)}{zeichen}"
             elif art in ("FSTRING_MIDDLE", "TSTRING_MIDDLE"):
                 neu = self.text(quelle[anfang[m.start[0] - 1] + m.start[1]:anfang[m.end[0] - 1] + m.end[1]])
@@ -87,34 +89,34 @@ class Platzhalter:
                 ende = bis
         return "".join(aus) + quelle[ende:]
 
-    def frage(self, text):
+    def frage(self, text: str) -> str:
         """Was in der Frage steht, hat der Mensch selbst geschrieben. Bekannte Topics und Namen werden trotzdem ersetzt."""
         text = re.sub(r"[^\s\"'„“‚‘,;()]*/[^\s\"'„“‚‘,;()]*", lambda f: self.text(f[0].rstrip(".?!:")) +
                       f[0][len(f[0].rstrip(".?!:")):], text)
         bekannt = {o.casefold(): n for (art, o), n in self.fuer.items() if len(o) > 2 and art not in ("Kommentar", "zahl")}
         return re.sub(r"\w+", lambda f: f[0] if PLATZHALTER.fullmatch(f[0]) else bekannt.get(f[0].casefold(), f[0]), text)
 
-    def muster(self, text):
+    def muster(self, text: str) -> str:
         """Ein Topic oder ein regulärer Ausdruck dafür. Gleiche Wörter werden gleich ersetzt: aus LMP_Bad wird teil1_teil2."""
-        def ersetze(f):
+        def ersetze(f: re.Match[str]) -> str:
             if f[2]:
                 return f[1] + self._ersatz("name", f[2])
             return f[0] if not f[3] or f[3] in AUFBAU else self._ersatz("teil", f[3])
         return BAUSTEIN.sub(ersetze, text)
 
-    def frage_zum_muster(self, text):
+    def frage_zum_muster(self, text: str) -> str:
         text = re.sub(r"[^\s\"'„“‚‘,;]*/[^\s\"'„“‚‘,;]*", lambda f: self.muster(f[0]), text)
         bekannt = {o.casefold(): n for (_, o), n in self.fuer.items() if len(o) > 1}
         return re.sub(r"[^\W_]+", lambda f: f[0] if TEIL.fullmatch(f[0]) else bekannt.get(f[0].casefold(), f[0]), text)
 
-    def muster_zurueck(self, text):
+    def muster_zurueck(self, text: str) -> str:
         return TEIL.sub(lambda f: self.original.get(f[0], f[0]), text)
 
-    def zurueck(self, text):
+    def zurueck(self, text: str) -> str:
         return PLATZHALTER.sub(lambda f: self.original.get(f[0], f[0]), text)
 
 
-def _eigene_namen(baum):
+def _eigene_namen(baum: ast.AST) -> dict[str, str]:
     """{Name: Art} für alles, was das Skript selbst benennt"""
     b = befehle()
     bekannt = FEST | set(dir(builtins)) | set(b) | {n for x in b.values() for n in x.namen + x.stellen}

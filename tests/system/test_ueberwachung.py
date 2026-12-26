@@ -1,6 +1,7 @@
 """Geräte und Dienste überwacht die Zentrale, unabhängig von den Skripten."""
 import asyncio
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -17,14 +18,14 @@ GUT, STATUS = '{"AM2301":{"Temperature":21.5}}', "haus/ueberwachung/geraet/bad/t
 
 
 @pytest.fixture
-def u(tmp_path):
+def u(tmp_path: Path) -> SimpleNamespace:
     s = SimpleNamespace(jetzt=1e9, grund=None, gesendet=[], zeilen=[], geprueft=0)
 
-    async def sende(topic, text, behalten=False):
+    async def sende(topic: str, text: str, behalten: bool = False) -> None:
         assert behalten
         s.gesendet.append((topic, text))
 
-    async def pruefer(_dienst):
+    async def pruefer(_dienst: dict[str, str]) -> str | None:
         s.geprueft += 1
         return s.grund
     s.b = SimpleNamespace(verbunden=True, verbunden_seit=1e9, sende=sende)
@@ -32,10 +33,10 @@ def u(tmp_path):
     s.alarme = Alarme(tmp_path / "alarme.json", lambda *a: pytest.fail(str(a)), lambda: s.jetzt)
     s.x = Ueberwachung(SimpleNamespace(dazu=lambda *a, **k: s.zeilen.append(a)), s.e, s.b, s.alarme, tmp_path, pruefer, lambda: s.jetzt)
 
-    def tabelle(name, text):
+    def tabelle(name: str, text: str) -> None:
         (tmp_path / name).write_text(text, "utf-8")
 
-    async def warte(sekunden, takt=1):
+    async def warte(sekunden: int, takt: int = 1) -> None:
         for _ in range(int(sekunden / takt)):
             s.jetzt += takt
             await s.x.runde()
@@ -50,7 +51,7 @@ def u(tmp_path):
     return s
 
 
-async def test_stummes_geraet(u):
+async def test_stummes_geraet(u: SimpleNamespace) -> None:
     await u.warte(1)
     u.empfange("tele/bad/SENSOR", GUT)
     await u.warte(3599, 59)
@@ -65,7 +66,7 @@ async def test_stummes_geraet(u):
     assert [bool(a["ende"]) for a in u.alarme.stand("geraet/bad/temperatur")["alarme"]] == [True]
 
 
-async def test_sensor_in_home_assistant_bleibt_wie_bisher(u):
+async def test_sensor_in_home_assistant_bleibt_wie_bisher(u: SimpleNamespace) -> None:
     await u.warte(1)
     config = dict(u.gesendet)["homeassistant/binary_sensor/habapp_geraet_bad_temperatur/config"]
     assert json.loads(config) == {
@@ -74,12 +75,12 @@ async def test_sensor_in_home_assistant_bleibt_wie_bisher(u):
         "device": {"identifiers": ["habapp_ueberwachung"], "name": "Überwachung"}}
 
 
-async def test_geraet_meldet_sich_nie(u):
+async def test_geraet_meldet_sich_nie(u: SimpleNamespace) -> None:
     await u.warte(3720, 60)
     assert u.werte(STATUS) == ["gestört"]
 
 
-async def test_ohne_broker_ist_kein_geraet_schuld(u):
+async def test_ohne_broker_ist_kein_geraet_schuld(u: SimpleNamespace) -> None:
     await u.warte(1)
     u.empfange("tele/bad/SENSOR", GUT)
     u.b.verbunden = False
@@ -91,13 +92,13 @@ async def test_ohne_broker_ist_kein_geraet_schuld(u):
     assert u.werte(STATUS) == ["ok", "gestört"]
 
 
-async def test_nur_zuhoeren_sendet_nichts(u):
+async def test_nur_zuhoeren_sendet_nichts(u: SimpleNamespace) -> None:
     u.e["mqtt"]["nur_lesen"] = True
     await u.warte(3720, 60)
     assert u.gesendet == [] and u.x.geraete["bad/temperatur"]["zustand"] == "gestört"
 
 
-async def test_dienst_erst_nach_drei_fehlern(u):
+async def test_dienst_erst_nach_drei_fehlern(u: SimpleNamespace) -> None:
     u.tabelle("dienste.yml", "dienste: [{name: gitea, http: 'https://x'}]\n")
     status = "haus/ueberwachung/dienst/gitea"
     await u.warte(7)
@@ -112,7 +113,7 @@ async def test_dienst_erst_nach_drei_fehlern(u):
     assert u.werte(status) == ["ok", "gestört", "ok"]
 
 
-async def test_neue_tabelle_behaelt_den_stand(u):
+async def test_neue_tabelle_behaelt_den_stand(u: SimpleNamespace) -> None:
     await u.warte(1)
     u.empfange("tele/bad/SENSOR", GUT)
     await u.warte(3000, 60)
@@ -132,7 +133,7 @@ async def test_neue_tabelle_behaelt_den_stand(u):
     assert u.x.geraete == {}
 
 
-async def test_pruefe_tcp():
+async def test_pruefe_tcp() -> None:
     server = await asyncio.start_server(lambda r, w: w.close(), "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
     assert await pruefe({"tcp": f"127.0.0.1:{port}"}) is None
@@ -142,8 +143,8 @@ async def test_pruefe_tcp():
 
 
 @pytest.mark.parametrize("status,ok", [(200, True), (401, True), (404, False), (502, False)])
-async def test_pruefe_http(status, ok):
-    async def antworte(leser, schreiber):
+async def test_pruefe_http(status: int, ok: bool) -> None:
+    async def antworte(leser: asyncio.StreamReader, schreiber: asyncio.StreamWriter) -> None:
         await leser.readuntil(b"\r\n\r\n")
         schreiber.write(f"HTTP/1.1 {status} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encode())
         await schreiber.drain()

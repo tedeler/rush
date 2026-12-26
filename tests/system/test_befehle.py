@@ -1,6 +1,10 @@
 """Befehle von Regel: Bestätigung, Bündeln, Alter eines Werts, nur bei Änderung senden, Zeitfenster mit Sonnenstand"""
+from collections.abc import Callable
+from typing import Any
+
 import pytest
 
+from conftest import Broker
 from haus import regel
 from haus.regel import Regel
 
@@ -12,21 +16,21 @@ class Leer(Regel):
 
 
 @pytest.fixture
-def r(broker):
+def r(broker: Broker) -> Leer:
     return Leer()
 
 
 @pytest.fixture
-def ausgang(r):
+def ausgang(r: Leer) -> tuple[list[Any], Callable[..., Any]]:
     """befehl() mit Rückmeldungen, die in einer Liste landen"""
     liste = []
 
-    def sende(wert, **mehr):
+    def sende(wert: int | str, **mehr: Any) -> None:
         r.befehl(SET, wert, STATUS, bei_erfolg=lambda: liste.append("gut"), bei_fehler=lambda: liste.append("schlecht"), **mehr)
     return liste, sende
 
 
-async def test_befehl_wird_bestaetigt(broker, ausgang):
+async def test_befehl_wird_bestaetigt(broker: Broker, ausgang: tuple[list[Any], Callable[..., Any]]) -> None:
     liste, sende = ausgang
     sende(21, toleranz=0.5)
     await broker.empfange(STATUS, "18")
@@ -37,7 +41,8 @@ async def test_befehl_wird_bestaetigt(broker, ausgang):
     assert liste == ["gut"] and broker.werte(SET) == [21]
 
 
-async def test_befehl_wird_wiederholt_und_gibt_auf(broker, ausgang, caplog):
+async def test_befehl_wird_wiederholt_und_gibt_auf(broker: Broker, ausgang: tuple[list[Any], Callable[..., Any]],
+                                                      caplog: pytest.LogCaptureFixture) -> None:
     liste, sende = ausgang
     sende("ON", zeit=5, versuche=3)
     await broker.warte(4)
@@ -49,7 +54,7 @@ async def test_befehl_wird_wiederholt_und_gibt_auf(broker, ausgang, caplog):
     assert "nicht bestätigt" in caplog.text
 
 
-async def test_befehl_zweiter_versuch_klappt(broker, ausgang):
+async def test_befehl_zweiter_versuch_klappt(broker: Broker, ausgang: tuple[list[Any], Callable[..., Any]]) -> None:
     liste, sende = ausgang
     sende("ON", zeit=5)
     await broker.warte(6)
@@ -58,7 +63,7 @@ async def test_befehl_zweiter_versuch_klappt(broker, ausgang):
     assert liste == ["gut"] and broker.werte(SET) == ["ON"] * 2
 
 
-async def test_befehl_steht_schon_so(broker, ausgang):
+async def test_befehl_steht_schon_so(broker: Broker, ausgang: tuple[list[Any], Callable[..., Any]]) -> None:
     """Viele Geräte melden sich nicht, wenn sich nichts ändert. Gesendet wird trotzdem einmal."""
     liste, sende = ausgang
     await broker.empfange(STATUS, "OFF", gespeichert=True)
@@ -67,7 +72,7 @@ async def test_befehl_steht_schon_so(broker, ausgang):
     assert liste == ["gut"] and broker.werte(SET) == ["OFF"]
 
 
-async def test_neuer_befehl_ersetzt_den_wartenden(broker, ausgang):
+async def test_neuer_befehl_ersetzt_den_wartenden(broker: Broker, ausgang: tuple[list[Any], Callable[..., Any]]) -> None:
     liste, sende = ausgang
     sende("ON", zeit=5)
     sende("OFF", zeit=5)
@@ -76,7 +81,7 @@ async def test_neuer_befehl_ersetzt_den_wartenden(broker, ausgang):
     assert liste == ["gut"] and broker.werte(SET) == ["ON", "OFF"]
 
 
-async def test_befehl_aus_dem_erfolg_heraus(broker, r):
+async def test_befehl_aus_dem_erfolg_heraus(broker: Broker, r: Leer) -> None:
     """Der nächste Befehl an dasselbe Topic darf aus bei_erfolg kommen."""
     r.befehl(SET, "ON", STATUS, zeit=5, bei_erfolg=lambda: r.befehl(SET, "OFF", STATUS, zeit=5, versuche=2))
     await broker.empfange(STATUS, "ON")
@@ -84,7 +89,7 @@ async def test_befehl_aus_dem_erfolg_heraus(broker, r):
     assert broker.werte(SET) == ["ON", "OFF", "OFF"]
 
 
-async def test_befehl_mit_json(broker, r):
+async def test_befehl_mit_json(broker: Broker, r: Leer) -> None:
     gut = []
     r.befehl("z/lampe/set", {"state": "ON"}, "z/lampe", feld="state", erwartet="ON", bei_erfolg=lambda: gut.append(1))
     await broker.empfange("z/lampe", '{"linkquality": 80}')
@@ -93,7 +98,7 @@ async def test_befehl_mit_json(broker, r):
     assert gut == [1]
 
 
-async def test_befehl_nur_zuhoeren(broker, ausgang, monkeypatch):
+async def test_befehl_nur_zuhoeren(broker: Broker, ausgang: tuple[list[Any], Callable[..., Any]], monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("NUR_LESEN", "true")
     liste, sende = ausgang
     sende("ON", zeit=5)
@@ -102,13 +107,13 @@ async def test_befehl_nur_zuhoeren(broker, ausgang, monkeypatch):
 
 
 @pytest.mark.parametrize("wert,mehr", [("TOGGLE", {}), ({"state": "ON"}, {}), ("ON", {"versuche": 0})])
-async def test_befehl_lehnt_unsinn_ab(broker, r, wert, mehr):
+async def test_befehl_lehnt_unsinn_ab(broker: Broker, r: Leer, wert: dict[str, str] | str, mehr: dict[str, int]) -> None:
     with pytest.raises(ValueError):
         r.befehl(SET, wert, STATUS, **mehr)
     assert broker.werte(SET) == []
 
 
-async def test_befehl_steht_im_ablauf(broker, r, monkeypatch):
+async def test_befehl_steht_im_ablauf(broker: Broker, r: Leer, monkeypatch: pytest.MonkeyPatch) -> None:
     gemeldet = []
     monkeypatch.setattr("haus.laeufe.melde", lambda art, daten: gemeldet.append(daten))
     r.bei("haus/taster", lambda _w: r.befehl(SET, "ON", STATUS, zeit=5, versuche=2))
@@ -120,7 +125,7 @@ async def test_befehl_steht_im_ablauf(broker, r, monkeypatch):
     assert gemeldet[-1]["text"] == f"Bestätigt von {STATUS} nach 2 Versuchen"
 
 
-async def test_gebuendelt(broker, r):
+async def test_gebuendelt(broker: Broker, r: Leer) -> None:
     werte = []
     r.bei("haus/a", r.gebuendelt(5, werte.append))
     for w in (1, 2, 3):
@@ -134,7 +139,7 @@ async def test_gebuendelt(broker, r):
     assert werte == [3, 4]
 
 
-async def test_gebuendelt_spaetestens(broker, r):
+async def test_gebuendelt_spaetestens(broker: Broker, r: Leer) -> None:
     werte = []
     r.bei("haus/a", r.gebuendelt(5, werte.append, spaetestens=10))
     for w in range(1, 8):
@@ -143,7 +148,7 @@ async def test_gebuendelt_spaetestens(broker, r):
     assert werte == [4]      # nach 10 Sekunden, obwohl alle 3 Sekunden etwas kam
 
 
-async def test_seit(broker, r):
+async def test_seit(broker: Broker, r: Leer) -> None:
     assert r.seit("haus/a") is None
     await broker.empfange("haus/a", 1)
     await broker.warte(60)
@@ -153,14 +158,14 @@ async def test_seit(broker, r):
     assert r.seit("haus/a", meldung=True) == pytest.approx(30, abs=1)
 
 
-async def test_sende_nur_aenderung(broker, r):
+async def test_sende_nur_aenderung(broker: Broker, r: Leer) -> None:
     await broker.empfange("haus/summe", "5", gespeichert=True)
     for wert in (5, 6, "6.0", 5):
         r.sende("haus/summe", wert, behalten=True, nur_aenderung=True)
     assert broker.werte("haus/summe") == [5, 6, 5]      # die erste 5 kam vom Broker
 
 
-async def test_zeitfenster_mit_sonnenstand(broker, r, monkeypatch):
+async def test_zeitfenster_mit_sonnenstand(broker: Broker, r: Leer, monkeypatch: pytest.MonkeyPatch) -> None:
     zeiten = {"sonnenaufgang": "07:00", "sonnenuntergang": "17:00"}
     echt = regel._uhrzeit
     assert echt("sonnenaufgang") < echt("sonnenuntergang")
@@ -173,7 +178,7 @@ async def test_zeitfenster_mit_sonnenstand(broker, r, monkeypatch):
 
 
 @pytest.mark.parametrize("mehr", [{}, {"spaetestens": 4}])
-async def test_buendeln_meldet_keinen_fehler(broker, r, caplog, mehr):
+async def test_buendeln_meldet_keinen_fehler(broker: Broker, r: Leer, caplog: pytest.LogCaptureFixture, mehr: dict[str, int]) -> None:
     """Der Planer meldete bei jedem Ablauf einen Fehler, weil die laufende Uhr sich selbst abbrach."""
     liste = []
     neu = r.gebuendelt(5, liste.append, **mehr)
@@ -182,15 +187,18 @@ async def test_buendeln_meldet_keinen_fehler(broker, r, caplog, mehr):
     assert liste == [1] and not [e for e in caplog.records if e.levelname == "ERROR"]
 
 
-async def test_buendeln_mit_gleichzeitigen_nachrichten(r, monkeypatch):
+async def test_buendeln_mit_gleichzeitigen_nachrichten(r: Leer, monkeypatch: pytest.MonkeyPatch) -> None:
     """HABApp ruft in mehreren Threads auf: Eine Uhr kann noch ablaufen, obwohl die nächste Nachricht sie schon abgelöst hat."""
     uhren, liste = [], []
 
     class Uhr:
-        def cancel(self):
+        def cancel(self) -> None:
             pass
 
-    monkeypatch.setattr(r.run, "once", lambda zeit, funktion, *werte: uhren.append(lambda: funktion(*werte)) or Uhr(), raising=False)
+    def once(_zeit: float, funktion: Callable[..., None], *werte: Any) -> Uhr:
+        uhren.append(lambda: funktion(*werte))
+        return Uhr()
+    monkeypatch.setattr(r.run, "once", once, raising=False)
     neu = r.gebuendelt(5, liste.append)
     neu(1)
     neu(2)

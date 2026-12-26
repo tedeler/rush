@@ -1,9 +1,13 @@
 """Laufzeit: was je Auslöser gezählt wird und wie RUSH den Verlauf ablegt."""
 import os
 import time
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
 
 import pytest
 
+from conftest import Broker
 from haus import laufzeit as zaehlt
 from haus.regel import Regel
 from zentrale.laufzeit import FACH, Laufzeit
@@ -12,34 +16,34 @@ DATEI = "test_laufzeit.py"
 
 
 @pytest.fixture
-def leer(monkeypatch):
+def leer(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("_ausloeser", "_wartet", "_summen", "_gemeldet"):
         monkeypatch.setattr(zaehlt, name, {})
 
 
 @pytest.fixture
-async def verlauf(tmp_path):
+async def verlauf(tmp_path: Path) -> AsyncIterator[Laufzeit]:
     v = Laufzeit(tmp_path / "laufzeit.db", lambda *a: pytest.fail(str(a)))
     yield v
     await v.beende()
 
 
-def ausloeser(name):
+def ausloeser(name: str) -> dict[str, Any] | None:
     return next((a for a in zaehlt.stand(DATEI)["ausloeser"] if a["name"].startswith(name)), None)
 
 
-async def test_jeder_ausloeser_zaehlt_fuer_sich(broker, leer):
+async def test_jeder_ausloeser_zaehlt_fuer_sich(broker: Broker, leer: None) -> None:
     class R(Regel):
-        def start(self):
+        def start(self) -> None:
             self.wenn("melder", self.an, feld="bewegung", gleich=True)
             self.bei("taster", lambda w: None)
             self.aus_uhr = self.timer(60, self.aus)
             self.alle(600, self.aus)
 
-        def an(self, wert):
+        def an(self, wert: bool) -> None:
             self.aus_uhr.starte()
 
-        def aus(self):
+        def aus(self) -> None:
             pass
     R()
     assert ausloeser("Beim Laden")["anzahl"] == 1
@@ -61,9 +65,9 @@ async def test_jeder_ausloeser_zaehlt_fuer_sich(broker, leer):
     assert list(zaehlt.aenderungen()) == []         # nichts Neues, keine Meldung
 
 
-async def test_pause_zaehlt_zum_selben_aufruf_und_steht_als_wartend_da(broker, leer):
+async def test_pause_zaehlt_zum_selben_aufruf_und_steht_als_wartend_da(broker: Broker, leer: None) -> None:
     class R(Regel):
-        def start(self):
+        def start(self) -> None:
             self.bei("los", lambda w: self.nacheinander(lambda: time.sleep(0.02), 300, lambda: time.sleep(0.05)))
     R()
     await broker.empfange("los", "1")
@@ -74,9 +78,9 @@ async def test_pause_zaehlt_zum_selben_aufruf_und_steht_als_wartend_da(broker, l
     assert los["anzahl"] == 1 and los["dauer"] >= 0.07 and ausloeser("Nach der Pause") is None
 
 
-async def test_bestaetigung_zaehlt_die_zeit_nur_einmal(broker, leer):
+async def test_bestaetigung_zaehlt_die_zeit_nur_einmal(broker: Broker, leer: None) -> None:
     class R(Regel):
-        def start(self):
+        def start(self) -> None:
             self.bei("los", lambda w: self.befehl("licht/set", "ON", "licht", bei_erfolg=lambda: time.sleep(0.05)))
     R()
     await broker.empfange("licht", "ON", gespeichert=True)
@@ -86,7 +90,7 @@ async def test_bestaetigung_zaehlt_die_zeit_nur_einmal(broker, leer):
     assert ausloeser("Bestätigung") is None
 
 
-async def test_fehler_zaehlen_beim_ausloeser(broker, leer):
+async def test_fehler_zaehlen_beim_ausloeser(broker: Broker, leer: None) -> None:
     from haus import laeufe
 
     class R(Regel):
@@ -100,9 +104,9 @@ async def test_fehler_zaehlen_beim_ausloeser(broker, leer):
     assert d["summe"][:2] == [2, 1]
 
 
-async def test_neu_geladenes_skript_beginnt_von_vorn(broker, leer):
+async def test_neu_geladenes_skript_beginnt_von_vorn(broker: Broker, leer: None) -> None:
     class R(Regel):
-        def start(self):
+        def start(self) -> None:
             self.bei("t", lambda w: None)
     alt = R()
     await broker.empfange("t", "1")
@@ -114,7 +118,7 @@ async def test_neu_geladenes_skript_beginnt_von_vorn(broker, leer):
     assert ausloeser("t")["anzahl"] == 0
 
 
-async def test_verlauf_einer_minute(verlauf):
+async def test_verlauf_einer_minute(verlauf: Laufzeit) -> None:
     start = time.time() // 60 * 60 - 120
     verlauf.dazu({"verzug": 12.5})
     verlauf.miss(start, os.getpid(), 1000)        # die ersten tausend kamen vorher und zählen nicht
@@ -131,7 +135,7 @@ async def test_verlauf_einer_minute(verlauf):
     assert w["speicher_skripte"] is None and w["speicher_rush"] > 1e6 and w["nachrichten"] == 10
 
 
-async def test_aufrufe_je_skript(verlauf):
+async def test_aufrufe_je_skript(verlauf: Laufzeit) -> None:
     stand = {"ausloeser": [], "weitere": 0}
     for summe in ([3, 0, 0.5, 0.4], [2, 1, 0.1, 0.1], None):
         verlauf.dazu({"skript": "a.py", "stand": stand, "summe": summe})
@@ -144,7 +148,7 @@ async def test_aufrufe_je_skript(verlauf):
     assert list(verlauf.skripte) == ["a.py"] and verlauf.skript("b.py", 1)["stand"] is None
 
 
-async def test_verlauf_bleibt_einen_tag_und_uebersteht_neustarts(tmp_path):
+async def test_verlauf_bleibt_einen_tag_und_uebersteht_neustarts(tmp_path: Path) -> None:
     v, jetzt = Laufzeit(tmp_path / "l.db", lambda *a: pytest.fail(str(a))), int(time.time())
     v.db.execute("INSERT INTO aufrufe VALUES (?, 'a.py', 1, 0, 0, 0)", (jetzt - 90000,))
     v.db.execute("INSERT INTO aufrufe VALUES (?, 'a.py', 1, 0, 0, 0)", (jetzt - FACH,))
@@ -156,7 +160,7 @@ async def test_verlauf_bleibt_einen_tag_und_uebersteht_neustarts(tmp_path):
     await v.beende()
 
 
-async def test_beschaedigter_verlauf_beginnt_neu(tmp_path):
+async def test_beschaedigter_verlauf_beginnt_neu(tmp_path: Path) -> None:
     (tmp_path / "l.db").write_bytes(b"kaputt" * 1000)
     meldungen = []
     v = Laufzeit(tmp_path / "l.db", lambda *a: meldungen.append(a))

@@ -10,8 +10,10 @@ import os
 import shutil
 import tarfile
 import tempfile
+from collections.abc import AsyncIterator, Collection
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any, Literal, overload
 
 ASKPASS = Path(__file__).with_name("askpass.sh")
 NAME, MAIL = "RUSH", "rush@localhost"
@@ -24,11 +26,20 @@ class GitFehler(RuntimeError):
 
 
 class Repo:
-    def __init__(self, pfad):
+    def __init__(self, pfad: Path) -> None:
         self.pfad = Path(pfad)
-        self._nummern = {}
+        self._nummern: dict[str, str] = {}
 
-    async def git(self, *argumente, token=None, cwd=None, roh=False, zeit=None, zeitlimit=60, ok=(0,)):
+    @overload
+    async def git(self, *argumente: str | Path, token: str | None = None, cwd: Path | None = None, roh: Literal[False] = False,
+                  zeit: str | None = None, zeitlimit: int = 60, ok: Collection[int] = (0,)) -> str: ...
+
+    @overload
+    async def git(self, *argumente: str | Path, token: str | None = None, cwd: Path | None = None, roh: Literal[True],
+                  zeit: str | None = None, zeitlimit: int = 60, ok: Collection[int] = (0,)) -> bytes: ...
+
+    async def git(self, *argumente: str | Path, token: str | None = None, cwd: Path | None = None, roh: bool = False,
+                  zeit: str | None = None, zeitlimit: int = 60, ok: Collection[int] = (0,)) -> str | bytes:
         umgebung = {
             "PATH": os.environ["PATH"], "HOME": str(self.pfad.parent), "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
             "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
@@ -55,7 +66,7 @@ class Repo:
             raise GitFehler(fehler.decode("utf-8", "replace").strip() or f"git {argumente[0]} fehlgeschlagen")
         return aus if roh else aus.decode("utf-8", "replace").rstrip("\n")
 
-    async def anlegen(self, quelle, zeit):
+    async def anlegen(self, quelle: Path, zeit: str) -> str:
         """Neues Repository mit dem Inhalt des Images. Feste Zeit: Gleicher Inhalt ergibt den gleichen Commit."""
         self.pfad.mkdir(parents=True)
         await self.git("init", "-q", "-b", "main")
@@ -64,44 +75,44 @@ class Repo:
         await self.git("commit", "-q", "-m", "RUSH 0.01", zeit=zeit)
         return await self.kopf()
 
-    async def kopf(self, ref="main"):
+    async def kopf(self, ref: str = "main") -> str:
         return await self.git("rev-parse", "--verify", f"{ref}^{{commit}}")
 
-    async def setze_main(self, sha):
+    async def setze_main(self, sha: str) -> None:
         await self.git("update-ref", "refs/heads/main", sha)
 
-    async def nummer(self, sha):
+    async def nummer(self, sha: str) -> str:
         """Versionsnummer eines Commits von RUSH: 0.01 für den ersten, jeder weitere zählt 0.01 hoch, wie in .github/version.py."""
         if sha not in self._nummern:
             self._nummern[sha] = f"{int(await self.git('rev-list', '--count', sha)) / 100:.2f}"
         return self._nummern[sha]
 
-    async def gibt_es(self, ref):
+    async def gibt_es(self, ref: str) -> bool:
         return bool(await self.git("for-each-ref", "--format=%(refname)", ref))
 
-    async def ist_vorfahre(self, alt, neu):
+    async def ist_vorfahre(self, alt: str, neu: str) -> bool:
         try:
             await self.git("merge-base", "--is-ancestor", alt, neu)
             return True
         except GitFehler:
             return False
 
-    async def datei(self, sha, pfad):
+    async def datei(self, sha: str, pfad: str) -> str | None:
         try:
             return (await self.git("show", f"{sha}:{pfad}", roh=True)).decode("utf-8")
         except GitFehler:
             return None
 
-    async def dateien(self, sha, ordner):
+    async def dateien(self, sha: str, ordner: str) -> dict[str, str]:
         """{Pfad: Blob-Kennung} unterhalb eines Ordners."""
         zeilen = (await self.git("ls-tree", "-r", sha, "--", ordner + "/")).splitlines()
         return {pfad: kopf.split()[2] for kopf, pfad in (z.split("\t", 1) for z in zeilen)}
 
-    async def geaendert(self, alt, neu):
+    async def geaendert(self, alt: str, neu: str) -> list[str]:
         return (await self.git("diff", "--name-only", "--no-renames", alt, neu)).splitlines()
 
     @asynccontextmanager
-    async def arbeitskopie(self, sha):
+    async def arbeitskopie(self, sha: str) -> AsyncIterator[Path]:
         ordner = Path(tempfile.mkdtemp(prefix="arbeit-", dir=self.pfad.parent))
         try:
             await self.git("worktree", "add", "-q", "--detach", "-f", str(ordner / "w"), sha)
@@ -110,14 +121,15 @@ class Repo:
             shutil.rmtree(ordner, ignore_errors=True)
             await self.git("worktree", "prune")
 
-    async def _commit(self, ordner, nachricht):
+    async def _commit(self, ordner: Path, nachricht: str) -> str | None:
         await self.git("add", "-A", cwd=ordner)
         if not await self.git("status", "--porcelain", cwd=ordner):
             return None
         await self.git("commit", "-q", "-m", nachricht, cwd=ordner)
         return await self.git("rev-parse", "HEAD", cwd=ordner)
 
-    async def aendere(self, basis, aenderungen, nachricht, umzug=None):
+    async def aendere(self, basis: str, aenderungen: dict[str, str | None], nachricht: str,
+                      umzug: dict[str, str] | None = None) -> str | None:
         """Commit auf basis mit {Pfad: Inhalt oder None zum Löschen}, vorher umzug {alter Pfad: neuer Pfad}.
         None, wenn sich nichts ändert."""
         async with self.arbeitskopie(basis) as ordner:
@@ -133,7 +145,7 @@ class Repo:
                     ziel.write_text(inhalt, "utf-8")
             return await self._commit(ordner, nachricht)
 
-    async def ersetze_system(self, basis, quelle, nachricht):
+    async def ersetze_system(self, basis: str, quelle: str | Path, nachricht: str) -> str | None:
         """Übernimmt alles außer skripte/ aus einem Ordner oder einem Commit."""
         async with self.arbeitskopie(basis) as ordner:
             for eintrag in ordner.iterdir():
@@ -145,10 +157,10 @@ class Repo:
                 await self.git("checkout", quelle, "--", ".", ":(exclude)skripte", cwd=ordner)
             return await self._commit(ordner, nachricht)
 
-    async def verbinde(self, eigen, fremd, bevorzugt=None):
+    async def verbinde(self, eigen: str, fremd: str, bevorzugt: str | None = None) -> tuple[str | None, list[str]]:
         """Führt zwei Stände zusammen. Gibt (Commit, Konfliktdateien) zurück."""
         async with self.arbeitskopie(eigen) as ordner:
-            strategie = {"eigen": ("-X", "ours"), "fremd": ("-X", "theirs")}.get(bevorzugt, ())
+            strategie = {"eigen": ["-X", "ours"], "fremd": ["-X", "theirs"]}.get(bevorzugt or "", [])
             try:
                 await self.git("merge", "-q", "--no-edit", "-m", "Änderungen zusammengeführt", *strategie, fremd,
                                cwd=ordner)
@@ -169,18 +181,18 @@ class Repo:
                 await self.git("commit", "-q", "--no-edit", cwd=ordner)
             return await self.git("rev-parse", "HEAD", cwd=ordner), []
 
-    async def ersetze_eigenes(self, basis, quelle, nachricht):
+    async def ersetze_eigenes(self, basis: str, quelle: str, nachricht: str) -> str | None:
         """Übernimmt nur skripte/ aus einem Commit. None, wenn sich nichts ändert."""
         async with self.arbeitskopie(basis) as ordner:
             await self._nimm_skripte(ordner, quelle)
             return await self._commit(ordner, nachricht)
 
-    async def _nimm_skripte(self, ordner, quelle):
+    async def _nimm_skripte(self, ordner: Path, quelle: str) -> None:
         shutil.rmtree(ordner / "skripte", ignore_errors=True)
         if await self.dateien(quelle, "skripte"):
             await self.git("checkout", quelle, "--", "skripte", cwd=ordner)
 
-    async def halte_eigenes_fest(self, zeit):
+    async def halte_eigenes_fest(self, zeit: str) -> bool:
         """Bringt den Verlauf des Eigenen auf den Stand von main. Beim ersten Mal entsteht er: Gab es schon einen gemeinsamen,
         entfernt ein weiterer Commit daraus das Programm, damit die Geschichte der Skripte erhalten bleibt und ein Server ihn
         ohne Force-Push annimmt. True, wenn etwas dazukam."""
@@ -188,7 +200,7 @@ class Repo:
         alt = await self.kopf(EIGENES) if await self.gibt_es(EIGENES) else None
         frisch = alt is None and int(await self.git("rev-list", "--count", main)) == 1
         gemischt = alt is None or await self.datei(alt, "zentrale/ablauf.py") is not None
-        if not gemischt and await self.dateien(alt, "skripte") == await self.dateien(main, "skripte"):
+        if alt and not gemischt and await self.dateien(alt, "skripte") == await self.dateien(main, "skripte"):
             return False
         async with self.arbeitskopie(alt or main) as ordner:
             if gemischt:
@@ -207,9 +219,9 @@ class Repo:
         await self.git("update-ref", EIGENES, sha)
         return True
 
-    async def programm(self, sha):
+    async def programm(self, sha: str) -> str | None:
         """Welcher veröffentlichte Commit von RUSH steckt in diesem Stand? None, wenn es keiner ist."""
-        async def inhalt(ref):
+        async def inhalt(ref: str) -> list[str]:
             return [z for z in (await self.git("ls-tree", ref)).splitlines() if not z.endswith("\tskripte")]
         if not await self.gibt_es(PROGRAMM):
             return None
@@ -219,7 +231,7 @@ class Repo:
                 return kandidat
         return None
 
-    async def auspacken(self, sha, ziel):
+    async def auspacken(self, sha: str, ziel: Path) -> Path:
         """Legt einen Stand als schreibgeschützt gedachten Ordner ab."""
         if ziel.exists():
             return ziel
@@ -231,7 +243,7 @@ class Repo:
         os.replace(neu, ziel)
         return ziel
 
-    async def _log(self, sha, anzahl, ab, *pfade):
+    async def _log(self, sha: str, anzahl: int, ab: int, *pfade: str) -> list[dict[str, Any]]:
         text = await self.git("log", "--full-history", f"--skip={ab}", f"-{anzahl}",
                               "--format=%H%x1f%an%x1f%aI%x1f%s%x1f%P%x1e", sha, "--", *pfade)
         liste = []
@@ -241,7 +253,7 @@ class Repo:
                           "zusammengefuehrt": " " in eltern})
         return liste
 
-    async def verlauf(self, laeuft, anzahl=30, ab=0):
+    async def verlauf(self, laeuft: str | None, anzahl: int = 30, ab: int = 0) -> list[dict[str, Any]]:
         """Versionen von RUSH, die neueste zuerst. laeuft: der Commit, der gerade live ist"""
         if not await self.gibt_es(PROGRAMM):
             return []
@@ -251,10 +263,10 @@ class Repo:
                      herstellbar=await self.datei(e["sha"], HINWEIS) is not None)
         return liste
 
-    async def eigenes(self):
+    async def eigenes(self) -> str:
         return EIGENES if await self.gibt_es(EIGENES) else "main"       # solange eine neue Version auf Probe läuft
 
-    async def aenderungen(self, anzahl=30, ab=0):
+    async def aenderungen(self, anzahl: int = 30, ab: int = 0) -> list[dict[str, Any]]:
         """Verlauf des Eigenen. aktuell: Die betroffenen Dateien sehen heute noch genauso aus."""
         liste, jetzt = await self._log(await self.eigenes(), anzahl, ab, "skripte"), await self.dateien("main", "skripte")
         for e in liste:
@@ -262,17 +274,17 @@ class Repo:
             e.update(dateien=pfade, aktuell=all(damals.get(p) == jetzt.get(p) for p in pfade))
         return liste
 
-    async def geaenderte_skripte(self, sha):
+    async def geaenderte_skripte(self, sha: str) -> list[str]:
         return [p for p in await self.geaendert(await self._davor(sha), sha) if p.startswith("skripte/") and p.endswith((".py", ".yml"))]
 
-    async def _davor(self, sha):
+    async def _davor(self, sha: str) -> str:
         eltern = (await self.git("rev-list", "--parents", "-1", sha)).split()[1:]
         return eltern[0] if eltern else await self.git("hash-object", "-t", "tree", "/dev/null")
 
-    async def unterschied(self, sha, nur="."):
+    async def unterschied(self, sha: str, nur: str = ".") -> str:
         return await self.git("diff", "--no-color", "--no-ext-diff", await self._davor(sha), sha, "--", nur)
 
-    async def hole(self, name, url, token):
+    async def hole(self, name: str, url: str, token: str) -> str | None:
         """Holt main vom Server. None, wenn das Repository dort noch leer ist."""
         ref = f"refs/server/{name}"
         zeilen = (await self.git("ls-remote", "--heads", url, token=token, zeitlimit=30)).splitlines()
@@ -283,16 +295,16 @@ class Repo:
         await self.git("fetch", "-q", "--no-tags", url, f"+refs/heads/main:{ref}", token=token)
         return await self.kopf(ref)
 
-    async def schiebe(self, name, url, token, sha):
+    async def schiebe(self, name: str, url: str, token: str, sha: str) -> None:
         await self.git("push", "-q", url, f"{sha}:refs/heads/main", token=token)
         await self.git("update-ref", f"refs/server/{name}", sha)
 
 
-def kopiere(quelle, ziel, ohne=()):
+def kopiere(quelle: Path, ziel: Path, ohne: Collection[str] = ()) -> None:
     """Kopiert den Quellstand ohne Laufzeitdaten."""
     weg = {".git", "data", "__pycache__", ".pytest_cache", ".venv", ".env", *ohne}
 
-    def ignoriere(ordner, namen):
+    def ignoriere(ordner: str, namen: list[str]) -> set[str]:
         oben = Path(ordner) == Path(quelle)
         return {n for n in namen if n in ("__pycache__", ".pytest_cache") or (oben and n in weg)}
     shutil.copytree(quelle, ziel, ignore=ignoriere, dirs_exist_ok=True)

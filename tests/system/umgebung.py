@@ -9,7 +9,9 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from zentrale.repo import kopiere
 from zentrale.web import passwort_hash
@@ -18,7 +20,7 @@ WURZEL = Path(__file__).parents[2]
 SKRIPT = '"""{titel}"""\nfrom haus.regel import Regel\n\n\nclass S(Regel):\n    pass\n\n\nS()\n'
 
 
-def warte_bis(bedingung, sekunden=60):
+def warte_bis(bedingung: Callable[..., Any], sekunden: int = 60) -> Any:
     ende = time.monotonic() + sekunden
     while time.monotonic() < ende:
         try:
@@ -31,7 +33,7 @@ def warte_bis(bedingung, sekunden=60):
 
 
 class Umgebung:
-    def __init__(self, tmp, quelle=False, **mehr):
+    def __init__(self, tmp: Path, quelle: bool = False, **mehr: str) -> None:
         self.daten, self.server, self.kopie = tmp / "data", tmp / "server.git", tmp / "kopie"
         self.daten.mkdir()
         self.image = tmp / "image"
@@ -62,14 +64,14 @@ class Umgebung:
         self.protokoll = open(tmp / "protokoll.txt", "w")
         self.starte()
 
-    def starte(self):
+    def starte(self) -> None:
         self.prozess = subprocess.Popen(
             [sys.executable, "start.py"], cwd=self.image, stdout=self.protokoll, stderr=subprocess.STDOUT,
             env=self.umgebung)
         warte_bis(lambda: self.api("anmelden", {"passwort": "geheim123"}).get("ok"))
         warte_bis(lambda: self.status()["motor"]["zustand"] == "läuft")
 
-    def veroeffentliche(self, dateien, nachricht="Verbessert", abgleich=True):
+    def veroeffentliche(self, dateien: dict[str, str], nachricht: str = "Verbessert", abgleich: bool = True) -> str:
         """Eine neue Version von RUSH, wie sie auf GitHub erscheint"""
         for name, inhalt in dateien.items():
             (self.quelle / name).write_text(inhalt)
@@ -80,14 +82,14 @@ class Umgebung:
             self.api("abgleich", {})
         return self.git("rev-parse", "HEAD", cwd=self.quelle)
 
-    def git(self, *argumente, cwd=None):
+    def git(self, *argumente: Any, cwd: Path | None = None) -> str:
         return subprocess.run(["git", *map(str, argumente)], cwd=cwd or self.kopie, check=True, text=True,
                               capture_output=True, env={
                                   "PATH": os.environ["PATH"], "GIT_CONFIG_GLOBAL": "/dev/null",
                                   "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "Claude", "GIT_AUTHOR_EMAIL": "c@x",
                                   "GIT_COMMITTER_NAME": "Claude", "GIT_COMMITTER_EMAIL": "c@x"}).stdout.strip()
 
-    def api(self, pfad, daten=None):
+    def api(self, pfad: str, daten: dict[str, Any] | None = None) -> Any:
         anfrage = urllib.request.Request(
             f"http://127.0.0.1:{self.port}/api/{pfad}", None if daten is None else json.dumps(daten).encode(),
             {"X-Zentrale": "1", "Content-Type": "application/json"})
@@ -97,14 +99,14 @@ class Umgebung:
         except urllib.error.HTTPError as fehler:
             return {"code": fehler.code, **json.load(fehler)}
 
-    def status(self):
+    def status(self) -> dict[str, Any]:
         return self.api("status")
 
-    def speichere(self, name, inhalt, blob=None):
+    def speichere(self, name: str, inhalt: str, blob: str | None = None) -> dict[str, Any]:
         return self.api("speichern", {"aenderungen": [
             {"pfad": f"skripte/regeln/{name}", "inhalt": inhalt, "blob": blob}]})
 
-    def schiebe(self, dateien, nachricht="Von Claude"):
+    def schiebe(self, dateien: dict[str, Any], nachricht: str = "Von Claude") -> str:
         """Änderung von außen, wie sie Claude über Gitea oder GitHub liefert. Inhalt None löscht die Datei."""
         if not self.kopie.exists():
             warte_bis(lambda: self.git("for-each-ref", cwd=self.server))
@@ -121,20 +123,20 @@ class Umgebung:
         self.git("push", "-q", "origin", "HEAD:main")
         return self.git("rev-parse", "HEAD")
 
-    def server_stand(self):
+    def server_stand(self) -> str:
         return self.git("rev-parse", "main", cwd=self.server)
 
-    def eigenes(self):
+    def eigenes(self) -> str:
         return self.git("rev-parse", "eigenes", cwd=self.daten / "repo")
 
-    def ist_uebertragen(self):
+    def ist_uebertragen(self) -> bool:
         return self.server_stand() == self.eigenes()
 
-    def halte_an(self):
+    def halte_an(self) -> None:
         self.prozess.send_signal(signal.SIGTERM)
         self.prozess.wait(20)
 
-    def ende(self):
+    def ende(self) -> None:
         self.prozess.send_signal(signal.SIGTERM)
         try:
             self.prozess.wait(20)

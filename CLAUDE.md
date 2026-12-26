@@ -59,7 +59,7 @@ Commits auf `main` gehen über das Autoupdate nach bestandenen Tests von selbst 
 
 - Deutsch in Texten, Namen und Kommentaren.
 - Typen sind Pflicht: jeder Parameter, jedes Ergebnis und jeder leere Wert (`self.an: bool | None = None`). Ruff (`ANN`) und mypy
-  prüfen das in der CI. Die Ausnahmen in `ruff.toml` werden nur weniger, `# type: ignore` nur mit Fehlercode und Grund.
+  prüfen das in der CI, auch in den Tests. Ausgenommen ist nur noch `start.py`. `# type: ignore` nur mit Fehlercode und Grund.
 - Vor dem Commit `ruff check .`, `mypy` und `python -m pytest -n 4`. Neue Pakete exakt gepinnt in `requirements.txt`, reine
   Entwicklungswerkzeuge in `requirements-dev.txt`.
 - Änderungen an `zentrale/static/` deckt `tests/oberflaeche/` im echten Browser ab. Ohne Playwright wird das übersprungen.

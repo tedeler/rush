@@ -4,7 +4,10 @@ import hashlib
 import os
 import shutil
 import time
+from collections.abc import Collection, Iterable
+from contextlib import AbstractAsyncContextManager
 from pathlib import Path
+from typing import Any
 
 from haus.tabellen import TabellenFehler
 from haus.tabellen import datenpunkte as lies_datenpunkte
@@ -30,17 +33,17 @@ ERSTER_COMMIT = "2026-12-26T12:00:00+0000"
 NEUSTART = 42
 
 
-def ist_system(pfade):
+def ist_system(pfade: Collection[str]) -> bool:
     return any(p.startswith("zentrale/") or p == "requirements.txt" for p in pfade)
 
 
-def nur_skripte(pfade):
+def nur_skripte(pfade: Collection[str]) -> bool:
     return all(p.startswith("skripte/") for p in pfade)
 
 
-def _pruefe_namen(vorhanden, aenderungen):
+def _pruefe_namen(vorhanden: dict[str, str], aenderungen: dict[str, str | None]) -> None:
     """Ein Skript heißt überall nach seiner Datei, deshalb darf es sie in keinem zweiten Ordner geben."""
-    def skripte(pfade):
+    def skripte(pfade: Iterable[str]) -> list[str]:
         return [p for p in pfade if p.startswith("skripte/regeln/") and p.endswith(".py")]
     neu = skripte(p for p, inhalt in aenderungen.items() if inhalt is not None)
     for pfad in neu:
@@ -50,7 +53,7 @@ def _pruefe_namen(vorhanden, aenderungen):
 
 
 class Zentrale:
-    def __init__(self):
+    def __init__(self) -> None:
         self.einstellungen = ablage.Einstellungen()
         self.protokoll = Protokoll()
         self.repo = Repo(REPO)
@@ -68,26 +71,27 @@ class Zentrale:
         self.benachrichtiger = Benachrichtiger(DATEN / "benachrichtigt.json", self.einstellungen, self._stand,
                                               lambda text, stufe="INFO": self.protokoll.dazu(stufe, "benachrichtigung", text))
         self.protokoll.hoerer = self.benachrichtiger.hoere
-        self.server = {}
-        self.quelle = {}
-        self.vorgang = None
-        self.programm = self.nummer = None        # der veröffentlichte Commit von RUSH, der läuft, und seine Nummer
+        self.server: dict[str, dict[str, Any]] = {}
+        self.quelle: dict[str, Any] = {}
+        self.vorgang: dict[str, Any] | None = None
+        self.programm: str | None = None          # der veröffentlichte Commit von RUSH, der läuft
+        self.nummer: str | None = None            # und seine Nummer
         self.neustart = asyncio.Event()
         self._schloss = asyncio.Lock()
         self._anstoss = asyncio.Event()
-        self._schleife = None
-        self.letzter_abgleich = None
+        self._schleife: asyncio.Task[None] | None = None
+        self.letzter_abgleich: float | None = None
 
-    def melde(self, text, stufe="INFO"):
+    def melde(self, text: str, stufe: str = "INFO") -> None:
         self.protokoll.dazu(stufe, "zentrale", text)
 
-    async def _stand(self):
+    async def _stand(self) -> tuple[dict[str, Any], dict[str, Any]]:
         s = await lage.stand(self)
         return s, lage.lage(s)
 
     # ---- Start und Ende ----
 
-    async def starte(self):
+    async def starte(self) -> None:
         VERSIONEN.mkdir(parents=True, exist_ok=True)
         for rest in [*DATEN.glob("arbeit-*"), *VERSIONEN.glob("neu-*")]:
             shutil.rmtree(rest, ignore_errors=True)
@@ -117,18 +121,18 @@ class Zentrale:
         await self.benachrichtiger.starte()
         self._schleife = asyncio.create_task(self._pflege())
 
-    def _lade_datenpunkte(self, ordner):
+    def _lade_datenpunkte(self, ordner: Path) -> None:
         try:
             self.beobachter.setze_punkte(lies_datenpunkte(ordner / DATENPUNKTE))
         except (TabellenFehler, ValueError) as fehler:       # RUSH muss auch damit starten
             self.melde(f"datenpunkte.yml: {fehler}", "ERROR")
 
-    async def starte_skripte(self):
+    async def starte_skripte(self) -> None:
         """HABApp neu starten, immer mit der Version, die live ist. motor.ordner kann eine ältere sein, weil neue
         Skripte ohne Neustart dazukommen."""
         await self.motor.starte(await self.repo.auspacken(aktiv()["aktiv"], VERSIONEN / aktiv()["aktiv"]))
 
-    async def beende(self):
+    async def beende(self) -> None:
         if self._schleife:
             self._schleife.cancel()
             await asyncio.gather(self._schleife, return_exceptions=True)
@@ -141,7 +145,7 @@ class Zentrale:
         self.laeufe.ende()
         await self.laufzeit.beende()
 
-    async def _pflege(self):
+    async def _pflege(self) -> None:
         while aktiv().get("probe"):
             await asyncio.sleep(1)
         for schritt in (self.trenne, self.uebernimm_image, self.raeume_auf):
@@ -165,39 +169,39 @@ class Zentrale:
                 pass
             self._anstoss.clear()
 
-    def stosse_abgleich_an(self):
+    def stosse_abgleich_an(self) -> None:
         self._anstoss.set()
 
     # ---- Prüfen und live schalten ----
 
-    def _schritt(self, text):
-        self.vorgang = text and {"text": text, "seit": time.time()}
+    def _schritt(self, text: str | None) -> None:
+        self.vorgang = {"text": text, "seit": time.time()} if text else None
 
-    def _exklusiv(self):
+    def _exklusiv(self) -> AbstractAsyncContextManager[None]:
         zentrale = self
 
         class Exklusiv:
-            async def __aenter__(self):
+            async def __aenter__(self) -> None:
                 await zentrale._schloss.acquire()
                 if zentrale.neustart.is_set() or aktiv().get("probe"):
                     zentrale._schloss.release()
                     raise Meldung("Gerade startet eine neue Version. Bitte gleich noch einmal versuchen.")
 
-            async def __aexit__(self, *_):
+            async def __aexit__(self, *_: object) -> None:
                 zentrale._schritt(None)
                 zentrale._schloss.release()
         return Exklusiv()
 
-    def sperre(self, sha, grund):
+    def sperre(self, sha: str, grund: str) -> None:
         gesperrt = {**aktiv().get("gesperrt", {}), sha: grund}
         setze_aktiv(gesperrt=dict(list(gesperrt.items())[-50:]))
 
-    async def _pruefe(self, sha, alles):
+    async def _pruefe(self, sha: str, alles: bool) -> dict[str, Any]:
         self._schritt("Tests laufen")
         ordner = await self.repo.auspacken(sha, VERSIONEN / sha)
         return await pruefe(ordner, alles)
 
-    async def _aktiviere(self, sha, herkunft=None, eigenes=None):
+    async def _aktiviere(self, sha: str, herkunft: str | None = None, eigenes: str | None = None) -> None:
         """eigenes: der dazugehörige Commit im Verlauf des Eigenen, wenn er von einem Server kommt"""
         alt = aktiv()["aktiv"]
         pfade = await self.repo.geaendert(alt, sha)
@@ -234,21 +238,22 @@ class Zentrale:
             await self._bestimme_programm()
             self.melde(f"Version {self.nummer} ist live")
 
-    async def _bestimme_programm(self):
+    async def _bestimme_programm(self) -> None:
         self.programm = await self.repo.programm("main")
-        self.nummer = self.programm and await self.repo.nummer(self.programm)
+        self.nummer = await self.repo.nummer(self.programm) if self.programm else None
 
-    async def _halte_eigenes_fest(self):
+    async def _halte_eigenes_fest(self) -> bool:
         return await self.repo.halte_eigenes_fest(ERSTER_COMMIT)
 
-    async def trenne(self):
+    async def trenne(self) -> None:
         """Erst wenn diese Version nachweislich läuft, bekommt das Eigene seinen Verlauf ohne das Programm. Holt auch nach, was
         zwischen zwei Schritten verloren ging, etwa bei einem Stromausfall."""
         async with self._exklusiv():
             if await self._halte_eigenes_fest():
                 self.melde("Skripte und Tabellen haben jetzt ihren eigenen Verlauf")
 
-    async def aendere(self, aenderungen, nachricht, stand=None, nur_pruefen=False, umzug=None):
+    async def aendere(self, aenderungen: dict[str, str | None], nachricht: str, stand: dict[str, str | None] | None = None,
+                      nur_pruefen: bool = False, umzug: dict[str, str] | None = None) -> dict[str, Any]:
         """Prüft Änderungen {Pfad: Inhalt|None} und schaltet sie live. stand: {Pfad: Blob}, auf dem sie beruhen.
         umzug: {alter Pfad: neuer Pfad}"""
         async with self._exklusiv():
@@ -271,7 +276,7 @@ class Zentrale:
             self.stosse_abgleich_an()
             return {"ok": True, "pruefung": ergebnis}
 
-    async def stelle_her(self, alt):
+    async def stelle_her(self, alt: str) -> dict[str, Any]:
         """Wechselt zu einer anderen Version von RUSH. Eigenes bleibt, wie es ist."""
         async with self._exklusiv():
             if not await self.repo.gibt_es(PROGRAMM) or not await self.repo.ist_vorfahre(alt, PROGRAMM):
@@ -289,7 +294,7 @@ class Zentrale:
 
     # ---- Abgleich mit RUSH, GitHub und Gitea ----
 
-    async def gleiche_ab(self, name=None, jetzt=False, bevorzugt=None):
+    async def gleiche_ab(self, name: str | None = None, jetzt: bool = False, bevorzugt: str | None = None) -> None:
         """Holt neue Commits, prüft sie, schaltet sie live und schiebt den eigenen Stand zurück.
 
         jetzt: auch bei ausgeschaltetem Autoupdate übernehmen und Abgelehntes neu prüfen."""
@@ -341,7 +346,7 @@ class Zentrale:
                     self.melde(f"{SERVER[kennung]}: {self.server[kennung]['text']}", "WARNING")
             self.letzter_abgleich = time.time()
 
-    async def _hole_rush(self, jetzt):
+    async def _hole_rush(self, jetzt: bool) -> dict[str, Any]:
         """Übernimmt neue Versionen von RUSH selbst. Eigene Skripte bleiben, dorthin übertragen wird nichts."""
         ok = {"zustand": "ok", "text": "RUSH ist aktuell"}
         neu = await self.repo.hole("rush", QUELLE, "")
@@ -378,13 +383,13 @@ class Zentrale:
             raise
         return ok
 
-    async def _server_stand(self, kennung):
+    async def _server_stand(self, kennung: str) -> str | None:
         try:
             return await self.repo.kopf(f"refs/server/{kennung}")
         except GitFehler:
             return None
 
-    async def _hole_von(self, kennung, jetzt, bevorzugt):
+    async def _hole_von(self, kennung: str, jetzt: bool, bevorzugt: str | None) -> dict[str, Any]:
         g, ok = self.einstellungen["git"][kennung], {"zustand": "ok", "text": "Auf gleichem Stand"}
         fremd = await self.repo.hole(kennung, g["url"], g["token"])
         main = await self.repo.kopf()
@@ -417,10 +422,11 @@ class Zentrale:
                 return {"zustand": "konflikt", "dateien": [],
                         "text": "Dort liegt ein anderer Stand ohne gemeinsamen Verlauf"}
         else:
-            kandidat, dateien = await self.repo.verbinde(eigen, fremd, bevorzugt)
-            if kandidat is None:
+            zusammen, dateien = await self.repo.verbinde(eigen, fremd, bevorzugt)
+            if zusammen is None:
                 return {"zustand": "konflikt", "dateien": dateien,
                         "text": "Hier und dort wurden dieselben Stellen geändert"}
+            kandidat = zusammen
         if not await self.repo.dateien(kandidat, "skripte"):
             return {"zustand": "fehler", "text": "Das Repository enthält keinen Ordner skripte"}
         sha = await self.repo.ersetze_eigenes(main, kandidat, await self.repo.git("log", "-1", "--format=%s", fremd))
@@ -442,7 +448,7 @@ class Zentrale:
             raise
         return ok
 
-    async def _verwandt(self, a, b):
+    async def _verwandt(self, a: str, b: str) -> bool:
         try:
             await self.repo.git("merge-base", a, b)
             return True
@@ -451,7 +457,7 @@ class Zentrale:
 
     # ---- Pflege ----
 
-    async def uebernimm_image(self):
+    async def uebernimm_image(self) -> None:
         """Wurde das Image mit neuem Code gebaut, kommt dieser als eigene Version dazu. Skripte bleiben."""
         abdruck = fingerabdruck(IMAGE)
         if aktiv().get("image") == abdruck:
@@ -469,15 +475,15 @@ class Zentrale:
                 return
             await self._aktiviere(sha)
 
-    async def raeume_auf(self):
+    async def raeume_auf(self) -> None:
         stand = aktiv()
-        behalten = {stand["aktiv"], stand.get("vorher"), WURZEL.name, self.motor.ordner.name}
+        behalten = {stand["aktiv"], stand.get("vorher"), WURZEL.name, *([self.motor.ordner.name] if self.motor.ordner else [])}
         alte = sorted((o for o in VERSIONEN.iterdir() if o.name not in behalten), key=lambda o: o.stat().st_mtime)
         for ordner in alte[:-5]:
             shutil.rmtree(ordner, ignore_errors=True)
         await self.repo.git("gc", "-q", "--auto")
 
-    def image_veraltet(self):
+    def image_veraltet(self) -> list[str]:
         """Diese Dateien liegen fest im Image. Unterscheiden sie sich, muss es neu gebaut werden."""
         ordner = VERSIONEN / aktiv()["aktiv"]
         return [n for n in ("start.py", "Dockerfile")
@@ -485,7 +491,7 @@ class Zentrale:
                 and (IMAGE / n).read_bytes() != (ordner / n).read_bytes()]
 
 
-def fingerabdruck(ordner):
+def fingerabdruck(ordner: Path) -> str:
     summe = hashlib.sha256()
     for wurzel, unter, dateien in os.walk(ordner):
         oben = Path(wurzel) == Path(ordner)
@@ -499,7 +505,7 @@ def fingerabdruck(ordner):
     return summe.hexdigest()
 
 
-def git_klartext(text, schreiben=False):
+def git_klartext(text: str, schreiben: bool = False) -> str:
     klein = text.lower()
     if "authentication failed" in klein or "invalid username or" in klein or "could not read" in klein:
         return "Der Zugangsschlüssel wird nicht akzeptiert"

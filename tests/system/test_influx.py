@@ -3,9 +3,13 @@ import http.server
 import json
 import threading
 import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
 
 import pytest
 
+from conftest import Broker
 from haus import influx
 from haus.regel import Regel
 
@@ -13,12 +17,14 @@ from haus.regel import Regel
 class Attrappe:
     """Antwortet wie /api/v2/write von InfluxDB 2."""
 
-    def __init__(self):
-        self.zeilen, self.status, self.anfragen = [], None, []
+    def __init__(self) -> None:
+        self.zeilen: list[str] = []
+        self.status: tuple[int, str] | None = None
+        self.anfragen: list[tuple[str, str]] = []
         aussen = self
 
         class Antwort(http.server.BaseHTTPRequestHandler):
-            def do_POST(self):
+            def do_POST(self) -> None:
                 text = self.rfile.read(int(self.headers["Content-Length"])).decode()
                 aussen.anfragen.append((self.path, self.headers["Authorization"]))
                 code, meldung = aussen.status or ((204, "") if text else (400, "writing requires points"))
@@ -32,7 +38,7 @@ class Attrappe:
                 self.end_headers()
                 self.wfile.write(koerper)
 
-            def log_message(self, *_):
+            def log_message(self, *_: str) -> None:
                 pass
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Antwort)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -41,28 +47,28 @@ class Attrappe:
 
 
 @pytest.fixture
-def datenbank():
+def datenbank() -> Iterator["Attrappe"]:
     a = Attrappe()
     yield a
     a.server.shutdown()
     a.server.server_close()
 
 
-def warte_bis(bedingung, sekunden=8):
+def warte_bis(bedingung: Callable[..., Any], sekunden: int = 8) -> None:
     ende = time.monotonic() + sekunden
     while not bedingung():
         assert time.monotonic() < ende, "Zeit abgelaufen"
         time.sleep(0.02)
 
 
-def test_zeile():
+def test_zeile() -> None:
     assert influx.zeile("Smart Dosen", {"geraet": "küche, links=1", "leer": ""},
                         {"a": 230, "b": 1.5, "c": True, "d": 'x"y', "e": None}, 1700000000000) == \
         'Smart\\ Dosen,geraet=küche\\,\\ links\\=1 a=230.0,b=1.5,c=true,d="x\\"y" 1700000000000'
     assert influx.zeile("m", {}, {"a": None, "b": float("nan")}, 1) is None
 
 
-def test_zahlen_und_tags():
+def test_zahlen_und_tags() -> None:
     assert influx.zahlen({"id": 0, "a": {"b": 1.5}, "l": [3, "x"], "an": True, "t": "5", "n": None}) == \
         {"id": 0.0, "a_b": 1.5, "l_0": 3.0}
     assert influx.zahlen("12.5") == {"value": 12.5} == influx.zahlen(12.5)
@@ -70,7 +76,7 @@ def test_zahlen_und_tags():
     assert influx.topic_tags("/a/bad/temp", "/_/raum/name") == {"raum": "bad", "name": "temp"}
 
 
-def test_pruefung_schreibt_nichts(datenbank):
+def test_pruefung_schreibt_nichts(datenbank: Attrappe) -> None:
     assert influx.teste(datenbank.ziel) is None
     assert datenbank.zeilen == []
     assert datenbank.anfragen == [("/api/v2/write?org=Zuhause&bucket=Roh+daten&precision=ms", "Token geheim")]
@@ -78,17 +84,17 @@ def test_pruefung_schreibt_nichts(datenbank):
 
 @pytest.mark.parametrize("status,text", [((401, "unauthorized access"), "Schlüssel"), ((404, 'bucket "x" not found'), "Bucket"),
                                          ((302, ""), "302"), ((500, "kaputt"), "500")])
-def test_pruefung_erklaert_fehler(datenbank, status, text):
+def test_pruefung_erklaert_fehler(datenbank: Attrappe, status: tuple[int, str], text: str) -> None:
     datenbank.status = status
     assert text in influx.teste(datenbank.ziel)
     assert len(datenbank.anfragen) == 1       # folgt keiner Umleitung
 
 
-def test_nicht_erreichbar():
+def test_nicht_erreichbar() -> None:
     assert "nicht erreichbar" in influx.teste({"url": "http://127.0.0.1:9", "org": "a", "bucket": "b", "token": "c"})
 
 
-def test_ausfall_verliert_nichts(datenbank, monkeypatch, tmp_path):
+def test_ausfall_verliert_nichts(datenbank: Attrappe, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(influx, "PAUSEN", [0.05])
     s = influx.Schreiber(datenbank.ziel, tmp_path)
     datenbank.status = (503, "")
@@ -110,7 +116,7 @@ def test_ausfall_verliert_nichts(datenbank, monkeypatch, tmp_path):
     warte_bis(lambda: datenbank.zeilen[-1] == "m a=5.0 5")
 
 
-def test_puffer_uebersteht_neustart(datenbank, monkeypatch, tmp_path):
+def test_puffer_uebersteht_neustart(datenbank: Attrappe, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(influx, "PAUSEN", [60])
     datenbank.status = (503, "")
     alt = influx.Schreiber(datenbank.ziel, tmp_path)
@@ -124,7 +130,7 @@ def test_puffer_uebersteht_neustart(datenbank, monkeypatch, tmp_path):
     assert datenbank.zeilen == ["m a=1.0 1", "m a=2.0 2"]
 
 
-def test_abbruch_rettet_was_im_speicher_ist(datenbank, monkeypatch, tmp_path):
+def test_abbruch_rettet_was_im_speicher_ist(datenbank: Attrappe, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Vor dem Beenden eines hängenden HABApp, siehe haus/start.py"""
     monkeypatch.setattr(influx.Schreiber, "_laufe", lambda self: None)
     s = influx.Schreiber(datenbank.ziel, tmp_path)
@@ -135,7 +141,7 @@ def test_abbruch_rettet_was_im_speicher_ist(datenbank, monkeypatch, tmp_path):
     assert [d.read_text("utf-8") for d in tmp_path.rglob("*.lp")] == ["a v=0.0 0\na v=1.0 1\n"]
 
 
-def test_voller_puffer_verliert_das_aelteste(datenbank, monkeypatch, tmp_path):
+def test_voller_puffer_verliert_das_aelteste(datenbank: Attrappe, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(influx, "PAUSEN", [60])
     monkeypatch.setattr(influx, "HOECHSTENS", 25)
     s = influx.Schreiber(datenbank.ziel, tmp_path)
@@ -145,7 +151,7 @@ def test_voller_puffer_verliert_das_aelteste(datenbank, monkeypatch, tmp_path):
     assert [d.read_text() for d in s._dateien()] == ["m a=2.0 2\n", "m a=3.0 3\n"] and s.ausgelagert == 2
 
 
-def test_mehrere_buckets(datenbank, monkeypatch, tmp_path):
+def test_mehrere_buckets(datenbank: Attrappe, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     for k, v in datenbank.ziel.items():
         monkeypatch.setenv("INFLUX_" + k.upper(), v)
     monkeypatch.setenv("INFLUX_PUFFER", str(tmp_path))
@@ -157,7 +163,7 @@ def test_mehrere_buckets(datenbank, monkeypatch, tmp_path):
     assert any(" a=1i " in z for z in datenbank.zeilen) and any(" b=1.0 " in z for z in datenbank.zeilen)
 
 
-def test_nur_zuhoeren_schreibt_nicht(datenbank, monkeypatch):
+def test_nur_zuhoeren_schreibt_nicht(datenbank: Attrappe, monkeypatch: pytest.MonkeyPatch) -> None:
     for k, v in datenbank.ziel.items():
         monkeypatch.setenv("INFLUX_" + k.upper(), v)
     monkeypatch.setenv("NUR_LESEN", "true")
@@ -166,11 +172,11 @@ def test_nur_zuhoeren_schreibt_nicht(datenbank, monkeypatch):
     assert influx._schreiber == {}
 
 
-async def test_bei_allen(broker):
+async def test_bei_allen(broker: Broker) -> None:
     gesehen = []
 
     class R(Regel):
-        def start(self):
+        def start(self) -> None:
             self.bei_allen("tele/+/SENSOR", lambda t, w: gesehen.append((t, w)))
             self.bei_allen("zigbee/#", lambda t, w: gesehen.append((t, w)))
     R()
@@ -183,14 +189,14 @@ async def test_bei_allen(broker):
     alle = []
 
     class G(Regel):
-        def start(self):
+        def start(self) -> None:
             self.bei_allen("tele/+/SENSOR", lambda t, w: alle.append((t, w)), gespeichert=True)
     G()
     await broker.empfange("tele/neu/SENSOR", "6", gespeichert=True)
     assert alle == [("tele/alt/SENSOR", 5), ("tele/neu/SENSOR", 6)]
 
 
-def test_zweites_ziel_ist_unabhaengig(datenbank, monkeypatch, tmp_path):
+def test_zweites_ziel_ist_unabhaengig(datenbank: Attrappe, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     zweite, gemeldet = Attrappe(), []
     for k, v in datenbank.ziel.items():
         monkeypatch.setenv("INFLUX_" + k.upper(), v)

@@ -11,8 +11,10 @@ import os
 import re
 import sys
 import tokenize
+from collections.abc import Iterable, Mapping
 from functools import cache
 from pathlib import Path
+from typing import Any
 
 import jedi
 from pyflakes import checker
@@ -25,37 +27,38 @@ VERSTECKT = {"oh", "openhab", "async_oh", "async_openhab", "async_mqtt", "mqtt",
 FUNKTIONEN = {"funktion", "bei_erfolg", "bei_fehler"}       # Parameter, die eine Funktion erwarten
 WERTE = {"bei": 1, "bei_aenderung": 1, "wenn": 1, "bei_allen": 2, "nacheinander": 0, "timer": 0, "alle": 0, "taeglich": 0,
          "erkenne": 2, "bei_sonnenaufgang": 0, "bei_sonnenuntergang": 0, "befehl": 0}       # so viele Werte bekommt die Funktion
+Funktionen = Mapping[str, ast.FunctionDef | ast.AsyncFunctionDef]
 LESEND = {"bei", "bei_aenderung", "wenn", "gilt", "merke", "seit"}
 
 
 class Text:
     """Rechnet zwischen Stellen im Browser (UTF-16), Zeile und Spalte (Zeichen) und den Spalten von ast (UTF-8) um."""
 
-    def __init__(self, text):
+    def __init__(self, text: str) -> None:
         self.text, self.zeilen = text, text.split("\n")
         self.anfang = [0]
         for z in self.zeilen:
             self.anfang.append(self.anfang[-1] + _utf16(z) + 1)
 
-    def ort(self, stelle):
+    def ort(self, stelle: int) -> tuple[int, int]:
         """(Zeile ab 1, Spalte in Zeichen)"""
         nr = next((i for i in range(len(self.zeilen)) if stelle < self.anfang[i + 1]), len(self.zeilen) - 1)
         rest = self.zeilen[nr].encode("utf-16-le")[:max(0, stelle - self.anfang[nr]) * 2]
         return nr + 1, len(rest.decode("utf-16-le", "ignore"))
 
-    def stelle(self, zeile, spalte):
+    def stelle(self, zeile: int, spalte: int) -> int:
         nr = min(max(zeile, 1), len(self.zeilen)) - 1
         return self.anfang[nr] + _utf16(self.zeilen[nr][:max(0, spalte)])
 
-    def aus_bytes(self, zeile, spalte):
-        nr = min(max(zeile, 1), len(self.zeilen)) - 1
+    def aus_bytes(self, zeile: int | None, spalte: int | None) -> int:
+        nr = min(max(zeile or 1, 1), len(self.zeilen)) - 1
         return self.anfang[nr] + _utf16(self.zeilen[nr].encode()[:spalte].decode("utf-8", "ignore"))
 
-    def bereich(self, knoten):
+    def bereich(self, knoten: ast.expr | ast.keyword) -> dict[str, int]:
         return {"von": self.aus_bytes(knoten.lineno, knoten.col_offset),
                 "bis": self.aus_bytes(knoten.end_lineno, knoten.end_col_offset)}
 
-    def wort(self, zeile, spalte):
+    def wort(self, zeile: int, spalte: int) -> dict[str, int]:
         """Das Wort ab dieser Stelle, sonst der Rest der Zeile"""
         inhalt = self.zeilen[min(max(zeile, 1), len(self.zeilen)) - 1]
         fund = re.compile(r"\w+|\S.*").search(inhalt, max(0, spalte))
@@ -63,7 +66,7 @@ class Text:
         return {"von": self.stelle(zeile, von), "bis": self.stelle(zeile, bis)}
 
 
-def _utf16(text):
+def _utf16(text: str) -> int:
     return len(text.encode("utf-16-le")) // 2
 
 
@@ -72,7 +75,7 @@ def _utf16(text):
 class Befehl:
     """parameter: für die Liste der Vorschläge, mit_typen: dieselben mit Typ, signatur: alles in einer Zeile"""
 
-    def __init__(self, knoten, vergleiche):
+    def __init__(self, knoten: ast.FunctionDef, vergleiche: dict[str, str]) -> None:
         a = knoten.args
         self.name, self.doku = knoten.name, ast.get_docstring(knoten) or ""
         self.stellen = [p.arg for p in a.posonlyargs + a.args][1:]          # ohne self
@@ -96,10 +99,11 @@ class Befehl:
 
 
 @cache
-def befehle():
+def befehle() -> dict[str, Befehl]:
     baum = ast.parse(REGEL.read_text("utf-8"))
     klassen = {k.name: k for k in baum.body if isinstance(k, ast.ClassDef)}
-    vergleiche = {k.target.id: ast.unparse(k.annotation) for k in klassen["Vergleich"].body if isinstance(k, ast.AnnAssign)}
+    vergleiche = {k.target.id: ast.unparse(k.annotation) for k in klassen["Vergleich"].body
+                  if isinstance(k, ast.AnnAssign) and isinstance(k.target, ast.Name)}
     return {k.name: Befehl(k, vergleiche) for k in klassen["Regel"].body
             if isinstance(k, ast.FunctionDef) and not k.name.startswith("_")}
 
@@ -107,26 +111,26 @@ def befehle():
 # ---- Jedi ----
 
 @cache
-def _projekt():
+def _projekt() -> jedi.Project:
     return jedi.Project(WURZEL, sys_path=[p for p in sys.path if p], smart_sys_path=False)
 
 
-def _lies(text, pfad):
+def _lies(text: str, pfad: str) -> jedi.Script:
     return jedi.Script(text, path=WURZEL / pfad, project=_projekt(), environment=jedi.InterpreterEnvironment())
 
 
 @cache
-def _von_regel():
+def _von_regel() -> set[str]:
     """Alles, was ein Skript mit self. erreicht, auch das von HABApp Geerbte"""
     text = "from haus.regel import Regel\nRegel()."
     return {n.name for n in _lies(text, "skripte/regeln/leer.py").complete(2, 8)}
 
 
-def _ist_befehl(n):
+def _ist_befehl(n: Any) -> bool:
     return n.module_name == "haus.regel" and n.name in befehle()
 
 
-def vervollstaendige(text, pfad, stelle):
+def vervollstaendige(text: str, pfad: str, stelle: int) -> dict[str, Any]:
     """Alle Namen, die ab stelle möglich sind. Ein dort begonnenes Wort zählt nicht mit, der Browser filtert selbst."""
     zeile, spalte = Text(text).ort(stelle)
     zeilen = text.split("\n")
@@ -153,7 +157,7 @@ def vervollstaendige(text, pfad, stelle):
     return {"namen": liste}
 
 
-def beschreibe(text, pfad, stelle, name):
+def beschreibe(text: str, pfad: str, stelle: int, name: str) -> dict[str, str]:
     """Beschreibung zu einem Vorschlag, erst wenn er ausgewählt ist: Alle auf einmal wären zu langsam."""
     zeile, spalte = Text(text).ort(stelle)
     for n in _lies(text, pfad).complete(zeile, spalte):
@@ -162,13 +166,13 @@ def beschreibe(text, pfad, stelle, name):
     return {"doku": ""}
 
 
-def signatur(text, pfad, stelle):
+def signatur(text: str, pfad: str, stelle: int) -> dict[str, Any]:
     for s in _lies(text, pfad).get_signatures(*Text(text).ort(stelle)):
         if _ist_befehl(s):
             b = befehle()[s.name]
             parameter, doku = b.mit_typen, b.doku
             jetzt = s.params[s.index].name if s.index is not None and s.index < len(s.params) else None
-            nr = next((i for i, p in enumerate(parameter) if re.match(r"\w*", p.lstrip("*"))[0] == jetzt), None)
+            nr = next((i for i, p in enumerate(parameter) if jetzt and re.match(rf"\**{re.escape(jetzt)}\b", p)), None)
         else:
             parameter, doku, nr = [p.to_string() for p in s.params], s.docstring(raw=True), s.index
         absatz = doku.strip().split("\n\n")[0]
@@ -176,7 +180,7 @@ def signatur(text, pfad, stelle):
     return {}
 
 
-def doku(text, pfad, stelle):
+def doku(text: str, pfad: str, stelle: int) -> dict[str, str]:
     s, ort = _lies(text, pfad), Text(text).ort(stelle)
     for n in s.help(*ort) or s.infer(*ort):
         if n.type == "keyword":
@@ -224,7 +228,7 @@ HINWEISE = {      # Meldungen von Pyflakes: (Stufe, Text)
 }
 
 
-def _syntaxfehler(f, t):
+def _syntaxfehler(f: SyntaxError, t: Text) -> dict[str, Any]:
     text = f"Python meldet: {f.msg}"
     for muster, deutsch in SYNTAX:
         if fund := re.fullmatch(muster, f.msg):
@@ -233,24 +237,27 @@ def _syntaxfehler(f, t):
     return {**t.wort(f.lineno or 1, (f.offset or 1) - 1), "stufe": "error", "text": text}
 
 
-def _aehnlich(name, moegliche):
+def _aehnlich(name: str, moegliche: Iterable[str]) -> str:
     fund = difflib.get_close_matches(name, [m for m in moegliche if not m.startswith("_")], 1, 0.7)
     return f". Meinst du {fund[0]}?" if fund else ""
 
 
-def _selbst(knoten):
+def _selbst(knoten: ast.AST) -> str | None:
     """Name hinter self., sonst None"""
     if isinstance(knoten, ast.Attribute) and isinstance(knoten.value, ast.Name) and knoten.value.id == "self":
         return knoten.attr
+    return None
 
 
 class Pruefer:
     """Fehler, die nur in RUSH welche sind"""
 
-    def __init__(self, baum, t):
-        self.baum, self.t, self.funde, self.topics = baum, t, [], []
-        self.texte = {}      # {NAME: Knoten mit dem Text}, nur wenn der Name genau einmal gesetzt wird
-        doppelt = set()
+    def __init__(self, baum: ast.Module, t: Text) -> None:
+        self.baum, self.t = baum, t
+        self.funde: list[dict[str, Any]] = []
+        self.topics: list[dict[str, Any]] = []
+        self.texte: dict[str, ast.Constant] = {}      # {NAME: Knoten mit dem Text}, nur wenn der Name genau einmal gesetzt wird
+        doppelt: set[str] = set()
         for k in baum.body:
             if isinstance(k, ast.Assign | ast.AnnAssign) and isinstance(
                     ziel := k.targets[0] if isinstance(k, ast.Assign) else k.target, ast.Name):
@@ -262,10 +269,10 @@ class Pruefer:
         for name in doppelt:
             del self.texte[name]
 
-    def melde(self, knoten, stufe, text):
+    def melde(self, knoten: ast.expr | ast.keyword, stufe: str, text: str) -> None:
         self.funde.append({**self.t.bereich(knoten), "stufe": stufe, "text": text})
 
-    def pruefe(self):
+    def pruefe(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         klassen = {k.name: k for k in self.baum.body if isinstance(k, ast.ClassDef)}
         regeln = [k for k in klassen.values() if any(getattr(b, "id", getattr(b, "attr", "")) == "Regel" for b in k.bases)]
         gerufen = {getattr(k.func, "id", "") for k in ast.walk(self.baum) if isinstance(k, ast.Call)}
@@ -278,45 +285,46 @@ class Pruefer:
                                    "text": f"Das Skript läuft so nicht. Am Ende der Datei fehlt die Zeile {k.name}()"})
             if len(k.bases) == 1:
                 self._klasse(k)
-        for k in ast.walk(self.baum):
-            if isinstance(k, ast.Call) and ast.unparse(k.func) == "time.sleep":
-                self.melde(k, "warning", "sleep hält alle Skripte an. Für Pausen gibt es self.nacheinander und self.timer")
+        for aufruf in ast.walk(self.baum):
+            if isinstance(aufruf, ast.Call) and ast.unparse(aufruf.func) == "time.sleep":
+                self.melde(aufruf, "warning", "sleep hält alle Skripte an. Für Pausen gibt es self.nacheinander und self.timer")
         gesendet = {x["topic"] for x in self.topics if x["art"] == "sendet"}
         return self.funde, [x for x in self.topics if x["art"] == "liest" and x["topic"] not in gesendet or
                             x["art"] == "sendet" and re.fullmatch(r"haus/.+/set", x["topic"])]
 
-    def _klasse(self, klasse):
+    def _klasse(self, klasse: ast.ClassDef) -> None:
         eigene = {k.name: k for k in klasse.body if isinstance(k, ast.FunctionDef | ast.AsyncFunctionDef)}
         bekannt = _von_regel() | set(eigene) | {k.name for k in klasse.body if isinstance(k, ast.ClassDef)}
         for k in ast.walk(klasse):
-            if (name := _selbst(k)) and not isinstance(k.ctx, ast.Load):
+            if isinstance(k, ast.Attribute) and (name := _selbst(k)) and not isinstance(k.ctx, ast.Load):
                 bekannt.add(name)
             elif isinstance(k, ast.Name) and isinstance(k.ctx, ast.Store):
                 bekannt.add(k.id)
         dynamisch = any(isinstance(k, ast.Name) and k.id == "setattr" for k in ast.walk(klasse)) or "__getattr__" in eigene
         for k in ast.walk(klasse):
-            if (name := _selbst(k)) and name not in bekannt and not dynamisch:
+            if isinstance(k, ast.Attribute) and (name := _selbst(k)) and name not in bekannt and not dynamisch:
                 ende = self.t.bereich(k)["bis"]
                 self.funde.append({"von": ende - _utf16(name), "bis": ende, "stufe": "error",
                                    "text": f"self.{name} gibt es nicht{_aehnlich(name, bekannt - VERSTECKT)}"})
             if isinstance(k, ast.Call):
                 self._aufruf(k, eigene)
 
-    def _aufruf(self, k, eigene):
+    def _aufruf(self, k: ast.Call, eigene: Funktionen) -> None:
         if ast.unparse(k.func) == "self.mqtt.publish":
             return self.melde(k.func, "warning", "Bitte self.sende benutzen, sonst fehlt die Nachricht im Ablauf")
         name = _selbst(k.func)
         if name == "listen_event":
             return self.melde(k.func, "warning", "Bitte self.bei oder self.wenn benutzen, sonst fehlt der Aufruf im Ablauf")
-        if name not in befehle() or name in eigene:
+        if name is None or name not in befehle() or name in eigene:
             return None
         b = befehle()[name]
         if any(isinstance(a, ast.Starred) for a in k.args) or any(a.arg is None for a in k.keywords):
             return None
-        werte = dict(zip(b.stellen, k.args, strict=False))
+        werte: dict[str, ast.expr] = dict(zip(b.stellen, k.args, strict=False))
         if len(k.args) > len(b.stellen) and not b.beliebig:
             self.melde(k.args[len(b.stellen)], "error", f"{name} nimmt höchstens {len(b.stellen)} Werte ohne Namen")
         for a in k.keywords:
+            assert a.arg        # **werte ist oben schon ausgeschlossen
             if a.arg not in b.namen:
                 self.melde(a, "error", f"{name} kennt {a.arg} nicht{_aehnlich(a.arg, b.namen)}")
             elif a.arg in werte:
@@ -329,11 +337,11 @@ class Pruefer:
             self._funktion(name, f, eigene)
         self._topics(name, werte)
 
-    def _funktion(self, name, f, eigene):
-        if isinstance(f, ast.Call) and (gerufen := _selbst(f.func)) in eigene and not any(
+    def _funktion(self, name: str, f: ast.expr, eigene: Funktionen) -> None:
+        if isinstance(f, ast.Call) and (gerufen := _selbst(f.func) or "") in eigene and not any(
                 isinstance(r, ast.Return) and r.value for r in ast.walk(eigene[gerufen])):
             return self.melde(f, "error", f"self.{gerufen} ohne Klammern angeben, sonst läuft es sofort")
-        ziel = f if isinstance(f, ast.Lambda) else eigene.get(_selbst(f))
+        ziel = f if isinstance(f, ast.Lambda) else eigene.get(_selbst(f) or "")
         if ziel is None or name not in WERTE or getattr(ziel, "decorator_list", None):
             return None
         a, soll = ziel.args, WERTE[name]
@@ -343,7 +351,7 @@ class Pruefer:
         bekommt = ["keinen Wert", "genau einen Wert", "zwei Werte: topic und wert"][soll]
         return self.melde(f, "error", f"Diese Funktion bekommt von {name} {bekommt}, nimmt aber {anzahl or 'keinen'}")
 
-    def _topics(self, name, werte):
+    def _topics(self, name: str, werte: dict[str, ast.expr]) -> None:
         for p in ("topic", "bestaetigung"):
             w = werte.get(p)
             quelle = self.texte.get(w.id) if isinstance(w, ast.Name) else w
@@ -368,17 +376,19 @@ LEER = {"list", "dict", "set", "deque"}      # so angelegt ist nicht zu sehen, w
 class Typen:
     """Findet Funktionen und Werte ohne Typ und ergänzt, was sich sicher sagen lässt"""
 
-    def __init__(self, baum, t):
-        self.baum, self.t, self.funde, self.aendern = baum, t, [], []
+    def __init__(self, baum: ast.Module, t: Text) -> None:
+        self.baum, self.t = baum, t
+        self.funde: list[dict[str, Any]] = []
+        self.aendern: list[dict[str, Any]] = []
         self.funktionen = [k for k in ast.walk(baum) if isinstance(k, ast.FunctionDef | ast.AsyncFunctionDef)]
-        self.werte = {}      # {Funktion: Typen, die sie von den Befehlen bekommt}
+        self.werte: dict[str, list[str]] = {}      # {Funktion: Typen, die sie von den Befehlen bekommt}
         for k in ast.walk(baum):
-            if isinstance(k, ast.Call) and (anzahl := WERTE.get(_selbst(k.func))):
+            if isinstance(k, ast.Call) and (anzahl := WERTE.get(_selbst(k.func) or "")):
                 for f in [*k.args, *[a.value for a in k.keywords]]:
-                    if _selbst(f):
-                        self.werte[_selbst(f)] = ["str", "Wert"][-anzahl:]
+                    if name := _selbst(f):
+                        self.werte[name] = ["str", "Wert"][-anzahl:]
 
-    def finde(self):
+    def finde(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         for f in self.funktionen:
             self._funktion(f)
         self._leere_werte()
@@ -386,7 +396,7 @@ class Typen:
             self.aendern = [a for a in self.aendern if "Wert" not in a["text"]]
         return self.funde, self.aendern
 
-    def _funktion(self, f):
+    def _funktion(self, f: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         a = f.args
         alle = a.posonlyargs + a.args
         methode = bool(alle) and alle[0].arg in ("self", "cls")
@@ -416,15 +426,16 @@ class Typen:
                                "text": f"Hier fehlen Typen: {', '.join(fehlt)}"})
 
     @staticmethod
-    def _geraten(name, vorgabe):
+    def _geraten(name: str, vorgabe: ast.expr | None) -> str | None:
         if isinstance(vorgabe, ast.Constant) and type(vorgabe.value) in (bool, int, float, str):
             return type(vorgabe.value).__name__
         return {"wert": "Wert", "topic": "str"}.get(name.strip("_")) if vorgabe is None or name.strip("_") == "wert" else None
 
     @staticmethod
-    def _ergebnis(f):
+    def _ergebnis(f: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
         """None, wenn die Funktion nichts zurückgibt, bool, str bei festen Werten, sonst unbekannt"""
-        offen, werte = list(f.body), []
+        offen: list[ast.AST] = [*f.body]
+        werte: list[ast.expr] = []
         while offen:
             k = offen.pop()
             if isinstance(k, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda | ast.ClassDef):
@@ -440,7 +451,7 @@ class Typen:
         typen = {type(w.value).__name__ if isinstance(w, ast.Constant) else "" for w in werte}
         return typen.pop() if len(typen) == 1 and typen <= {"bool", "str"} and isinstance(f.body[-1], ast.Return) else None
 
-    def _kopfende(self, f):
+    def _kopfende(self, f: ast.FunctionDef | ast.AsyncFunctionDef) -> int | None:
         """Die Stelle hinter der schließenden Klammer"""
         beginn = self.t.stelle(f.lineno, 0)
         kopf = self.t.text.encode("utf-16-le")[beginn * 2:self.t.aus_bytes(f.body[0].lineno, f.body[0].col_offset) * 2]
@@ -459,9 +470,10 @@ class Typen:
             pass
         return None
 
-    def _leere_werte(self):
+    def _leere_werte(self) -> None:
         """self.x = None, [] oder {} sagt nicht, was später darin steht. Eine Angabe im ganzen Skript genügt."""
-        benannt, leer = set(), {}
+        benannt: set[str] = set()
+        leer: dict[str, tuple[ast.expr, ast.expr]] = {}
         for k in ast.walk(self.baum):
             if isinstance(k, ast.AnnAssign):
                 benannt.add(ast.unparse(k.target))
@@ -479,7 +491,7 @@ class Typen:
             self.funde.append({**self.t.bereich(ziel), "stufe": "warning",
                                "text": f"Was in {name} stehen wird, ist nicht zu sehen. Bitte angeben, zum Beispiel {name}: {beispiel}"})
 
-    def _importiere(self, name):
+    def _importiere(self, name: str) -> bool:
         for k in self.baum.body:
             if isinstance(k, ast.ImportFrom) and k.module == "haus.regel":
                 namen = [a.name for a in k.names]
@@ -492,7 +504,7 @@ class Typen:
         return False
 
 
-def pruefe(text, pfad):
+def pruefe(text: str, pfad: str) -> dict[str, Any]:
     """funde: [{von, bis, stufe, text}], topics: [{von, bis, topic, art}], ob es sie gibt, weiß nur der Beobachter
 
     typen: [{von, bis, text}], Änderungen, die alle Typen ergänzen, die sich sicher sagen lassen"""
@@ -501,7 +513,9 @@ def pruefe(text, pfad):
         baum = ast.parse(text)
     except SyntaxError as fehler:
         return {"funde": [_syntaxfehler(fehler, t)], "topics": [], "typen": []}
-    funde, topics, typen = [], [], []
+    funde: list[dict[str, Any]] = []
+    topics: list[dict[str, Any]] = []
+    typen: list[dict[str, Any]] = []
     if "/regeln/" in pfad:
         funde, topics = Pruefer(baum, t).pruefe()
         if not text.rstrip().rpartition("\n")[2].startswith("# Baukasten: "):       # diese Skripte schreibt RUSH selbst
@@ -519,7 +533,7 @@ def pruefe(text, pfad):
 ARTEN = {f.__name__: f for f in (vervollstaendige, beschreibe, signatur, doku, pruefe)}
 
 
-def main():
+def main() -> None:
     jedi.settings.cache_directory = os.environ["CODEHILFE_CACHE"]
     antworten, sys.stdout = sys.stdout, sys.stderr       # nichts darf zwischen die Antworten geraten
     for zeile in sys.stdin:

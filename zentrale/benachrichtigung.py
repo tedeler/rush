@@ -9,9 +9,12 @@ import re
 import time
 import zoneinfo
 from collections import deque
+from collections.abc import Awaitable, Callable, Mapping
+from pathlib import Path
+from typing import Any
 
-from zentrale.ablage import lies_json, schreibe_json
-from zentrale.kanaele import KANAELE, stelle_zu
+from zentrale.ablage import Einstellbar, Melder, Uhr, lies_json, schreibe_json
+from zentrale.kanaele import KANAELE, Kanal, stelle_zu
 
 TAKT = 5
 SAMMELN, SAMMELN_VIEL = 10, 600          # ein Fehler zieht oft weitere nach sich, die kommen in eine Nachricht
@@ -24,7 +27,7 @@ JE_NACHRICHT, IM_BERICHT = 20, 50
 EIGENE = ("benachrichtigung", "verbindung")        # der Versand meldet sich nie selbst, Tests sieht man in der Oberfläche
 
 
-def dauer(sekunden):
+def dauer(sekunden: float) -> str:
     for teiler, eins, viele in ((86400, "Tag", "Tagen"), (3600, "Stunde", "Stunden"), (60, "Minute", "Minuten")):
         if sekunden >= teiler:
             n = int(sekunden // teiler)
@@ -32,24 +35,24 @@ def dauer(sekunden):
     return "weniger als einer Minute"
 
 
-def zeitzone():
+def zeitzone() -> zoneinfo.ZoneInfo | None:
     try:
         return zoneinfo.ZoneInfo(os.environ.get("TZ") or "Europe/Berlin")
     except (zoneinfo.ZoneInfoNotFoundError, ValueError):
         return None                      # dann gilt die des Containers
 
 
-def ortszeit(zeit):
+def ortszeit(zeit: float) -> datetime.datetime:
     return datetime.datetime.fromtimestamp(zeit, zeitzone())
 
 
-def mit_praefix(praefix, betreff):
+def mit_praefix(praefix: str, betreff: str) -> str:
     return f"{praefix} {' '.join(betreff.split())[:150]}".strip()
 
 
-def bloecke(eintraege):
+def bloecke(eintraege: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Ein Traceback kommt Zeile für Zeile ins Protokoll. Hier wird daraus wieder ein Fehler."""
-    fertig = []
+    fertig: list[dict[str, Any]] = []
     for e in eintraege:
         letzter = fertig[-1] if fertig else None
         # Zeilen eines Eintrags haben dieselbe Zeit. HABApp macht aus einem Fehler aber auch mehrere Einträge.
@@ -63,9 +66,9 @@ def bloecke(eintraege):
     return fertig
 
 
-def kern(block):
+def kern(block: dict[str, Any]) -> str:
     """Die aussagekräftige Zeile: bei einem Traceback Skript und Fehler, sonst die erste"""
-    zeilen = [z.strip() for z in block["text"].splitlines() if z.strip()] or ["Ohne Text"]
+    zeilen: list[str] = [z.strip() for z in block["text"].splitlines() if z.strip()] or ["Ohne Text"]
     if any(z.startswith("Traceback") or re.match(r'File ".*", line \d+', z) for z in zeilen):
         for z in reversed(zeilen):
             if re.match(r"[\w.]*(Error|Exception|Interrupt)\b", z):
@@ -74,17 +77,17 @@ def kern(block):
     return zeilen[0]
 
 
-def kuerze(text):
+def kuerze(text: str) -> str:
     """HABApp schreibt vor den Traceback noch den Wert jeder Variablen. In der Nachricht stört das."""
     return text[max(text.rfind("Traceback (most recent"), 0):][-3000:]
 
 
-def kennung(block):
+def kennung(block: dict[str, Any]) -> str:
     """Gleicher Fehler, auch wenn darin andere Zahlen stehen"""
     return f"{block['quelle']}|" + re.sub(r"0x[0-9a-f]+|\d+", "#", kern(block))[:200]
 
 
-def als_liste(tagebuch):
+def als_liste(tagebuch: list[dict[str, Any]]) -> str:
     zeilen = []
     for t in sorted(tagebuch, key=lambda t: -t["letzte"])[:IM_BERICHT]:
         wann = f"{ortszeit(t['letzte']):%H:%M}"
@@ -94,7 +97,7 @@ def als_liste(tagebuch):
     return "\n".join(zeilen)
 
 
-def verfasse_fehler(neu, behoben, adresse):
+def verfasse_fehler(neu: list[dict[str, Any]], behoben: list[dict[str, Any]], adresse: str) -> tuple[str, str]:
     """(Betreff, Text) der Sofortmeldung"""
     if len(neu) == 1:
         betreff = neu[0]["titel"]
@@ -117,13 +120,14 @@ def verfasse_fehler(neu, behoben, adresse):
     return betreff, "\n\n".join(teile) + "\n"
 
 
-def verfasse_bericht(s, punkte, tagebuch, seit, jetzt, adresse):
+def verfasse_bericht(s: dict[str, Any], punkte: dict[str, Any], tagebuch: list[dict[str, Any]],
+                     seit: float, jetzt: float, adresse: str) -> tuple[str, str]:
     """(Betreff, Text). s: stand() und punkte: lage() aus lage.py"""
     schlecht = [p for p in punkte.values() if p["zustand"] == "schlecht"]
     fehler = [t for t in tagebuch if t["stufe"] != "WARNING"]
     warnungen = [t for t in tagebuch if t["stufe"] == "WARNING"]
 
-    def zahl(n, eins, viele):
+    def zahl(n: int, eins: str, viele: str) -> str:
         return f"{n} {eins if n == 1 else viele}"
     kurz = [zahl(len(x), *w) for x, w in ((schlecht, ("Problem", "Probleme")), (fehler, ("Fehler", "Fehler")),
                                           (warnungen, ("Warnung", "Warnungen"))) if x]
@@ -161,11 +165,13 @@ def verfasse_bericht(s, punkte, tagebuch, seit, jetzt, adresse):
 
 
 class Benachrichtiger:
-    def __init__(self, datei, einstellungen, lies_stand, melde, uhr=time.time, kanaele=KANAELE):
+    def __init__(self, datei: Path, einstellungen: Einstellbar, lies_stand: Callable[[], Awaitable[tuple[dict[str, Any], dict[str, Any]]]],
+                 melde: Melder, uhr: Uhr = time.time, kanaele: Mapping[str, Kanal] = KANAELE) -> None:
         """lies_stand: gibt (stand(), lage()) aus lage.py"""
         self.datei, self.einstellungen, self.lies_stand = datei, einstellungen, lies_stand
         self._melde, self.uhr, self.kanaele = melde, uhr, kanaele
-        self.daten = {"bericht": None,           # Zeit des letzten Berichts
+        self.daten: dict[str, Any] = {
+                      "bericht": None,           # Zeit des letzten Berichts
                       "tagebuch": {},            # {Kennung: alles seit dem letzten Bericht}
                       "gemeldet": {},            # {Kennung: {"zeit", "seither"}}, wann ein Fehler sofort hinausging
                       "offen": {},               # {Problem: Titel}, gemeldet und noch nicht wieder in Ordnung
@@ -178,30 +184,34 @@ class Benachrichtiger:
             pass
         self.datei_zustellungen = datei.with_name("zustellungen.json")
         try:
-            self.zustellungen = lies_json(self.datei_zustellungen)      # {Kanal: [Ergebnis von stelle_zu]}, neueste zuerst
+            # {Kanal: [Ergebnis von stelle_zu]}, neueste zuerst
+            self.zustellungen: dict[str, list[dict[str, Any]]] = lies_json(self.datei_zustellungen)
         except ValueError:
             self.zustellungen = {}
-        self.fehler, self.zuletzt = {}, None     # {Kanal: Grund}, Zeit der letzten Nachricht
-        self._eingang, self._verschickt = deque(maxlen=5000), deque(maxlen=VIELE)
-        self._naechster, self._abstand, self._aufgabe = 0, VERSUCH, None
+        self.fehler: dict[str, str | None] = {}  # {Kanal: Grund}
+        self.zuletzt: float | None = None        # Zeit der letzten Nachricht
+        self._eingang: deque[dict[str, Any]] = deque(maxlen=5000)
+        self._verschickt: deque[float] = deque(maxlen=VIELE)
+        self._naechster, self._abstand = 0.0, VERSUCH
+        self._aufgabe: asyncio.Task[None] | None = None
         self._schloss = asyncio.Lock()
 
-    def hoere(self, eintrag):
+    def hoere(self, eintrag: dict[str, Any]) -> None:
         """Bekommt jede Zeile des Protokolls"""
         if eintrag["quelle"] not in EIGENE and (eintrag["stufe"] in ("WARNING", "ERROR", "CRITICAL") or eintrag.get("problem")):
             self._eingang.append(eintrag)
 
-    async def starte(self):
+    async def starte(self) -> None:
         self._aufgabe = asyncio.create_task(self._laufe())
 
-    async def beende(self):
+    async def beende(self) -> None:
         if self._aufgabe:
             self._aufgabe.cancel()
             await asyncio.gather(self._aufgabe, return_exceptions=True)
         if self._ordne_ein(self.uhr()):
             self._sichere()
 
-    async def _laufe(self):
+    async def _laufe(self) -> None:
         while True:
             await asyncio.sleep(TAKT)
             try:
@@ -209,14 +219,14 @@ class Benachrichtiger:
             except Exception as fehler:          # die Schleife muss weiterlaufen
                 self._melde(f"{type(fehler).__name__}: {fehler}", "ERROR")
 
-    def aktive(self):
+    def aktive(self) -> list[str]:
         return [k for k in self.kanaele if self.einstellungen[k]["an"]]
 
-    def stand(self):
+    def stand(self) -> dict[str, Any]:
         return {"kanaele": [{"kanal": k, "name": self.kanaele[k].name, "fehler": self.fehler.get(k)} for k in self.aktive()],
                 "zuletzt": self.zuletzt}
 
-    async def runde(self):
+    async def runde(self) -> None:
         async with self._schloss:
             jetzt = self.uhr()
             if self._ordne_ein(jetzt):
@@ -227,7 +237,7 @@ class Benachrichtiger:
 
     # ---- Fehler ----
 
-    def _ordne_ein(self, jetzt):
+    def _ordne_ein(self, jetzt: float) -> bool:
         """Neue Zeilen ins Tagebuch, Fehler außerdem in die nächste Nachricht"""
         # Kommt gerade noch ein Traceback an, bis zur nächsten Runde warten
         if not self._eingang or 0 <= jetzt - self._eingang[-1]["zeit"] < 1:
@@ -258,12 +268,12 @@ class Benachrichtiger:
         d["gemeldet"] = {k: g for k, g in d["gemeldet"].items() if jetzt - g["zeit"] < 7 * 86400}
         return True
 
-    def _behoben(self, problem, b):
+    def _behoben(self, problem: str, b: dict[str, Any]) -> None:
         titel = self.daten["offen"].pop(problem, None)
         if titel and self.einstellungen["benachrichtigung"]["behoben"]:
             self.daten["behoben"].append({"problem": problem, "titel": titel, "text": b["text"], "zeit": b["zeit"]})
 
-    async def _sofort(self, jetzt):
+    async def _sofort(self, jetzt: float) -> None:
         d = self.daten
         if not self.aktive():
             if d["wartend"] or d["behoben"] or d["offen"]:
@@ -289,7 +299,7 @@ class Benachrichtiger:
 
     # ---- Tagesbericht ----
 
-    def _bericht_faellig(self, jetzt):
+    def _bericht_faellig(self, jetzt: float) -> bool:
         e, letzter = self.einstellungen["benachrichtigung"], self.daten["bericht"]
         stunde, minute = map(int, e["bericht_um"].split(":"))
         faellig = ortszeit(jetzt).replace(hour=stunde, minute=minute, second=0, microsecond=0)
@@ -303,11 +313,11 @@ class Benachrichtiger:
             return False
         return jetzt >= self._naechster
 
-    def _neuer_tag(self, jetzt):
+    def _neuer_tag(self, jetzt: float) -> None:
         self.daten.update(bericht=jetzt, tagebuch={})
         self._sichere()
 
-    async def _bericht(self, jetzt):
+    async def _bericht(self, jetzt: float) -> bool:
         s, punkte = await self.lies_stand()
         betreff, text = verfasse_bericht(s, punkte, list(self.daten["tagebuch"].values()), self.daten["bericht"], jetzt,
                                          self.einstellungen["benachrichtigung"]["adresse"])
@@ -315,7 +325,7 @@ class Benachrichtiger:
             self._neuer_tag(jetzt)
         return ging
 
-    async def bericht_jetzt(self):
+    async def bericht_jetzt(self) -> bool:
         """Von Hand. Der nächste kommt trotzdem zur eingestellten Zeit und beginnt dort, wo dieser aufhört."""
         async with self._schloss:
             self._ordne_ein(self.uhr())
@@ -325,7 +335,7 @@ class Benachrichtiger:
 
     # ---- Versand ----
 
-    async def _sende(self, betreff, text, jetzt):
+    async def _sende(self, betreff: str, text: str, jetzt: float) -> bool:
         """Über alle Kanäle zugleich. Einer genügt, damit die Nachricht als zugestellt gilt."""
         betreff = mit_praefix(self.einstellungen["benachrichtigung"]["praefix"], betreff)
         ergebnisse = await asyncio.gather(*(self.stelle_zu(k, self.einstellungen[k], betreff, text) for k in self.aktive()))
@@ -336,7 +346,7 @@ class Benachrichtiger:
         self._naechster, self._abstand = jetzt + self._abstand, min(self._abstand * 2, VERSUCH_MAX)
         return False
 
-    async def stelle_zu(self, k, einstellung, betreff, text):
+    async def stelle_zu(self, k: str, einstellung: dict[str, Any], betreff: str, text: str) -> dict[str, Any]:
         """Schickt über einen Kanal, merkt sich den Ablauf und schreibt ihn ins Protokoll."""
         r, ablauf = await stelle_zu(self.kanaele[k], einstellung, betreff, text)
         self.fehler[k] = r["grund"]
@@ -347,15 +357,15 @@ class Benachrichtiger:
         self._melde(kopf + ablauf, "WARNING" if r["grund"] else "INFO")
         return r
 
-    def vergiss_fehler(self, kanal):
+    def vergiss_fehler(self, kanal: str) -> None:
         """Nach neuen Einstellungen gleich wieder versuchen"""
         self.fehler.pop(kanal, None)
         self._naechster, self._abstand = 0, VERSUCH
 
-    def _sichere(self):
+    def _sichere(self) -> None:
         self._schreibe(self.datei, self.daten)
 
-    def _schreibe(self, datei, daten):
+    def _schreibe(self, datei: Path, daten: dict[str, Any]) -> None:
         try:
             schreibe_json(datei, daten)
         except OSError as fehler:

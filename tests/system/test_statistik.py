@@ -1,8 +1,10 @@
 import json
+import time
+from pathlib import Path
+from typing import Any
 
 import pytest
 
-from zentrale import statistik
 from zentrale.statistik import Statistik, format_von
 
 
@@ -13,20 +15,20 @@ from zentrale.statistik import Statistik, format_von
     ("2026-12-26T12:00:00Z", "Zeitpunkt"), ("12:30", "Zeitpunkt"), ("192.168.1.5", "Text"),
     ("00158d0001a2", "Text"), ("Hallo", "Text"), ("1,2,3", "Text"), ("", "Leer"), (" ", "Leer"),
 ])
-def test_format(text, fmt):
+def test_format(text: str, fmt: str) -> None:
     assert format_von(text) == fmt
 
 
 @pytest.fixture
-def s(tmp_path, monkeypatch):
-    s = Statistik(tmp_path / "s.json")
+def s(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:       # Statistik mit einer Uhr zum Stellen: zeit
+    s: Any = Statistik(tmp_path / "s.json")
     s.zeit = 1000.0
-    monkeypatch.setattr(statistik.time, "time", lambda: s.zeit)
+    monkeypatch.setattr(time, "time", lambda: s.zeit)
     s.verbunden("a:1883")
     return s
 
 
-def test_zaehlt_formate_felder_und_takt(s):
+def test_zaehlt_formate_felder_und_takt(s: Any) -> None:
     for _ in range(5):
         s.zeit += 60
         s.merke("tele/bad", b'{"AM2301":{"Temperature":21.5},"Ort":"Bad","an":true}', False)
@@ -40,14 +42,14 @@ def test_zaehlt_formate_felder_und_takt(s):
     assert {b["name"] for b in a["bereiche"]} == {"tele", "x"}
 
 
-def test_gespeichertes_zaehlt_nicht_mehrfach(s):
+def test_gespeichertes_zaehlt_nicht_mehrfach(s: Any) -> None:
     for _ in range(3):
         s.merke("a", b"1", True)
     assert s.topics["a"]["anzahl"] == 0 and s.topics["a"]["formate"] == {"Zahl": 1}
     s.auswertung()
 
 
-def test_getrennte_zeit_verfaelscht_den_takt_nicht(s):
+def test_getrennte_zeit_verfaelscht_den_takt_nicht(s: Any) -> None:
     s.merke("a", b"1", False)
     s.zeit += 10
     s.merke("a", b"1", False)
@@ -57,7 +59,7 @@ def test_getrennte_zeit_verfaelscht_den_takt_nicht(s):
     assert s.topics["a"]["takt"] == 10
 
 
-def test_auffaelligkeiten(s):
+def test_auffaelligkeiten(s: Any) -> None:
     for topic, wert in [("a", "21,5"), ("a", "ON"), ("/b", "off"), ("Bad/t", "1"), ("bad/t", "2"), ("c d", "x")]:
         s.merke(topic, wert.encode(), False)
     funde = {f["titel"]: f["topics"] for f in s.auswertung()["auffaellig"]}
@@ -66,7 +68,7 @@ def test_auffaelligkeiten(s):
                      "Beginnt mit /": ["/b"], "Leerzeichen im Namen": ["c d"]}
 
 
-def test_beispiele_ohne_zugangsdaten(s):
+def test_beispiele_ohne_zugangsdaten(s: Any) -> None:
     s.merke("geraet", b'{"wifi":{"ssid":"Heim","password":"geheim"},"liste":[{"token":"abc"}],"t":1}', False)
     s.merke("geraet/api_key", b"abc", False)
     assert json.loads(s.topics["geraet"]["beispiel"]) == {
@@ -74,7 +76,7 @@ def test_beispiele_ohne_zugangsdaten(s):
     assert s.topics["geraet/api_key"]["beispiel"] == "***"
 
 
-def test_ueberdauert_neustart_und_beginnt_bei_anderem_broker_neu(s):
+def test_ueberdauert_neustart_und_beginnt_bei_anderem_broker_neu(s: Any) -> None:
     s.merke("a", b"1", False)
     s.sichere()
     neu = Statistik(s.datei)
@@ -87,7 +89,7 @@ def test_ueberdauert_neustart_und_beginnt_bei_anderem_broker_neu(s):
     assert Statistik(s.datei).topics == {}
 
 
-def test_text_fuer_ki(s):
+def test_text_fuer_ki(s: Any) -> None:
     for name in "abcde":
         s.merke(f"victron/N/1/{name}", b'{"value":1.5}', False)
     s.merke("geraet", b'{"password":"geheim"}', False)
@@ -102,7 +104,7 @@ def test_text_fuer_ki(s):
     assert "Zeile zwei" in text
 
 
-def test_text_bleibt_handlich(s):
+def test_text_bleibt_handlich(s: Any) -> None:
     for i in range(1600):
         s.merke(f"g{i}/wert", b"1", False)
     assert "und 100 weitere Zeilen" in s.als_text()

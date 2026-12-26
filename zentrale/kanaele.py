@@ -13,30 +13,40 @@ import ssl
 from email.message import EmailMessage
 from email.policy import SMTP
 from email.utils import formatdate, make_msgid
+from typing import Any, Protocol
 
 import aiohttp
 from yarl import URL
 
-from zentrale.verbindung import Ablauf, loese_auf
+from zentrale.verbindung import Ablauf, Schritt, loese_auf
 
 PORTS = {"starttls": 587, "tls": 465, "keine": 25}
+
+
+class Kanal(Protocol):
+    name: str
+
+    @staticmethod
+    def pruefe(d: dict[str, Any], bisher: dict[str, Any], /) -> dict[str, Any]: ...
+
+    async def sende(self, e: dict[str, Any], betreff: str, text: str, schritt: Schritt, /) -> str | None: ...
 
 
 class KanalFehler(Exception):
     """Mit verständlichem Text für die Oberfläche."""
 
 
-def _liste(wert):
+def _liste(wert: Any) -> list[str]:
     teile = wert if isinstance(wert, list) else re.split(r"[,;\n]", str(wert or ""))
     return [t for t in (str(x).strip() for x in teile) if t]
 
 
-def _antwort(code, text):
+def _antwort(code: int, text: bytes | str) -> str:
     text = text.decode("utf-8", "replace") if isinstance(text, bytes) else str(text)
     return f"{code} {' '.join(text.split())[:300]}"
 
 
-async def stelle_zu(kanal, e, betreff, text):
+async def stelle_zu(kanal: Kanal, e: dict[str, Any], betreff: str, text: str) -> tuple[dict[str, Any], str]:
     """Schickt eine Nachricht. Gibt Ergebnis und Ablauf zurück."""
     ablauf = Ablauf(e.get("passwort"))
     try:
@@ -51,7 +61,7 @@ class Email:
     name = "E-Mail"
 
     @staticmethod
-    def pruefe(d, bisher):
+    def pruefe(d: dict[str, Any], bisher: dict[str, Any]) -> dict[str, Any]:
         sicherheit = d.get("sicherheit") or "starttls"
         if sicherheit not in PORTS:
             raise KanalFehler("Diese Verschlüsselung gibt es nicht.")
@@ -83,20 +93,23 @@ class Email:
                 "absender": absender, "empfaenger": empfaenger}
 
     @staticmethod
-    def _sende(e, betreff, text, schritt):
+    def _sende(e: dict[str, Any], betreff: str, text: str, schritt: Schritt) -> str | None:
         n = EmailMessage()
         n["Subject"], n["From"], n["To"] = " ".join(betreff.split())[:200], e["absender"], ", ".join(e["empfaenger"])
         n["Date"], n["Message-ID"] = formatdate(localtime=True), make_msgid(domain=e["absender"].rpartition("@")[2])
         n["Auto-Submitted"] = "auto-generated"          # sonst antworten Abwesenheitsnotizen
         n.set_content(text, cte="quoted-printable")
         kontext = ssl.create_default_context()
-        verbinde = (lambda: smtplib.SMTP_SSL(e["host"], e["port"], timeout=20, context=kontext)) \
-            if e["sicherheit"] == "tls" else (lambda: smtplib.SMTP(e["host"], e["port"], timeout=20))
+
+        def verbinde() -> smtplib.SMTP:
+            if e["sicherheit"] == "tls":
+                return smtplib.SMTP_SSL(e["host"], e["port"], timeout=20, context=kontext)
+            return smtplib.SMTP(e["host"], e["port"], timeout=20)
         with verbinde() as s:
-            schritt(f"Verbunden mit {s.sock.getpeername()[0]}")
+            schritt(f"Verbunden mit {s.sock.getpeername()[0] if s.sock else e['host']}")
             if e["sicherheit"] == "starttls":
                 s.starttls(context=kontext)
-            schritt("Unverschlüsselt" if e["sicherheit"] == "keine" else f"Verschlüsselt mit {s.sock.version()}, Zertifikat geprüft")
+            schritt(f"Verschlüsselt mit {s.sock.version()}, Zertifikat geprüft" if isinstance(s.sock, ssl.SSLSocket) else "Unverschlüsselt")
             if e["nutzer"]:
                 schritt(f"Angemeldet als {e['nutzer']}: {_antwort(*s.login(e['nutzer'], e['passwort']))}")
             else:
@@ -125,7 +138,7 @@ class Email:
         return f"Nicht angenommen für {', '.join(abgewiesen)}" if abgewiesen else None
 
     @classmethod
-    async def sende(cls, e, betreff, text, schritt):
+    async def sende(cls, e: dict[str, Any], betreff: str, text: str, schritt: Schritt) -> str | None:
         await loese_auf(e["host"], e["port"], schritt)
         try:
             return await asyncio.to_thread(cls._sende, e, betreff, text, schritt)
@@ -162,12 +175,12 @@ class Signal:
     name = "Signal"
 
     @staticmethod
-    def pruefe(d, bisher):
+    def pruefe(d: dict[str, Any], bisher: dict[str, Any]) -> dict[str, Any]:
         url = str(d.get("url") or "").strip().rstrip("/")
         if not re.fullmatch(r"https?://[^\s/@?#]+(/[^\s@?#]*)?", url):
             raise KanalFehler("Die Adresse hat die Form http://signal-api:8080")
 
-        def nummer(text):
+        def nummer(text: str) -> str:
             return text if text.startswith("group.") else re.sub(r"[\s()/-]", "", text)
         absender, empfaenger = nummer(str(d.get("absender") or "")), [nummer(n) for n in _liste(d.get("empfaenger"))]
         if not empfaenger:
@@ -178,7 +191,7 @@ class Signal:
         return {"url": url, "absender": absender, "empfaenger": empfaenger}
 
     @staticmethod
-    async def sende(e, betreff, text, schritt):
+    async def sende(e: dict[str, Any], betreff: str, text: str, schritt: Schritt) -> None:
         ziel = URL(e["url"])
         await loese_auf(ziel.host, ziel.port, schritt)
         schritt(f"Sende an {e['url']} mit {e['absender']} als Absender")
@@ -201,4 +214,4 @@ class Signal:
         raise KanalFehler(f"Signal meldet: {' '.join(roh.split())[:300]}" if roh else f"Signal antwortet mit Fehler {a.status}")
 
 
-KANAELE = {"email": Email, "signal": Signal}
+KANAELE: dict[str, Kanal] = {"email": Email, "signal": Signal}

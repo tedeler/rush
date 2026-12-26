@@ -8,8 +8,13 @@ import os
 import re
 import secrets
 import time
+from collections.abc import Callable
+from typing import Any
+
+import anthropic
 
 from haus.wandeln import AN, AUS, zahl
+from zentrale.ablage import Einstellungen
 from zentrale.codeanalyse import WURZEL, befehle
 from zentrale.platzhalter import Platzhalter
 
@@ -62,7 +67,7 @@ class KiFehler(Exception):
     """Mit verständlichem Text für die Oberfläche"""
 
 
-def anleitung():
+def anleitung() -> str:
     """Der feste Teil jeder Anfrage. Er stammt ganz aus dem öffentlichen Programm."""
     liste = "\n\n".join(f"self.{b.signatur}\n{b.doku}".strip() for b in befehle().values() if b.name != "start")
     vorlagen = WURZEL / "zentrale/vorlagen"
@@ -95,9 +100,10 @@ und der Test dazu:
 {(vorlagen / "test_grenzwert.py").read_text("utf-8")}"""
 
 
-def _geheimes(einstellungen):
+def _geheimes(einstellungen: Einstellungen) -> list[str]:
     """Alle Texte aus den Einstellungen, die nirgends hinausgehen dürfen: Adressen, Benutzer, Passwörter, Schlüssel"""
-    offen, funde = [einstellungen.daten], set()
+    offen: list[Any] = [einstellungen.daten]
+    funde: set[str] = set()
     while offen:
         x = offen.pop()
         if isinstance(x, dict):
@@ -110,17 +116,18 @@ def _geheimes(einstellungen):
 
 
 class Ki:
-    def __init__(self, einstellungen):
-        self._einstellungen, self._offen = einstellungen, {}
+    def __init__(self, einstellungen: Einstellungen) -> None:
+        self._einstellungen = einstellungen
+        self._offen: dict[str, Any] = {}
 
-    def vorschau(self, skript, test, frage):
+    def vorschau(self, skript: str, test: str, frage: str) -> dict[str, Any]:
         """{'kennung', 'gesendet', 'anleitung'}: genau das, was sende(kennung) verschickt"""
         p = Platzhalter()
         teile = [f"<skript>\n{p.code(skript)}</skript>", f"<test>\n{p.code(test)}</test>"]
         return self._merke("\n\n".join([*teile, f"<frage>\n{p.frage(frage.strip())}\n</frage>"]), anleitung(), ANTWORT,
                            lambda d: {k: d[k] and p.zurueck(d[k]) for k in ("erklaerung", "skript", "test")})
 
-    def vorschau_regel(self, regel, frage, topics):
+    def vorschau_regel(self, regel: dict[str, Any], frage: str, topics: dict[str, str]) -> dict[str, Any]:
         """Wie vorschau(). topics: {Topic: letzte Nachricht}, davon geht nur der Aufbau hinaus und die Art des Werts"""
         p = Platzhalter()
         felder = {k: p.muster(w) if isinstance(w, str) and k not in ("typ", "geraeteart") else w for k, w in regel.items()
@@ -129,8 +136,9 @@ class Ki:
         text = "\n\n".join([f"<regel>\n{json.dumps(felder, ensure_ascii=False, indent=1)}\n</regel>",
                             "<topics>\n" + "\n".join(zeilen) + "\n</topics>", f"<frage>\n{p.frage_zum_muster(frage.strip())}\n</frage>"])
 
-        def lies(d):
-            r, neu = d["regel"], None
+        def lies(d: dict[str, Any]) -> dict[str, Any]:
+            r: dict[str, Any] | None = d["regel"]
+            neu: dict[str, Any] | None = None
             if r:
                 neu = {k: p.muster_zurueck(r[k]) for k in ("name", "lesen", "setzen")} | {k: r[k] for k in ("typ", "geraeteart")}
                 for a in r["angaben"]:
@@ -141,7 +149,7 @@ class Ki:
             return {"erklaerung": p.muster_zurueck(d["erklaerung"]), "regel": neu}
         return self._merke(text, ANLEITUNG_REGEL, ANTWORT_REGEL, lies)
 
-    def _merke(self, text, fest, schema, lies):
+    def _merke(self, text: str, fest: str, schema: dict[str, Any], lies: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
         for geheim in _geheimes(self._einstellungen):
             text = text.replace(geheim, "[entfernt]")
         jetzt = time.monotonic()
@@ -150,7 +158,7 @@ class Ki:
         self._offen[kennung] = (jetzt, fest, text, schema, lies)
         return {"kennung": kennung, "gesendet": text, "anleitung": fest}
 
-    async def sende(self, kennung):
+    async def sende(self, kennung: str) -> dict[str, Any]:
         """{'erklaerung', 'skript', 'test'} oder {'erklaerung', 'regel'} mit den echten Namen. Jede Vorschau gilt für ein Mal."""
         import anthropic
         token, modell = self._einstellungen["ki"]["token"], self._einstellungen["ki"]["modell"]
@@ -170,14 +178,15 @@ class Ki:
         if antwort.stop_reason != "end_turn":
             raise KiFehler({"refusal": "Die KI hat diese Anfrage abgelehnt.",
                             "max_tokens": "Die Antwort war zu lang. Bitte eine kleinere Änderung erfragen."}.get(
-                                antwort.stop_reason, "Die Antwort war unbrauchbar. Bitte noch einmal versuchen."))
+                                antwort.stop_reason or "", "Die Antwort war unbrauchbar. Bitte noch einmal versuchen."))
         try:
-            return lies(json.loads("".join(b.text for b in antwort.content if b.type == "text")))
+            ergebnis: dict[str, Any] = lies(json.loads("".join(b.text for b in antwort.content if b.type == "text")))
+            return ergebnis
         except (ValueError, KeyError, TypeError, AttributeError):
             raise KiFehler("Die Antwort war unbrauchbar. Bitte noch einmal versuchen.") from None
 
 
-def _art_des_werts(p, roh):
+def _art_des_werts(p: Platzhalter, roh: str) -> str:
     """on, off und Ähnliches bleiben stehen, von allem anderen nur, was es ist"""
     ohne = roh.removeprefix("set_")
     if ohne.strip().lower() in (AN | AUS) - {"0", "1"}:
@@ -196,16 +205,16 @@ def _art_des_werts(p, roh):
         return "Text" if roh else "leer"
 
 
-def _als_text(wert):
+def _als_text(wert: Any) -> str:
     return str(wert).lower() if isinstance(wert, bool) else "" if wert is None else str(wert)
 
 
-def _client(token):
+def _client(token: str) -> anthropic.AsyncAnthropic:
     import anthropic
     return anthropic.AsyncAnthropic(api_key=token, base_url=ADRESSE, timeout=300, max_retries=1)
 
 
-async def teste(token, modell):
+async def teste(token: str, modell: str) -> str | None:
     """None, wenn der Schlüssel gilt, sonst der Grund. Fragt nur nach dem Modell, das kostet nichts."""
     import anthropic
     try:
@@ -213,9 +222,10 @@ async def teste(token, modell):
             await client.models.retrieve(modell, timeout=20)
     except anthropic.AnthropicError as fehler:
         return klartext(fehler)
+    return None
 
 
-def klartext(fehler):
+def klartext(fehler: Exception) -> str:
     import anthropic
     for art, text in (
             (anthropic.AuthenticationError, "Anthropic nimmt den Schlüssel nicht an."),

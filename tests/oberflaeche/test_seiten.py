@@ -4,13 +4,18 @@ import json
 import os
 import re
 import threading
+from collections.abc import AsyncIterator, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from ruamel.yaml import YAML
 
 from ausfall import wege
 from umgebung import SKRIPT, Umgebung, warte_bis
+
+if TYPE_CHECKING:
+    from playwright.async_api import Dialog, Page, Route
 
 playwright = pytest.importorskip("playwright.async_api")
 pytestmark = pytest.mark.skipif(bool(os.environ.get("ZENTRALE_IM_TEST")), reason="läuft schon im Systemtest")
@@ -21,16 +26,16 @@ SEITEN = ["Übersicht", "Live", "Skripte", "Szenen", "Topics", "Überwachung", "
 class KiErsatz(BaseHTTPRequestHandler):
     """Antwortet wie Anthropic und ergänzt im Skript eine Zeile"""
 
-    def _antworte(self, art, inhalt):
+    def _antworte(self, art: str, inhalt: str) -> None:
         self.send_response(200)
         self.send_header("Content-Type", art)
         self.end_headers()
         self.wfile.write(inhalt.encode())
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         self._antworte("application/json", '{"id": "x", "type": "model", "display_name": "x", "created_at": "2026-01-01T00:00:00Z"}')
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         gefragt = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["messages"][0]["content"]
         neu = "<skript>" in gefragt and gefragt.split("<skript>\n")[1].split("</skript>")[0].replace("pass", "self.log.info('geht')")
         text = json.dumps({"erklaerung": "Schreibt jetzt ins Protokoll.", "skript": neu, "test": None} if neu else {
@@ -47,12 +52,12 @@ class KiErsatz(BaseHTTPRequestHandler):
             {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None}, "usage": {"output_tokens": 5}},
             {"type": "message_stop"})))
 
-    def log_message(self, *_):
+    def log_message(self, *_: str) -> None:
         pass
 
 
 @pytest.fixture(scope="module")
-def rush(tmp_path_factory):
+def rush(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Umgebung]:
     ki = ThreadingHTTPServer(("127.0.0.1", 0), KiErsatz)
     threading.Thread(target=ki.serve_forever, daemon=True).start()
     umgebung = Umgebung(tmp_path_factory.mktemp("rush"), quelle=True, RUSH_KI_URL=f"http://127.0.0.1:{ki.server_port}")
@@ -62,7 +67,7 @@ def rush(tmp_path_factory):
 
 
 @pytest.fixture
-async def seite(rush):
+async def seite(rush: Umgebung) -> AsyncIterator["Page"]:
     """Angemeldet auf der Übersicht. Jeder Fehler im JavaScript lässt den Test scheitern."""
     async with playwright.async_playwright() as p:
         # CHROMIUM: ein schon vorhandener Browser statt dem von „playwright install“
@@ -79,7 +84,7 @@ async def seite(rush):
     assert fehler == []
 
 
-async def test_alle_seiten_oeffnen(seite):
+async def test_alle_seiten_oeffnen(seite: "Page") -> None:
     navi = seite.get_by_role("navigation", name="Bereiche")
     for name in SEITEN:
         await navi.get_by_role("link", name=re.compile(f"^{name}")).click()
@@ -88,7 +93,7 @@ async def test_alle_seiten_oeffnen(seite):
         await expect(seite.get_by_role("button", name="Noch einmal versuchen")).to_have_count(0)
 
 
-async def test_skript_aus_vorlage_live_schalten(seite, rush):
+async def test_skript_aus_vorlage_live_schalten(seite: "Page", rush: Umgebung) -> None:
     await seite.get_by_role("navigation", name="Bereiche").get_by_role("link", name="Skripte").click()
     await seite.get_by_role("button", name="Aus Vorlage").click()
     await seite.get_by_role("dialog").get_by_text("Leeres Skript").click()
@@ -100,13 +105,13 @@ async def test_skript_aus_vorlage_live_schalten(seite, rush):
     assert "probe.py" in [s["datei"] for s in rush.status()["skripte"]]
 
 
-async def test_texte_aus_skripten_werden_nicht_als_html_gelesen(seite, rush):
+async def test_texte_aus_skripten_werden_nicht_als_html_gelesen(seite: "Page", rush: Umgebung) -> None:
     assert rush.speichere("html.py", SKRIPT.format(titel="<img src=x onerror=alert(1)>"))["ok"]
     await seite.get_by_role("navigation", name="Bereiche").get_by_role("link", name="Skripte").click()
     await expect(seite.get_by_text("<img src=x onerror=alert(1)>")).to_be_visible()
 
 
-async def test_doku_der_befehle(seite, rush):
+async def test_doku_der_befehle(seite: "Page", rush: Umgebung) -> None:
     await seite.get_by_role("navigation", name="Bereiche").get_by_role("link", name="Skripte").click()
     await seite.get_by_role("link", name="Doku", exact=True).click()
     await expect(seite).to_have_title("Doku für Skripte – RUSH")
@@ -124,7 +129,7 @@ async def test_doku_der_befehle(seite, rush):
     await expect(seite.locator("#doku-gebuendelt")).to_be_in_viewport()
 
 
-async def test_skripte_in_ordnern(seite, rush):
+async def test_skripte_in_ordnern(seite: "Page", rush: Umgebung) -> None:
     assert rush.speichere("flur.py", SKRIPT.format(titel="Flurlicht"))["ok"]
     await seite.get_by_role("navigation", name="Bereiche").get_by_role("link", name="Skripte").click()
     await seite.get_by_role("button", name="Neuer Ordner").click()
@@ -167,7 +172,7 @@ async def test_skripte_in_ordnern(seite, rush):
     assert rush.api("datei?pfad=skripte/regeln/Licht/K%C3%BCche/flur.py")["inhalt"].endswith("# neu\n")
 
 
-async def test_credits_nennen_autor_und_projekt(seite):
+async def test_credits_nennen_autor_und_projekt(seite: "Page") -> None:
     await seite.get_by_role("link", name="Credits").click()
     await expect(seite).to_have_title("Credits – RUSH")
     await expect(seite.get_by_role("link", name="she – smart home engine")).to_have_attribute(
@@ -175,20 +180,20 @@ async def test_credits_nennen_autor_und_projekt(seite):
     await expect(seite.get_by_text("Sebastian Raff (hobbyquaker)")).to_be_visible()
 
 
-async def oeffne_einstellung(seite, name):
+async def oeffne_einstellung(seite: "Page", name: str) -> None:
     await seite.get_by_role("navigation", name="Bereiche").get_by_role("link", name="Einstellungen").click()
     await seite.locator("main").get_by_role("link", name=re.compile(f"^{name}")).first.click()
     await expect(seite.get_by_role("heading", name=name, level=1)).to_be_visible()
 
 
-async def test_jede_einstellung_hat_eine_seite(seite):
+async def test_jede_einstellung_hat_eine_seite(seite: "Page") -> None:
     for name in ("MQTT-Broker", "InfluxDB", "GitHub", "Gitea", "KI-Hilfe", "Was gemeldet wird", "E-Mail", "Signal", "Neustart des Brokers",
                  "Autoupdate", "Passwort"):
         await oeffne_einstellung(seite, name)
         await expect(seite.locator("main form").get_by_role("button").first).to_be_visible()
 
 
-async def test_tagesbericht_einstellen(seite, rush):
+async def test_tagesbericht_einstellen(seite: "Page", rush: Umgebung) -> None:
     await oeffne_einstellung(seite, "Was gemeldet wird")
     await seite.get_by_label("Uhrzeit").fill("07:30")
     await seite.get_by_role("button", name="Speichern").click()
@@ -197,11 +202,11 @@ async def test_tagesbericht_einstellen(seite, rush):
     assert gespeichert["bericht"] and gespeichert["bericht_um"] == "07:30"
 
 
-async def test_stack_fuer_den_ausfallwaechter(seite, rush):
+async def test_stack_fuer_den_ausfallwaechter(seite: "Page", rush: Umgebung) -> None:
     await oeffne_einstellung(seite, "Wenn RUSH ausfällt")
     await expect(seite.locator("main")).to_contain_text("Dafür zuerst E-Mail oder Signal einrichten.")
 
-    async def mit_email(route):
+    async def mit_email(route: "Route") -> None:
         antwort = await route.fetch()
         d = await antwort.json()
         d["email"].update(an=True, host="smtp.example.org", nutzer="a@example.org", hat_passwort=True, absender="a@example.org",
@@ -215,7 +220,7 @@ async def test_stack_fuer_den_ausfallwaechter(seite, rush):
     assert email["empfaenger"] == ["b@example.org", "c@example.org"]
 
 
-async def test_alarme_zuruecksetzen(seite, rush):
+async def test_alarme_zuruecksetzen(seite: "Page", rush: Umgebung) -> None:
     await seite.get_by_role("navigation", name="Bereiche").get_by_role("link", name="Überwachung").click()
     await expect(seite.get_by_text("Alarme noch nie zurückgesetzt")).to_be_visible()
     await seite.get_by_role("button", name="Alarme zurücksetzen").click()
@@ -224,10 +229,10 @@ async def test_alarme_zuruecksetzen(seite, rush):
     assert rush.status()["alarme_zurueckgesetzt"] > 1e9
 
 
-async def test_ungespeichertes_geht_nicht_unbemerkt_verloren(seite):
+async def test_ungespeichertes_geht_nicht_unbemerkt_verloren(seite: "Page") -> None:
     gefragt = asyncio.Event()
 
-    async def bleibe(dialog):
+    async def bleibe(dialog: "Dialog") -> None:
         await dialog.dismiss()
         gefragt.set()
     seite.on("dialog", bleibe)
@@ -239,7 +244,7 @@ async def test_ungespeichertes_geht_nicht_unbemerkt_verloren(seite):
     await expect(seite.get_by_label("Adresse des Brokers")).to_have_value("broker.example.org")
 
 
-async def test_laufzeit_zeigt_ausloeser_und_naechsten_lauf(seite, rush):
+async def test_laufzeit_zeigt_ausloeser_und_naechsten_lauf(seite: "Page", rush: Umgebung) -> None:
     skript = SKRIPT.format(titel="Uhrprobe").replace("    pass\n", """    def start(self):
         self.alle(1, self.ticke)
         self.taeglich("04:30", self.nachts)
@@ -272,7 +277,7 @@ async def test_laufzeit_zeigt_ausloeser_und_naechsten_lauf(seite, rush):
     await expect(kasten.get_by_role("row", name=re.compile("Alle 1 Sekunden"))).to_be_visible()
 
 
-async def test_editor_hilft_beim_schreiben(seite, rush):
+async def test_editor_hilft_beim_schreiben(seite: "Page", rush: Umgebung) -> None:
     assert rush.api("tabellen/befehle", {"eintrag": {"von": "haus/flur/licht/set", "nach": "geraet/licht/set"}})["ok"]
     assert rush.speichere("hilfe.py", SKRIPT.format(titel="Hilfe").replace("    pass", "    def start(self):\n        pass"))["ok"]
     await seite.goto(f"http://127.0.0.1:{rush.port}/#skripte/hilfe.py")
@@ -293,7 +298,7 @@ async def test_editor_hilft_beim_schreiben(seite, rush):
     await expect(seite.locator(".cm-tooltip .cm-diagnostic")).to_have_text("Bei sende fehlt wert")
 
 
-async def test_editor_ergaenzt_typen(seite, rush):
+async def test_editor_ergaenzt_typen(seite: "Page", rush: Umgebung) -> None:
     assert rush.speichere("alt.py", SKRIPT.format(titel="Alt").replace("    pass", """    def start(self):
         self.bei("haus/a", self.neu)
 
@@ -314,7 +319,7 @@ async def test_editor_ergaenzt_typen(seite, rush):
     await expect(seite.locator(".cm-lintRange-warning")).to_have_count(0, timeout=15000)       # erst nach der nächsten Prüfung
 
 
-async def test_ki_zeigt_vorher_was_hinausgeht(seite, rush):
+async def test_ki_zeigt_vorher_was_hinausgeht(seite: "Page", rush: Umgebung) -> None:
     await oeffne_einstellung(seite, "KI-Hilfe")
     await seite.get_by_label("Schlüssel").fill("sk-ant-probe")
     await seite.get_by_role("button", name="Prüfen und speichern").click()
@@ -337,7 +342,7 @@ async def test_ki_zeigt_vorher_was_hinausgeht(seite, rush):
     await expect(seite.get_by_text("Entwurf, noch nicht live")).to_be_visible()
 
 
-async def test_datenpunkt_und_szene_anlegen(seite, rush):
+async def test_datenpunkt_und_szene_anlegen(seite: "Page", rush: Umgebung) -> None:
     await seite.get_by_role("navigation", name="Bereiche").get_by_role("link", name="Szenen").click()
     await seite.get_by_role("link", name="Datenpunkte festlegen").click()
     for titel, heikel in (("Leselampe", False), ("Tür verriegelt", True)):
@@ -365,7 +370,7 @@ async def test_datenpunkt_und_szene_anlegen(seite, rush):
     assert szene["name"] == "gute_nacht" and [(p["wert"], p.get("bestaetigt")) for p in szene["punkte"]] == [("OFF", None), ("ON", True)]
 
 
-async def test_vereinheitlichen_liegt_im_menue(seite):
+async def test_vereinheitlichen_liegt_im_menue(seite: "Page") -> None:
     topic = {"topic": "alt/bad", "wert": "21.5", "zeit": 1, "anzahl": 2, "retained": False, "binaer": False}
     await seite.route("**/api/topics?*", lambda r: r.fulfill(json={"gesamt": 1, "treffer": 1, "topics": [topic]}))
     await seite.route("**/api/topic?*", lambda r: r.fulfill(json=topic))
@@ -390,15 +395,19 @@ async def test_vereinheitlichen_liegt_im_menue(seite):
         await expect(seite.get_by_role("heading", name="Topics", level=1)).to_be_visible()
 
 
-async def test_szene_aus_allen_rolllaeden(seite):
-    def punkt(name, wert, **mehr):
+async def test_szene_aus_allen_rolllaeden(seite: "Page") -> None:
+    def punkt(name: str, wert: int | None, **mehr: Any) -> dict[str, Any]:
         return {"name": name, "titel": name.title(), "lesen": name, "setzen": f"{name}/set", "typ": "zahl", "wert": wert, "heikel": False,
                 "geraeteart": "rollladen", **mehr}
     daten = {"szenen": [], "muster": [], "datenpunkte": [punkt("nord", 30), punkt("west", None), punkt("sued", 80),
                                                          punkt("tor", 0, heikel=True), punkt("pumpe", 1, geraeteart=None)]}
     gesendet = []
     await seite.route("**/api/szenen", lambda r: r.fulfill(json=daten))
-    await seite.route("**/api/tabellen/szenen", lambda r: gesendet.append(r.request.post_data_json) or r.fulfill(json={"ok": True}))
+
+    async def speichern(r: "Route") -> None:
+        gesendet.append(r.request.post_data_json)
+        await r.fulfill(json={"ok": True})
+    await seite.route("**/api/tabellen/szenen", speichern)
     await seite.goto(seite.url.split("#")[0] + "#szenen/neu")
     await seite.get_by_label("Name", exact=True).fill("Abend")
     await seite.get_by_role("button", name="Alle Rollläden (3)").click()
@@ -412,7 +421,7 @@ async def test_szene_aus_allen_rolllaeden(seite):
     assert gesendet[0]["eintrag"]["punkte"] == [{"punkt": "sued", "wert": 55}]
 
 
-async def test_regel_zeigt_erst_ihre_treffer(seite, rush):
+async def test_regel_zeigt_erst_ihre_treffer(seite: "Page", rush: Umgebung) -> None:
     treffer = {"eintrag": {"name": "bad", "titel": "Bad", "lesen": "q/bad", "setzen": "q/bad/set", "typ": "zahl"}, "wert": 3}
     await seite.route("**/api/datenpunkte/muster/vorschau", lambda r: r.fulfill(json={"treffer": 1, "neu": [treffer]}))
     await seite.goto(seite.url.split("#")[0] + "#szenen/datenpunkte")
@@ -431,7 +440,7 @@ async def test_regel_zeigt_erst_ihre_treffer(seite, rush):
     assert d["muster"][0]["setzen"] == r"q/\1/set" and d["muster"][0]["faktor"] == 100 and "bad" in [p["name"] for p in d["datenpunkte"]]
 
 
-async def test_versionen_trennen_programm_und_eigenes(seite, rush):
+async def test_versionen_trennen_programm_und_eigenes(seite: "Page", rush: Umgebung) -> None:
     dienst = {"name": "Probedienst", "tcp": "127.0.0.1:1"}
     warte_bis(lambda: rush.status()["version"] == "0.01")
     assert rush.api("tabellen/dienste", {"eintrag": dienst})["ok"]
@@ -454,7 +463,7 @@ async def test_versionen_trennen_programm_und_eigenes(seite, rush):
     assert rush.api("tabellen")["dienste"] == [dienst] and rush.status()["version"] == "0.01"
 
 
-async def test_geraet_und_regel_aus_der_live_ansicht(seite, rush):
+async def test_geraet_und_regel_aus_der_live_ansicht(seite: "Page", rush: Umgebung) -> None:
     punkt = {"name": "lmp_a", "titel": "LMP A", "lesen": "/bus/LMP_A/state", "setzen": "/bus/LMP_A/set", "typ": "schalter", "an": "on",
              "aus": "off"}
     regel = {"name": "lampen", "lesen": "/bus/(LMP_[^/]+)/state", "setzen": r"/bus/\1/set", "typ": "schalter", "an": "on", "aus": "off",
@@ -478,9 +487,9 @@ async def test_geraet_und_regel_aus_der_live_ansicht(seite, rush):
     assert regel in d["muster"] and "lmp_a" in [p["name"] for p in d["datenpunkte"]]
 
 
-async def test_regel_erklaert_was_nicht_stimmt(seite, rush):
+async def test_regel_erklaert_was_nicht_stimmt(seite: "Page", rush: Umgebung) -> None:
     """Ohne Broker, deshalb kommen die Treffer von hier. Fehler im Ausdruck findet RUSH selbst."""
-    async def vorschau(route):
+    async def vorschau(route: "Route") -> None:
         e = route.request.post_data_json["eintrag"]
         if "LMP" not in e["lesen"] or e["lesen"].count("(") != e["lesen"].count(")"):
             return await route.continue_()
@@ -514,7 +523,7 @@ async def test_regel_erklaert_was_nicht_stimmt(seite, rush):
     assert (regel["geraeteart"], regel["an"], regel["aus"]) == ("licht", "on", "off")
 
 
-async def test_ki_hilft_bei_der_regel(seite, rush):
+async def test_ki_hilft_bei_der_regel(seite: "Page", rush: Umgebung) -> None:
     assert rush.api("einstellungen/ki", {"token": "sk-ant-probe", "modell": "claude-opus-5-6"})["ok"]
     await seite.reload()
     await seite.goto(seite.url.split("#")[0] + "#szenen/datenpunkte")

@@ -9,7 +9,7 @@ from zentrale.ablauf import NEUSTART, Zentrale
 from zentrale.web import CODE, baue
 
 
-async def main():
+async def main() -> int:
     zentrale, ende = Zentrale(), asyncio.Event()
     for zeichen in (signal.SIGTERM, signal.SIGINT):
         asyncio.get_running_loop().add_signal_handler(zeichen, ende.set)

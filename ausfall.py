@@ -8,9 +8,12 @@ zum Beispiel EMAIL_HOST oder SIGNAL_URL. Den fertigen Stack zeigen die Einstellu
 import asyncio
 import os
 import time
+from collections.abc import Awaitable, Callable, Mapping
+from typing import Any
 
 import aiohttp
 
+from zentrale.ablage import Uhr
 from zentrale.benachrichtigung import dauer, mit_praefix, ortszeit
 from zentrale.kanaele import KANAELE, KanalFehler, stelle_zu
 
@@ -20,7 +23,7 @@ FELDER = {"email": ("host", "port", "sicherheit", "nutzer", "passwort", "absende
           "signal": ("url", "absender", "empfaenger")}
 
 
-async def frage(url, zeitlimit=10):
+async def frage(url: str, zeitlimit: int = 10) -> str | None:
     """Gibt None zurück, wenn RUSH antwortet, sonst den Grund."""
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=zeitlimit)) as s, \
@@ -37,7 +40,7 @@ async def frage(url, zeitlimit=10):
         return f"{type(fehler).__name__}: {fehler}"
 
 
-def wege(umgebung):
+def wege(umgebung: Mapping[str, str]) -> dict[str, dict[str, Any]]:
     """{Kanal: Einstellung} aus den Umgebungsvariablen, geprüft wie in der Oberfläche"""
     gefunden = {}
     for k, felder in FELDER.items():
@@ -48,13 +51,16 @@ def wege(umgebung):
 
 
 class Ausfallwaechter:
-    def __init__(self, url, nach, sende, frage=frage, uhr=time.time):
+    def __init__(self, url: str, nach: int, sende: Callable[[str, str], Awaitable[bool]],
+                 frage: Callable[[str], Awaitable[str | None]] = frage, uhr: Uhr = time.time) -> None:
         """sende(Betreff, Text): True, wenn die Nachricht hinausging"""
         self.url, self.nach, self.sende, self.frage, self.uhr = url, nach, sende, frage, uhr
-        self.weg_seit, self.gemeldet, self.wartend, self.begonnen = None, False, [], False
-        self._naechster, self._abstand = 0, VERSUCH
+        self.weg_seit: float | None = None
+        self.wartend: list[tuple[str, str]] = []        # (Betreff, Text)
+        self.gemeldet = self.begonnen = False
+        self._naechster, self._abstand = 0.0, VERSUCH
 
-    async def runde(self):
+    async def runde(self) -> None:
         grund, jetzt = await self.frage(self.url), self.uhr()
         if not self.begonnen:            # zeigt auch gleich, dass die Zustellung geht
             self.begonnen = True
@@ -62,7 +68,7 @@ class Ausfallwaechter:
                                  f"{dauer(self.nach)} lang nicht antwortet.\n" + (
                                      f"Gerade antwortet RUSH nicht: {grund}" if grund else "Gerade antwortet RUSH.")))
         if grund is None:
-            if self.gemeldet:
+            if self.gemeldet and self.weg_seit is not None:
                 self.wartend.append(("RUSH antwortet wieder", f"{ortszeit(jetzt):%d.%m. %H:%M} {self.url}\n"
                                      f"Es war seit {dauer(jetzt - self.weg_seit)} nicht erreichbar."))
             self.weg_seit, self.gemeldet = None, False
@@ -76,7 +82,7 @@ class Ausfallwaechter:
                                      "Solange laufen vermutlich weder Skripte noch Überwachung, und RUSH meldet selbst nichts."))
         await self._verschicke(jetzt)
 
-    async def _verschicke(self, jetzt):
+    async def _verschicke(self, jetzt: float) -> None:
         while self.wartend and jetzt >= self._naechster:
             if not await self.sende(*self.wartend[0]):
                 self._naechster, self._abstand = jetzt + self._abstand, min(self._abstand * 2, VERSUCH_MAX)
@@ -85,7 +91,7 @@ class Ausfallwaechter:
             self._naechster, self._abstand = 0, VERSUCH
 
 
-async def main():
+async def main() -> None:
     url, praefix = os.environ.get("RUSH_URL", ""), os.environ.get("PRAEFIX", "RUSH:")
     try:
         ueber, nach = wege(os.environ), int(os.environ.get("NACH") or 300)
@@ -94,7 +100,7 @@ async def main():
     if not url.startswith(("http://", "https://")) or not ueber:
         raise SystemExit("RUSH_URL und mindestens einen Weg (EMAIL_HOST ... oder SIGNAL_URL ...) setzen")
 
-    async def sende(betreff, text):
+    async def sende(betreff: str, text: str) -> bool:
         ergebnisse = await asyncio.gather(*(stelle_zu(KANAELE[k], e, mit_praefix(praefix, betreff), text) for k, e in ueber.items()))
         for r, ablauf in ergebnisse:
             print(f"„{betreff}“ {'verschickt' if r['ging'] else 'ging nicht hinaus'}{ablauf}", flush=True)

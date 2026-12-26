@@ -5,10 +5,12 @@ Der Bauplan steht als Kommentar im Skript. Passt er noch zum Code, lässt es sic
 import copy
 import json
 import re
+from collections.abc import Callable, Iterator
+from typing import Any
 
 from haus.regel import als_text, einsetzen, passt
-from haus.wandeln import FeldFehlt, feld_lesen, zahl
-from zentrale.ablauf import Meldung
+from haus.wandeln import FeldFehlt, Wert, feld_lesen, zahl
+from zentrale.meldung import Meldung
 from zentrale.statistik import schwaerze
 
 MARKE = "# Baukasten: "
@@ -16,14 +18,14 @@ VERGLEICHE = {"gleich": "ist", "ungleich": "ist nicht", "groesser": "ist größe
 UHRZEIT = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
 
-def s(text):
+def s(text: str) -> str:
     """Als Python-Zeichenkette mit doppelten Anführungszeichen."""
     return json.dumps(text, ensure_ascii=False)
 
 
 # ---- Eingabe prüfen ----
 
-def _text(d, name, was, grenze=5000, leer=False):
+def _text(d: dict[str, Any], name: str, was: str, grenze: int = 5000, leer: bool = False) -> str:
     wert = d.get(name)
     if wert is None and leer:
         return ""
@@ -34,31 +36,31 @@ def _text(d, name, was, grenze=5000, leer=False):
     return wert
 
 
-def _topic(d, wo):
+def _topic(d: dict[str, Any], wo: str) -> str:
     topic = _text(d, "topic", f"{wo}: Das Topic", 500).strip()
     if "#" in topic or "+" in topic:
         raise Meldung(f"{wo}: Bitte ein einzelnes Topic ohne # und + angeben.", 400)
     return topic
 
 
-def _zahl(wert, wo, unten=None, oben=None):
+def _zahl(wert: Any, wo: str, unten: int | None = None, oben: int | None = None) -> float:
     try:
         z = zahl(wert, stellen=6)
     except ValueError:
         raise Meldung(f"{wo}: „{wert}“ ist keine Zahl.", 400) from None
-    if unten is not None and not unten <= z <= oben:
+    if unten is not None and oben is not None and not unten <= z <= oben:
         raise Meldung(f"{wo}: Bitte einen Wert zwischen {unten} und {oben} angeben.", 400)
     return z
 
 
-def _uhrzeit(d, name, wo):
+def _uhrzeit(d: dict[str, Any], name: str, wo: str) -> str:
     wert = str(d.get(name) or "")
     if not UHRZEIT.fullmatch(wert):
         raise Meldung(f"{wo}: Bitte eine Uhrzeit wie 07:30 angeben.", 400)
     return wert
 
 
-def _beispiel(text, feld):
+def _beispiel(text: str, feld: str | None) -> str:
     """Nur was der Test braucht: Das Beispiel landet mit dem Skript im Git, also kurz und ohne Zugangsdaten."""
     try:
         daten = json.loads(text)
@@ -76,9 +78,9 @@ def _beispiel(text, feld):
     return kurz if feld or len(kurz) <= 500 else ""
 
 
-def _vergleich(d, wo, pflicht):
+def _vergleich(d: dict[str, Any], wo: str, pflicht: bool) -> dict[str, Any]:
     art = d.get("vergleich") or None
-    neu = {"topic": _topic(d, wo), "feld": _text(d, "feld", "Das Feld", 300, leer=True).strip() or None,
+    neu: dict[str, Any] = {"topic": _topic(d, wo), "feld": _text(d, "feld", "Das Feld", 300, leer=True).strip() or None,
            "beispiel": _text(d, "beispiel", "Das Beispiel", 100_000, leer=True), "vergleich": art}
     neu["beispiel"] = _beispiel(neu["beispiel"], neu["feld"])
     if art is None and not pflicht:
@@ -91,7 +93,7 @@ def _vergleich(d, wo, pflicht):
     return neu
 
 
-def pruefe(plan):
+def pruefe(plan: dict[str, Any]) -> dict[str, Any]:
     """Gibt den Bauplan bereinigt zurück oder meldet verständlich, was fehlt."""
     if not isinstance(plan, dict):
         raise Meldung("Ungültiger Bauplan", 400)
@@ -109,7 +111,9 @@ def pruefe(plan):
     if not any(a.get("art") == "senden" for a in listen["aktionen"]):
         raise Meldung("Es fehlt eine Aktion: Welche Nachricht soll das Skript senden?", 400)
 
-    ausloeser, bedingungen, aktionen = [], [], []
+    ausloeser: list[dict[str, Any]] = []
+    bedingungen: list[dict[str, Any]] = []
+    aktionen: list[dict[str, Any]] = []
     for i, a in enumerate(listen["ausloeser"], 1):
         wo, art = f"Auslöser {i}", a.get("art")
         if art == "nachricht":
@@ -156,13 +160,13 @@ def pruefe(plan):
 
 # ---- Skript schreiben ----
 
-def dateiname(titel):
+def dateiname(titel: str) -> str:
     name = titel.lower().translate(str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"}))
     name = re.sub(r"[^a-z0-9]+", "_", name).strip("_")[:50].strip("_")
     return name if re.match(r"[a-z]", name) else f"skript_{name}".rstrip("_")
 
 
-def dauertext(sekunden):
+def dauertext(sekunden: int) -> str:
     for teiler, eins, viele in ((3600, "Stunde", "Stunden"), (60, "Minute", "Minuten")):
         if sekunden % teiler == 0:
             n = sekunden // teiler
@@ -170,15 +174,16 @@ def dauertext(sekunden):
     return f"{sekunden} Sekunden"
 
 
-def _vergleichstext(x):
+def _vergleichstext(x: dict[str, Any]) -> str:
     ort = x["topic"] + (f" ({x['feld']})" if x["feld"] else "")
     if x["vergleich"]:
         return f"{ort} {VERGLEICHE[x['vergleich']]} {x['wert']}"
     return f"{ort} sich ändert" if x.get("einmal") else f"{ort} etwas sendet"
 
 
-def beschreibung(plan):
-    wann = {"nachricht": _vergleichstext, "uhrzeit": lambda a: f"es {a['uhrzeit']} Uhr ist",
+def beschreibung(plan: dict[str, Any]) -> str:
+    wann: dict[str, Callable[[dict[str, Any]], str]] = {
+            "nachricht": _vergleichstext, "uhrzeit": lambda a: f"es {a['uhrzeit']} Uhr ist",
             "alle": lambda a: f"{dauertext(a['sekunden'])} vergangen sind",
             "sonne": lambda a: f"die Sonne {'auf' if a['ereignis'] == 'aufgang' else 'unter'}geht" + (
                 f" ({abs(a['versatz'])} Minuten {'davor' if a['versatz'] < 0 else 'danach'})" if a["versatz"] else "")}
@@ -193,7 +198,7 @@ def beschreibung(plan):
     return re.sub(r'["\\]', "'", " ".join(", ".join(teile).split())) + "."
 
 
-def _argumente(x):
+def _argumente(x: dict[str, Any]) -> str:
     teile = [f"feld={s(x['feld'])}"] if x["feld"] else []
     if x["vergleich"]:
         teile.append(f"{x['vergleich']}={s(x['wert']) if isinstance(x['wert'], str) else x['wert']}")
@@ -202,12 +207,12 @@ def _argumente(x):
     return "".join(", " + t for t in teile)
 
 
-def _senden(a):
+def _senden(a: dict[str, Any]) -> str:
     wert = f"einsetzen({s(a['wert'])}, wert)" if "{wert}" in a["wert"] else s(a["wert"])
     return f"self.sende({s(a['topic'])}, {wert}{', behalten=True' if a['behalten'] else ''})"
 
 
-def _umbrochen(text, breite=110):
+def _umbrochen(text: str, breite: int = 110) -> str:
     zeilen, zeile = [], ""
     for wort in text.split():
         if zeile and len(zeile) + len(wort) + 1 > breite:
@@ -218,7 +223,7 @@ def _umbrochen(text, breite=110):
     return "\n".join([*zeilen, zeile])
 
 
-def skript(plan, datei, typen=True):
+def skript(plan: dict[str, Any], datei: str, typen: bool = True) -> str:
     """typen=False: so, wie der Baukasten bis Dezember 2026 geschrieben hat. Damit lassen sich ältere Skripte weiter öffnen."""
     klasse = "".join(t.capitalize() for t in datei.split("_"))
     mit_wert = any("{wert}" in a.get("wert", "") for a in plan["aktionen"])
@@ -254,7 +259,7 @@ def skript(plan, datei, typen=True):
 
 # ---- Test schreiben ----
 
-def _kandidaten(vergleiche, vorhanden):
+def _kandidaten(vergleiche: list[dict[str, Any]], vorhanden: Any) -> Iterator[Any]:
     if vorhanden is not None:
         yield vorhanden
     werte = [v["wert"] for v in vergleiche if v["vergleich"]]
@@ -272,7 +277,7 @@ def _kandidaten(vergleiche, vorhanden):
     yield from ("1", "anders", "noch anders")
 
 
-def _setze_feld(daten, pfad, wert):
+def _setze_feld(daten: dict[str, Any], pfad: str, wert: Any) -> bool:
     teile = pfad.split(".")
     for i, teil in enumerate(teile):
         letzter = i == len(teile) - 1
@@ -289,7 +294,7 @@ def _setze_feld(daten, pfad, wert):
     return True
 
 
-def _nachricht(topic, vergleiche):
+def _nachricht(topic: str, vergleiche: list[dict[str, Any]]) -> tuple[str, dict[str, Any]]:
     """(Nachricht, die alle Vergleiche erfüllt, Werte je Feld)"""
     beispiel = next((v["beispiel"] for v in vergleiche if v["beispiel"]), "")
     mit_feld = any(v["feld"] for v in vergleiche)
@@ -319,14 +324,15 @@ def _nachricht(topic, vergleiche):
     return als_text(werte[None]), werte
 
 
-def _wie_habapp(text):
+def _wie_habapp(text: str) -> Wert:
     """Der Wert, den HABApp aus der Nachricht macht, wieder als Text."""
     from aiomqtt import Message
     from HABApp.mqtt.mqtt_payload import get_msg_payload
-    return get_msg_payload(Message("t", text.encode(), 0, False, 0, None))[1]
+    wert: Wert = get_msg_payload(Message("t", text.encode(), 0, False, 0, None))[1]
+    return wert
 
 
-def test(plan, datei):
+def test(plan: dict[str, Any], datei: str) -> str:
     dauer = sum(a["sekunden"] for a in plan["aktionen"] if a["art"] == "warten")
     bedingt = [b for b in plan["bedingungen"] if b["art"] == "nachricht"]
     zeitarten = {"uhrzeit": "taeglich", "alle": "alle", "sonne": None}
@@ -337,12 +343,12 @@ def test(plan, datei):
                    if x["art"] != "nachricht"}
         if a["art"] != "nachricht":
             aus.discard(zeitarten[a["art"]] or f"bei_sonnen{a['ereignis']}")
-        aus = sorted(aus & benutzt)
+        ohne = sorted(aus & benutzt)
         if any(b["art"] == "zeitfenster" for b in plan["bedingungen"]):
-            aus.append("uhrzeit_zwischen")
-        z += ["", "", f"async def test_ausloeser_{i}(broker, skript{', ohne' if aus else ''}):"]
-        if aus:
-            z.append(f"    ohne({', '.join(map(s, aus))})   # sonst hinge der Test von der Uhrzeit ab")
+            ohne.append("uhrzeit_zwischen")
+        z += ["", "", f"async def test_ausloeser_{i}(broker, skript{', ohne' if ohne else ''}):"]
+        if ohne:
+            z.append(f"    ohne({', '.join(map(s, ohne))})   # sonst hinge der Test von der Uhrzeit ab")
         z.append(f"    skript({s(datei + '.py')})")
         eigen = a["topic"] if a["art"] == "nachricht" else None
         for topic in dict.fromkeys(b["topic"] for b in bedingt if b["topic"] != eigen):
@@ -368,14 +374,14 @@ def test(plan, datei):
     return "\n".join(z) + "\n"
 
 
-def erzeuge(plan, datei=None):
+def erzeuge(plan: dict[str, Any], datei: str | None = None) -> dict[str, str]:
     plan = pruefe(copy.deepcopy(plan))
     datei = datei or dateiname(plan["titel"])
     return {"datei": datei + ".py", "skript": skript(plan, datei), "test": test(plan, datei),
             "beschreibung": beschreibung(plan)}
 
 
-def lies_plan(quelltext, datei):
+def lies_plan(quelltext: str, datei: str) -> dict[str, Any] | None:
     """Der Bauplan eines Skripts, wenn seither niemand den Code von Hand geändert hat."""
     letzte = quelltext.rstrip().rpartition("\n")[2]
     if not letzte.startswith(MARKE):

@@ -20,7 +20,7 @@ SKRIPTE = {
                      "        subprocess.run(['sleep', '987.65'])\n\n\nS()\n"}
 
 
-def laeuft(argument):
+def laeuft(argument: bytes) -> bool:
     """Ob noch ein Programm mit diesem Argument läuft"""
     for datei in Path("/proc").glob("[0-9]*/cmdline"):
         try:
@@ -32,7 +32,7 @@ def laeuft(argument):
 
 
 @pytest.mark.parametrize("art", SKRIPTE)
-async def test_haengendes_skript_wird_erkannt(tmp_path, monkeypatch, art):
+async def test_haengendes_skript_wird_erkannt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, art: str) -> None:
     monkeypatch.setattr(motor, "HAENGT", 10)
     monkeypatch.setattr(motor, "DATEN", tmp_path)
     monkeypatch.setattr(motor, "LAUF", tmp_path / "lauf")
@@ -66,7 +66,7 @@ async def test_haengendes_skript_wird_erkannt(tmp_path, monkeypatch, art):
         await m.beende()
 
 
-def test_geraete_eines_skripts_verschwinden_mit_ihm(tmp_path, monkeypatch):
+def test_geraete_eines_skripts_verschwinden_mit_ihm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(motor, "LAUF", tmp_path / "lauf")
     skript = tmp_path / "skripte/regeln/gruppe.py"
     skript.parent.mkdir(parents=True)
@@ -76,7 +76,7 @@ def test_geraete_eines_skripts_verschwinden_mit_ihm(tmp_path, monkeypatch):
     skript.write_text("# 1", "utf-8")
     m = motor.Motor(None, {}, None, None, None)
 
-    def melde():
+    def melde() -> None:
         m.richte_ein(tmp_path)
         m._meldung("erkannt", {"skript": "gruppe.py", "geraete": [{"titel": "Laden"}]})
     melde()

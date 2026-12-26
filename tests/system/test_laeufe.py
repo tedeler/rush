@@ -1,32 +1,37 @@
 """Ablaufprotokoll: was ein Skript meldet und wie RUSH es ablegt."""
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
 import pytest
 
+from conftest import Broker
 from haus import laeufe
 from haus.regel import Regel
 from zentrale.laeufe import JE_SKRIPT, OHNE_BEFEHL, Laeufe, als_text
 
 
 @pytest.fixture
-def gemeldet(monkeypatch):
+def gemeldet(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     liste = []
     monkeypatch.setattr(laeufe, "melde", lambda quelle, daten: liste.append(daten))
     return liste
 
 
 @pytest.fixture
-async def protokoll(tmp_path):
+async def protokoll(tmp_path: Path) -> AsyncIterator[Laeufe]:
     p = Laeufe(tmp_path / "laeufe.db", lambda *a: pytest.fail(str(a)))
     yield p
     p.ende()
 
 
-async def test_aufruf_mit_allen_schritten(broker, gemeldet, protokoll):
+async def test_aufruf_mit_allen_schritten(broker: Broker, gemeldet: list[Any], protokoll: Laeufe) -> None:
     class R(Regel):
-        def start(self):
+        def start(self) -> None:
             self.wenn("melder", self.los, feld="bewegung", gleich=True)
             self.merke("helligkeit")
 
-        def los(self, wert):
+        def los(self, wert: bool) -> None:
             if self.gilt("helligkeit", kleiner=50):
                 self.nacheinander(lambda: self.sende("licht/set", "ON"), 300, lambda: self.sende("licht/set", "OFF"))
     R()
@@ -50,16 +55,16 @@ async def test_aufruf_mit_allen_schritten(broker, gemeldet, protokoll):
     assert "melder (bewegung) = true" in als_text(protokoll.liste()["laeufe"])
 
 
-async def test_uhr_fehler_und_nur_zuhoeren(broker, gemeldet, monkeypatch):
+async def test_uhr_fehler_und_nur_zuhoeren(broker: Broker, gemeldet: list[Any], monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("NUR_LESEN", "true")
 
     class R(Regel):
-        def start(self):
+        def start(self) -> None:
             self.uhr = self.timer(5, lambda: self.sende("a", 1))
             self.uhr.starte()
             self.alle(60, self.spaeter)
 
-        async def spaeter(self):
+        async def spaeter(self) -> None:
             self.sende("b", {"x": 1})
     R()
     await broker.warte(61)
@@ -71,12 +76,12 @@ async def test_uhr_fehler_und_nur_zuhoeren(broker, gemeldet, monkeypatch):
     assert gemeldet[-1]["text"] == "ZeroDivisionError: division by zero"
 
 
-async def test_ohne_ablauf_nur_fehler(broker, gemeldet, influx):
+async def test_ohne_ablauf_nur_fehler(broker: Broker, gemeldet: list[Any], influx: list[tuple[Any, ...]]) -> None:
     class R(Regel):
-        def start(self):
+        def start(self) -> None:
             self.bei_allen("viel/#", self.viel, ablauf=False)
 
-        def viel(self, topic, wert):
+        def viel(self, topic: str, wert: int) -> None:
             self.influx("m", {}, {"a": 1 / wert}, "anderer")
     R()
     await broker.empfange("viel/a", "2")
@@ -86,13 +91,13 @@ async def test_ohne_ablauf_nur_fehler(broker, gemeldet, influx):
     assert (gemeldet[-2]["topic"], gemeldet[-1]["art"]) == ("viel/b", "fehler")
 
 
-def _aufruf(i, skript="s.py", zeit=None):
+def _aufruf(i: int | str, skript: str = "s.py", zeit: int | None = None) -> dict[str, Any]:
     import time
     return {"lauf": str(i), "skript": skript, "zeit": zeit or time.time(), "art": "aufruf", "anlass": "Nachricht",
             "topic": "t", "wert": str(i)}
 
 
-async def test_aufraeumen_und_seiten(protokoll):
+async def test_aufraeumen_und_seiten(protokoll: Laeufe) -> None:
     for i in range(OHNE_BEFEHL + 50):
         protokoll.dazu(_aufruf(i))
     protokoll.dazu(_aufruf("alt", "alt.py", 1000))
@@ -110,7 +115,7 @@ async def test_aufraeumen_und_seiten(protokoll):
     assert protokoll.liste("s.py")["laeufe"][0]["anlass"] == "Fortsetzung"
 
 
-async def test_beschaedigte_datei(tmp_path):
+async def test_beschaedigte_datei(tmp_path: Path) -> None:
     (tmp_path / "laeufe.db").write_bytes(b"kaputt" * 1000)
     meldungen = []
     p = Laeufe(tmp_path / "laeufe.db", lambda *a: meldungen.append(a))
@@ -119,12 +124,13 @@ async def test_beschaedigte_datei(tmp_path):
     p.ende()
 
 
-async def test_viele_gleiche_schreibzugriffe_stehen_in_einer_zeile(broker, gemeldet, protokoll, influx):
+async def test_viele_gleiche_schreibzugriffe_stehen_in_einer_zeile(broker: Broker, gemeldet: list[Any], protokoll: Laeufe,
+                                                                 influx: list[tuple[Any, ...]]) -> None:
     class R(Regel):
-        def start(self):
+        def start(self) -> None:
             self.bei_allen("akku/+", self.neu, ablauf=False)
 
-        def neu(self, topic, wert):
+        def neu(self, topic: str, wert: int) -> None:
             self.influx("akku", {"topic": topic}, {"value": wert})
     R()
     for wert in range(15):
