@@ -11,6 +11,7 @@ import pytest
 
 from haus import tabellen
 from zentrale import waechter
+from zentrale.mqtt import Beobachter
 from zentrale.waechter import PAUSE, Waechter, rufe
 
 WURZEL = Path(__file__).parents[2]
@@ -150,3 +151,15 @@ async def test_helfer(tmp_path):
         finally:
             helfer.terminate()
             await helfer.wait()
+
+
+@pytest.mark.parametrize("suche, treffer", [
+    ("shelly/status/#", ["shelly/status/a"]), ("+/status/a", ["shelly/status/a"]), ("#", None),
+    ("status 21", ["shelly/status/a"]), ("tele/bad", ["tele/bad/SENSOR"]), ("tele/#/x", [])])
+async def test_live_filter(suche, treffer):
+    e = {"mqtt": {"host": "", "nur_lesen": False}}
+    b = Beobachter(SimpleNamespace(dazu=lambda *a: None), e)
+    for nr, (topic, roh) in enumerate([("shelly/status/a", b"21"), ("tele/bad/SENSOR", b"5")], 1):
+        b.verlauf.append((nr, 1.0, topic, roh, len(roh), False))
+    gefunden = [n["topic"] for n in b.nachrichten(0, suche)["nachrichten"]]
+    assert gefunden == (["shelly/status/a", "tele/bad/SENSOR"] if treffer is None else treffer)

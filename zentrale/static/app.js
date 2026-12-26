@@ -87,11 +87,12 @@ function maleRahmen() {
     : status.startet_neu ? h("div", {class: "getrennt", role: "status"}, "Eine neue Version startet …")
       : status.vorgang && h("div", {class: "vorgang", role: "status"}, h("span", {class: "dreher"}), status.vorgang.text + " …"))
 }
+let versatz = 0      // Uhr von RUSH gegenüber der des Browsers
 async function hole() {
   try {
     const neu = await api("status")
     if (status && neu.lauf !== status.lauf && !neu.startet_neu) { location.reload(); return }
-    status = neu; getrennt = false
+    status = neu; getrennt = false; versatz = neu.jetzt - Date.now() / 1000
   } catch (f) { if (f.code !== 401) getrennt = true }
 }
 async function takt() {
@@ -274,7 +275,7 @@ async function editorSeite(e, s, datei) {
 }
 
 // ---------- Live ----------
-BAU.live = (e, s) => live(e, s, {kopf, status: () => status, hole, uebersetze, sende, kopiere})
+BAU.live = (e, s, filter = "") => live(e, s, {filter, kopf, status: () => status, hole, uebersetze, sende, kopiere})
 
 // ---------- Topics ----------
 BAU.topics = async (e, s, teil, wort) => {
@@ -366,6 +367,8 @@ async function statistik(e, s, reiter) {
   s.neu = () => lade().catch(() => { zuletzt = 0 }); await lade()
 }
 const kopiere = async t => { try { await navigator.clipboard.writeText(t); hinweis("Kopiert") } catch { hinweis("Kopieren geht nur über HTTPS", true) } }
+/** Restzeit zum Mitlesen: 0:42, 12:05, 3:07 Std. */
+const restzeit = s => { s = Math.max(0, Math.round(s)); const zwei = n => String(n).padStart(2, "0"); return s < 3600 ? `${Math.floor(s / 60)}:${zwei(s % 60)} min` : s < 172800 ? `${Math.floor(s / 3600)}:${zwei(Math.floor(s % 3600 / 60))} Std.` : `${Math.floor(s / 86400)} Tage` }
 const dauer = s => s % 86400 === 0 ? mehrzahl(s / 86400, "Tag", "Tage") : s % 3600 === 0 ? mehrzahl(s / 3600, "Stunde", "Stunden") : s % 60 === 0 ? mehrzahl(s / 60, "Minute", "Minuten") : s + " s"
 function sende(topic, wert) {
   const t = h("input", {value: topic, required: true}), w = h("textarea", {rows: 4}), b = haken("Am Broker speichern", false, "Neue Empfänger bekommen den Wert dann sofort (retained)")
@@ -436,15 +439,27 @@ BAU.ueberwachung = async (e, s) => {
   let tab = await api("tabellen")
   if (seite !== s) return
   const danach = async () => { tab = await api("tabellen"); await hole(); teil.forEach(t => t.neu()) }
-  const zeile = (w, tun) => h("li", {}, h("button", {type: "button", class: "haupt-text", onclick: tun}, h("b", {}, w.name), h("span", {}, w.ziel)), w.stumm_nach && h("span", {class: "leise klein"}, "Alarm nach " + dauer(w.stumm_nach)), w.zeit && h("span", {class: "leise klein"}, "seit " + new Date(w.zeit * 1000).toLocaleString("de-DE", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})), wacheMarke(w))
-  const sortiert = art => status.wache.filter(w => w.art === art).sort((a, b) => (b.zustand === "gestört") - (a.zustand === "gestört") || a.name.localeCompare(b.name))
+  // Die Restzeit läuft im Sekundentakt weiter, ohne dass die Liste dafür neu gemalt wird
+  const uhren = new Map(), ticke = () => { for (const [k, t] of uhren) {
+    if (!t.isConnected) { uhren.delete(k); continue }
+    const w = status.wache.find(w => w.art + w.name === k); if (!w) continue
+    const rest = w.alarm_um && w.alarm_um - Date.now() / 1000 - versatz, knapp = rest != null && (w.fehler || rest < w.stumm_nach / 5)
+    t.className = "frist klein " + (knapp ? "knapp" : "leise")
+    setze(t, w.art === "dienst" ? w.zustand === "gestört" ? /refused/i.test(w.grund) ? "Verbindung abgelehnt" : w.grund || "" : w.fehler ? `${w.fehler} von ${w.fehlversuche} Fehlversuchen, Alarm in ${restzeit(rest)}` : w.geprueft ? "Geprüft " + vor(w.geprueft - versatz) : ""
+      : w.zustand === "gestört" ? `Alarm nach ${dauer(w.stumm_nach)}` : rest == null ? "Wartet auf Verbindung" : [`Alarm in ${restzeit(rest)}`, h("progress", {max: w.stumm_nach, value: Math.max(0, Math.min(w.stumm_nach, rest)), "aria-hidden": "true"})])
+  } }
+  const zeile = (w, tun) => { const k = w.art + w.name, t = h("span", {title: w.stumm_nach && `Alarm nach ${dauer(w.stumm_nach)} ohne Nachricht`}); uhren.set(k, t)
+    return h("li", {}, h("div", {class: "haupt-text"}, h("button", {type: "button", class: "name", onclick: tun, title: "Bearbeiten"}, h("b", {}, w.name)), h("span", {}, w.art === "dienst" ? w.ziel : h("a", {href: "#live/" + encodeURIComponent(w.ziel), title: "In Live ansehen"}, w.ziel))), t, w.zeit && h("span", {class: "leise klein"}, "seit " + new Date(w.zeit * 1000).toLocaleString("de-DE", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})), wacheMarke(w)) }
+  const fest = ({alarm_um, geprueft, fehler, grund, ...w}) => w
+  const sortiert = art => status.wache.filter(w => w.art === art).map(fest).sort((a, b) => (b.zustand === "gestört") - (a.zustand === "gestört") || a.name.localeCompare(b.name))
   const teil = [bereich(() => sortiert("dienst"), () => { const l = sortiert("dienst"); return l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => dienst(tab.dienste.find(d => d.name === w.name) || {}, danach, w.name)))) : h("div", {class: "leer"}, h("p", {}, "Noch kein Dienst eingetragen.")) }),
     bereich(() => [sortiert("gruppe"), status.neustart, status.mqtt.nur_lesen], () => { const l = sortiert("gruppe"), n = status.neustart; return [l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => gruppe(tab.gruppen.find(g => g.name === w.name) || {}, danach, w.name)))) : h("div", {class: "leer"}, h("p", {}, "Noch keine Gruppe eingetragen.")),
       l.some(w => w.neustart) && h("p", {class: "leise klein", style: "margin-top:10px"}, !n.an ? ["Der Neustart des Brokers ist noch nicht eingerichtet. ", h("a", {href: "#einstellungen"}, "Einrichten")] : status.mqtt.nur_lesen ? "Solange „Nur zuhören“ an ist, startet RUSH den Broker nicht neu." : n.fehler ? "Letzter Neustart des Brokers fehlgeschlagen: " + n.fehler : n.letzter ? "Broker zuletzt neu gestartet " + vor(n.letzter) : "RUSH startet den Broker bei Funkstille neu.")] }),
     bereich(() => sortiert("geraet"), () => { const l = sortiert("geraet"); return l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => { const x = tab.werte.find(y => y.nach === "haus/" + w.name); if (x) uebersetze(x, danach, x.nach) }))) : h("div", {class: "leer"}, h("p", {}, "Wähle beim Vereinheitlichen eines Topics „Bei Funkstille“ eine Zeit. Dann erscheint das Gerät hier.")) })]
   setze(e, kopf("Überwachung", "Störungen erscheinen hier und in Home Assistant als Problem-Sensor.", h("div", {class: "reihe"}, knopf("Als Text", ev => mache(ev, () => alsText(danach)), {art: "blass", titel: "Alle Dienste und Gruppen auf einmal bearbeiten"}), knopf("Gruppe hinzufügen", () => gruppe({}, danach)), knopf("Dienst hinzufügen", () => dienst({}, danach), {art: "haupt"}))),
     h("section", {}, h("h2", {style: "margin-bottom:10px"}, "Dienste"), teil[0]), h("section", {class: "abschnitt"}, h("h2", {}, "Topic-Gruppen"), teil[1]), h("section", {class: "abschnitt"}, h("h2", {}, "Geräte"), teil[2]))
-  s.neu = () => teil.forEach(t => t.neu())
+  ticke(); const uhrwerk = setInterval(ticke, 1000); s.ende = () => clearInterval(uhrwerk)
+  s.neu = () => { teil.forEach(t => t.neu()); ticke() }
 }
 async function alsText(danach) {
   const pfad = "skripte/tabellen/dienste.yml", d = await api("datei?pfad=" + pfad), text = h("textarea", {rows: 18, spellcheck: "false", style: "font-family:var(--mono);font-size:13px;white-space:pre"}); text.value = d.inhalt || ""

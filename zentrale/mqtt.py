@@ -159,11 +159,17 @@ class Beobachter:
                 "retained": t["retained"], "anzahl": t["anzahl"]}
 
     def nachrichten(self, ab, suche="", grenze=300):
-        """Die neuesten Nachrichten nach der Nummer ab, älteste zuerst."""
-        worte, gefunden = suche.lower().split(), []
+        """Die neuesten Nachrichten nach der Nummer ab, älteste zuerst.
+
+        suche: Wörter aus Topic oder Inhalt, oder ein Topic-Filter wie shelly/# oder tele/+/SENSOR"""
+        suche = suche.strip()
+        filter_ = suche if {"+", "#"} & set(suche.split("/")) and "#" not in suche[:-1] else None
+        worte, gefunden = [] if filter_ else suche.lower().split(), []
         for nr, zeit, topic, roh, laenge, gespeichert in reversed(self.verlauf):
             if nr <= ab or len(gefunden) >= grenze:
                 break
+            if filter_ and not aiomqtt.Topic(topic).matches(filter_):
+                continue
             wert, binaer = lesbar(roh, laenge)
             text = f"{topic} {wert}".lower() if worte else ""
             if all(w in text for w in worte):

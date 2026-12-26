@@ -36,6 +36,8 @@ class Motor:
         self.fehler = {}              # Skript → letzter Fehler
         self.geladen = {}             # Skript → Zeitpunkt
         self.influx = {}              # letzter Stand der Übertragung nach InfluxDB
+        self.dienste = {}             # {Name: letzte Prüfung}
+        self.geraete = {}             # {Name: Beginn der laufenden Frist}
         self._letzter = None          # Skript, zu dem gerade ein Traceback durchläuft
         self._schloss = asyncio.Lock()
 
@@ -117,7 +119,7 @@ class Motor:
         self._setze("startet")
         self.fehler.clear()
         self.geladen.clear()
-        self.influx = {}
+        self.influx, self.dienste, self.geraete = {}, {}, {}
         mqtt = self.einstellungen["mqtt"]
         (DATEN / "log").mkdir(exist_ok=True)
         self.prozess = await asyncio.create_subprocess_exec(
@@ -147,6 +149,10 @@ class Motor:
     def _meldung(self, art, daten):
         if art == "influx":
             self.influx = daten
+        elif art == "dienst":
+            self.dienste[daten["name"]] = daten
+        elif art == "geraet":
+            self.geraete[daten["name"]] = daten["zeit"]
         elif art == "lauf":
             self.laeufe.dazu(daten)
 

@@ -1,4 +1,5 @@
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 from haus.ueberwachung import DienstWaechter, GeraeteWaechter, Lebenszeichen, pruefe
@@ -93,3 +94,21 @@ async def test_pruefe_http(status, ok):
     async with await asyncio.start_server(antworte, "127.0.0.1", 0) as server:
         port = server.sockets[0].getsockname()[1]
         assert await pruefe({"http": f"http://127.0.0.1:{port}/"}) == (None if ok else f"HTTP {status}")
+
+
+async def test_fristen_werden_gemeldet(broker, monkeypatch):
+    gemeldet = []
+    monkeypatch.setattr("haus.ueberwachung.melde", lambda art, daten: gemeldet.append((art, daten)))
+
+    async def pruefer(_dienst):
+        return "HTTP 502"
+    DienstWaechter([{"name": "gitea", "http": "https://x"}], pruefer)
+    await broker.warte(70)
+    assert [d["fehler"] for art, d in gemeldet if art == "dienst"] == [1, 2]
+    gemeldet.clear()
+    GeraeteWaechter([BAD])
+    monkeypatch.setattr("haus.ueberwachung.time", SimpleNamespace(time=lambda: 2e9))
+    await broker.empfange("tele/bad/SENSOR", '{"AM2301":{}}')          # unbrauchbar, Frist läuft weiter
+    assert len(gemeldet) == 1
+    await broker.empfange("tele/bad/SENSOR", '{"AM2301":{"Temperature":21.5}}')
+    assert gemeldet[1:] == [("geraet", {"name": "bad/temperatur", "zeit": 2e9})]

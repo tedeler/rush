@@ -1,11 +1,13 @@
 import asyncio
 import logging
 import re
+import time
 
 import aiohttp
 import HABApp
 from HABApp.mqtt.events import MqttValueUpdateEventFilter
 
+from haus.laeufe import melde
 from haus.tabellen import PREFIX, wandle
 
 log = logging.getLogger("haus.ueberwachung")
@@ -47,6 +49,15 @@ class GeraeteWaechter(HABApp.Rule):
         uhr = self.run.countdown(
             e["stumm_nach"], lambda: melder.melde(True, f"(seit {e['stumm_nach']} s kein Wert)"))
         uhr.reset()
+        gemeldet = 0
+
+        def frist_neu():
+            """Sagt der Oberfläche, ab wann die Frist läuft, bei schnellen Geräten höchstens alle 2 s."""
+            nonlocal gemeldet
+            if time.time() - gemeldet >= 2:
+                gemeldet = time.time()
+                melde("geraet", {"name": pfad, "zeit": gemeldet})
+        frist_neu()
 
         def nachricht(ereignis):
             try:
@@ -54,6 +65,7 @@ class GeraeteWaechter(HABApp.Rule):
             except (LookupError, ValueError):
                 return
             uhr.reset()
+            frist_neu()
             melder.melde(False)
 
         self.listen_event(e["von"], nachricht, MqttValueUpdateEventFilter())
@@ -90,11 +102,11 @@ class DienstWaechter(HABApp.Rule):
 
     async def _runde(self, d, stand):
         grund = await self._pruefer(d)
+        stand["fehler"] = 0 if grund is None else stand["fehler"] + 1
+        melde("dienst", {"name": d["name"], "zeit": time.time(), "fehler": stand["fehler"], "grund": grund})
         if grund is None:
-            stand["fehler"] = 0
             stand["melder"].melde(False)
             return
-        stand["fehler"] += 1
         if stand["fehler"] >= d.get("fehlversuche", 3):
             stand["melder"].melde(True, f"({grund})")
 

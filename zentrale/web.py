@@ -164,19 +164,31 @@ async def status(anfrage):
     skripte = await _skripte(z)
     topics = tabellen.lies(await z.repo.datei("main", tabellen.TOPICS))
     dienste = tabellen.lies(await z.repo.datei("main", tabellen.DIENSTE))
-    wache = []
+    wache, b = [], z.beobachter
+
+    def alarm(zustand, beginn, frist):
+        return beginn + frist if b.verbunden and beginn and zustand != "gestört" else None
+
     for d in dienste.get("dienste") or []:
         wache.append({"art": "dienst", "name": d["name"], "ziel": d.get("http") or d.get("tcp"),
-                      **meldungen.get(f"dienst/{d['name']}", {"zustand": "unbekannt", "zeit": None})})
+                      **(m := meldungen.get(f"dienst/{d['name']}", {"zustand": "unbekannt", "zeit": None}))})
+        p, versuche = z.motor.dienste.get(d["name"]), d.get("fehlversuche", 3)
+        if p:
+            wache[-1].update(geprueft=p["zeit"], fehler=p["fehler"], fehlversuche=versuche, grund=p["grund"],
+                             alarm_um=p["zeit"] + (versuche - p["fehler"]) * d.get("alle", 60)
+                             if p["fehler"] and m["zustand"] != "gestört" else None)
     for g in dienste.get("gruppen") or []:
         wache.append({"art": "gruppe", "name": g["name"], "ziel": g["topic"], "stumm_nach": g["stumm_nach"],
                       "neustart": g.get("neustart", False),
-                      **z.waechter.stand.get(g["name"], {"zustand": "unbekannt", "zeit": None})})
+                      **(m := z.waechter.stand.get(g["name"], {"zustand": "unbekannt", "zeit": None})),
+                      "alarm_um": alarm(m["zustand"], max(b.gruppen.get(g["topic"]) or 0, b.verbunden_seit),
+                                        g["stumm_nach"])})
     for e in topics.get("werte") or []:
         if "stumm_nach" in e:
             name = e["nach"].removeprefix("haus/")
             wache.append({"art": "geraet", "name": name, "ziel": e["von"], "stumm_nach": e["stumm_nach"],
-                          **meldungen.get(f"geraet/{name}", {"zustand": "unbekannt", "zeit": None})})
+                          **(m := meldungen.get(f"geraet/{name}", {"zustand": "unbekannt", "zeit": None})),
+                          "alarm_um": alarm(m["zustand"], z.motor.geraete.get(name), e["stumm_nach"])})
     m = z.einstellungen["mqtt"]
     return web.json_response({
         "version": z.nummer, "sha": aktiv()["aktiv"], "lauf": WURZEL.name, "vorgang": z.vorgang,
@@ -186,7 +198,7 @@ async def status(anfrage):
         "mqtt": {"eingerichtet": bool(m["host"]), "host": m["host"], "verbunden": z.beobachter.verbunden,
                  "fehler": z.beobachter.fehler, "topics": len(z.beobachter.topics), "nur_lesen": m["nur_lesen"]},
         "influx": {"eingerichtet": bool(z.einstellungen["influx"]["url"]), **z.motor.influx},
-        "wache": wache, "skripte": skripte, "uebersetzt": len(topics.get("werte") or []),
+        "jetzt": time.time(), "wache": wache, "skripte": skripte, "uebersetzt": len(topics.get("werte") or []),
         "server": {k: {"name": n, "eingerichtet": bool(z.einstellungen["git"][k]["url"]),
                        **{x: y for x, y in z.server.get(k, {}).items() if x != "pruefung"}}
                    for k, n in SERVER.items()},

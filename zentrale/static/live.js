@@ -55,9 +55,9 @@ function menue(x, y, n, punkte) {
   return m
 }
 
-export async function live(e, s, {kopf, status, hole, uebersetze, sende, kopiere}) {
+export async function live(e, s, {filter, kopf, status, hole, uebersetze, sende, kopiere}) {
   // ---------- Nachrichten ----------
-  const suche = h("input", {type: "search", placeholder: "Filtern nach Topic oder Inhalt", "aria-label": "Nachrichten filtern", oninput: () => { clearTimeout(suche.t); suche.t = setTimeout(neuLaden, 250) }})
+  const suche = h("input", {type: "search", value: filter, placeholder: "Filtern nach Topic oder Inhalt", "aria-label": "Nachrichten filtern", title: "Auch mit Platzhaltern: shelly/# oder tele/+/SENSOR", oninput: () => { clearTimeout(suche.t); suche.t = setTimeout(neuLaden, 250) }})
   const liste = h("div", {class: "strom"}), lage = h("p", {class: "leise klein", "aria-live": "off"})
   const pauseKnopf = knopf("Anhalten", () => { angehalten = !angehalten; setze(pauseKnopf, angehalten ? "Weiter" : "Anhalten"); male() })
   let ab = 0, wartend = [], angehalten = false, maus = false, offen = null, holt = false, runde = 0, gezeigt = 0
