@@ -128,7 +128,7 @@ def verfasse_bericht(s, punkte, tagebuch, seit, jetzt, adresse):
     kurz = [zahl(len(x), *w) for x, w in ((schlecht, ("Problem", "Probleme")), (fehler, ("Fehler", "Fehler")),
                                           (warnungen, ("Warnung", "Warnungen"))) if x]
     m, wache, skripte = s["mqtt"], s["wache"], s["skripte"]
-    alarme = [(w, n) for w in wache if (n := sum(a["beginn"] >= seit for a in w["alarme"]))]
+    alarme = [(w, n) for w in wache if (n := sum(b >= seit for b in w["beginne"]))]
     je = {z: sum(k["zustand"] == z for k in skripte) for z in ("läuft", "fehler", "aus")}
     offen = {p for p, x in punkte.items() if x["zustand"] == "schlecht"}
     gestoert = sum(f"{w['art']}/{w['name']}" in offen for w in wache)

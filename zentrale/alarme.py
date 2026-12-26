@@ -15,6 +15,11 @@ class Alarme:
         except ValueError:
             self.daten = {}
             melde("Die Liste der Alarme war beschädigt und beginnt neu", "WARNING")
+        self.datei_zurueckgesetzt = datei.with_name("alarme_zurueckgesetzt.json")
+        try:
+            self.zurueckgesetzt = lies_json(self.datei_zurueckgesetzt).get("zeit")
+        except ValueError:
+            self.zurueckgesetzt = None
 
     def setze(self, pfad, gestoert, grund=""):
         """Nur ein Wechsel zählt. Wer nach einem Neustart noch gestört ist, bekommt keinen zweiten Alarm."""
@@ -33,7 +38,14 @@ class Alarme:
         except OSError as fehler:                # die Überwachung selbst muss weiterlaufen
             self._melde(f"Alarme lassen sich nicht speichern: {fehler}", "WARNING")
 
+    def setze_zurueck(self):
+        """Blendet alles aus, was schon vorbei ist. Gelöscht wird nichts, denn der Tagesbericht zählt weiter alle Alarme."""
+        jetzt = self.uhr()
+        schreibe_json(self.datei_zurueckgesetzt, {"zeit": jetzt})
+        self.zurueckgesetzt = jetzt
+
     def stand(self, pfad, letzte=20):
-        """Anzahl der Alarme im letzten Jahr und die neuesten zuerst"""
-        liste = [a for a in self.daten.get(pfad, []) if a["beginn"] > self.uhr() - TAGE * 86400]
-        return {"anzahl": len(liste), "alarme": liste[:-letzte - 1:-1]}
+        """Anzahl der Alarme im letzten Jahr und die neuesten zuerst, ohne zurückgesetzte. beginne: die neuesten mit ihnen"""
+        alle = [a for a in self.daten.get(pfad, []) if a["beginn"] > self.uhr() - TAGE * 86400]
+        liste = [a for a in alle if a["ende"] is None or a["ende"] > (self.zurueckgesetzt or 0)]
+        return {"anzahl": len(liste), "alarme": liste[:-letzte - 1:-1], "beginne": [a["beginn"] for a in alle[:-letzte - 1:-1]]}

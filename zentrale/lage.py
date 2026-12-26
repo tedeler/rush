@@ -95,6 +95,7 @@ async def stand(z):
         "server": {k: {"name": n, "eingerichtet": bool(z.einstellungen["git"][k]["url"]),
                        **{x: y for x, y in z.server.get(k, {}).items() if x != "pruefung"}}
                    for k, n in SERVER.items()},
+        "alarme_zurueckgesetzt": z.alarme.zurueckgesetzt,
         "neustart": {"an": z.einstellungen["neustart"]["an"], "letzter": z.waechter.neustart["letzter"],
                      "fehler": z.waechter.neustart["fehler"]},
         "quelle": z.quelle, "update": z.einstellungen["update"], "letzter_abgleich": z.letzter_abgleich,

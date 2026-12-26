@@ -199,7 +199,7 @@ def test_alarme_zaehlen_nur_wechsel(tmp_path):
 
     a = neu()
     a.setze("dienst/gitea", False)
-    assert a.stand("dienst/gitea") == {"anzahl": 0, "alarme": []}
+    assert a.stand("dienst/gitea") == {"anzahl": 0, "alarme": [], "beginne": []}
     a.setze("dienst/gitea", True, "HTTP 502")
     zeit.jetzt += 60
     a = neu()                                      # Neustart während der Störung: kein zweiter Alarm
@@ -207,7 +207,7 @@ def test_alarme_zaehlen_nur_wechsel(tmp_path):
     a.setze("dienst/gitea", False)
     a.setze("dienst/gitea", False)
     assert neu().stand("dienst/gitea") == {
-        "anzahl": 1, "alarme": [{"beginn": 1e9, "ende": 1e9 + 60, "grund": "HTTP 502"}]}
+        "anzahl": 1, "alarme": [{"beginn": 1e9, "ende": 1e9 + 60, "grund": "HTTP 502"}], "beginne": [1e9]}
     for _ in range(JE_EINTRAG + 5):
         zeit.jetzt += 10
         a.setze("dienst/gitea", True)
@@ -216,6 +216,28 @@ def test_alarme_zaehlen_nur_wechsel(tmp_path):
     assert stand["anzahl"] == JE_EINTRAG and len(stand["alarme"]) == 20 and stand["alarme"][0]["beginn"] == zeit.jetzt
     zeit.jetzt += 366 * 86400
     assert a.stand("dienst/gitea")["anzahl"] == 0
+
+
+def test_alarme_zuruecksetzen(tmp_path):
+    zeit = SimpleNamespace(jetzt=1e9)
+
+    def neu():
+        return Alarme(tmp_path / "alarme.json", lambda *a: pytest.fail(str(a)), lambda: zeit.jetzt)
+    a = neu()
+    assert a.zurueckgesetzt is None
+    for pfad in ("dienst/vorbei", "dienst/dauert"):
+        a.setze(pfad, True, "HTTP 502")
+    zeit.jetzt += 60
+    a.setze("dienst/vorbei", False)
+    a.setze_zurueck()
+    a = neu()                                      # gilt auch nach einem Neustart
+    assert a.zurueckgesetzt == 1e9 + 60
+    assert a.stand("dienst/vorbei") == {"anzahl": 0, "alarme": [], "beginne": [1e9]}      # der Tagesbericht zählt ihn noch
+    assert a.stand("dienst/dauert")["anzahl"] == 1
+    zeit.jetzt += 60
+    a.setze("dienst/dauert", True)                 # noch dieselbe Störung, also kein neuer Alarm
+    a.setze("dienst/vorbei", True)
+    assert a.stand("dienst/dauert")["anzahl"] == 1 and a.stand("dienst/vorbei")["anzahl"] == 1
 
 
 async def test_gruppen_melden_alarme(w, tmp_path):
