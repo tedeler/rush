@@ -6,7 +6,6 @@ import time
 from collections import Counter
 
 from haus.wandeln import ZAHL as MIT_EINHEIT
-
 from zentrale.tabellen import flach
 
 MAX_TOPICS, MAX_FELDER, MAX_BEISPIEL, MAX_ZEILEN = 10000, 60, 500, 1500

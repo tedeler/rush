@@ -55,7 +55,7 @@ class Motor:
         quelle = ordner / "skripte"
         for datei in quelle.glob("tabellen/*.yml"):
             _schreibe(LAUF / "tabellen" / datei.name, datei.read_text("utf-8"))
-        aus = ausgeschaltet((quelle / "tabellen/ausgeschaltet.yml"))
+        aus = ausgeschaltet(quelle / "tabellen/ausgeschaltet.yml")
         soll = {d.name: d.read_text("utf-8") for d in quelle.glob("regeln/*.py") if d.name not in aus}
         # HABApp lädt eine Datei nur bei neuem Inhalt. Die Prüfsumme sorgt dafür, dass neue Tabellen ankommen.
         summe = hashlib.sha256()

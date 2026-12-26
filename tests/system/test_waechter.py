@@ -4,6 +4,7 @@ import json
 import os
 import socket
 import sys
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -65,7 +66,7 @@ async def test_funkstille_startet_den_broker_neu(w):
     assert werte(w, "shelly") == ["ok", "gestört"] and len(w.rufe) == 1
     # Hilft es nicht, werden die Abstände länger
     await w.warte(PAUSE * 7 + 60, ["zaehler/#"])
-    assert [round((b - a) / PAUSE) for a, b in zip(w.rufe, w.rufe[1:])] == [1, 2, 4]
+    assert [round((b - a) / PAUSE) for a, b in pairwise(w.rufe)] == [1, 2, 4]
     await w.warte(10, ["shelly/#", "zaehler/#"])
     assert werte(w, "shelly") == ["ok", "gestört", "ok"] and w.neustart["pause"] == PAUSE
 
@@ -168,7 +169,10 @@ async def test_live_filter(suche, treffer):
 
 def test_alarme_zaehlen_nur_wechsel(tmp_path):
     zeit = SimpleNamespace(jetzt=1e9)
-    neu = lambda: Alarme(tmp_path / "alarme.json", lambda *a: pytest.fail(str(a)), lambda: zeit.jetzt)
+
+    def neu():
+        return Alarme(tmp_path / "alarme.json", lambda *a: pytest.fail(str(a)), lambda: zeit.jetzt)
+
     a = neu()
     a.setze("dienst/gitea", False)
     assert a.stand("dienst/gitea") == {"anzahl": 0, "alarme": []}
