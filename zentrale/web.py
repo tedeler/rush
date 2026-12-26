@@ -619,7 +619,8 @@ async def zeige_vorschlaege(anfrage):
     punkte, _ = await _punkte_und_szenen(z)
     t = tabellen.lies(await z.repo.datei("main", tabellen.TOPICS))
     topics = _texte(z)
-    gefunden = vorschlaege.finde(topics, punkte, t.get("werte") or [], t.get("befehle") or [], await _muster(z))
+    gefunden = vorschlaege.finde(topics, punkte, t.get("werte") or [], t.get("befehle") or [], await _muster(z),
+                                 z.motor.erkannt)
     return web.json_response(_mit_wert(gefunden, topics))
 
 

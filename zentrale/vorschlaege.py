@@ -262,9 +262,9 @@ def _ccu_jack(liste, topic, roh, _):
         liste.dazu("CCU-Jack", name, KEIN_SCHLOSS + " Ein Kontakt meldet zwar STATE, lässt sich aber nicht setzen.", **gemein,
                    heikel=True, typ="schalter", an="true", aus="false")
     elif letzter == "LEVEL" and _art(wert) == "zahl":
-        liste.dazu("CCU-Jack", name, "0 bis 1. Rollladen oder Licht? Bitte auswählen. "
+        liste.dazu("CCU-Jack", name, "Rollladen oder Licht? Bitte auswählen. "
                    "Bei Homematic IP meldet oft ein anderer Kanal, als geschaltet wird.", **gemein,
-                   typ="zahl", min=0, max=1, toleranz=0.02)
+                   typ="zahl", min=0, max=100, toleranz=2, faktor=100, einheit="%")
     elif letzter in ("SET_POINT_TEMPERATURE", "SET_TEMPERATURE") and _art(wert) == "zahl":
         liste.dazu("CCU-Jack", name, **gemein, typ="zahl", min=4.5, max=30.5, toleranz=0.25, einheit="°C")
 
@@ -315,6 +315,20 @@ def _muster(liste, topics, muster):
                 liste.dazu(f"Regel {m['name']}", titel, lesen=topic, setzen=fund.expand(m["setzen"]), **rest)
 
 
+def _skripte(liste, erkannt):
+    """Was Skripte mit erkenne() gefunden haben. gehoert_zu nennt dort einen Titel, hier den Namen."""
+    for skript, geraete in erkannt.items():
+        namen = {}
+        for e in sorted(geraete, key=lambda e: "gehoert_zu" in e):
+            mehr = {k: v for k, v in e.items() if k not in ("titel", "gehoert_zu")}
+            if "gehoert_zu" in e:
+                if e["gehoert_zu"] not in namen:
+                    continue
+                mehr["gehoert_zu"] = namen[e["gehoert_zu"]]
+            if name := liste.dazu(f"Skript {skript}", e["titel"], **mehr):
+                namen[e["titel"]] = name
+
+
 def _mit_set(liste, topics, benutzt):
     """X und X/set oder X/state und X/set: Das Muster ist verbreitet, aber der Inhalt ist geraten."""
     for topic, roh in topics.items():
@@ -335,9 +349,10 @@ def _mit_set(liste, topics, benutzt):
             liste.dazu("Topic mit /set", basis.strip("/").replace("/", " "), hinweis, lesen=topic, setzen=ziel, typ=typ, **mehr)
 
 
-def finde(topics, vorhanden, werte=(), befehle=(), muster=()):
+def finde(topics, vorhanden, werte=(), befehle=(), muster=(), erkannt=None):
     """topics: {Topic: Text der letzten Nachricht}, vorhanden: {Name: Datenpunkt}. [{eintrag, quelle, hinweis, geraeteart}]"""
     liste = _Liste(vorhanden)
+    _skripte(liste, erkannt or {})
     _muster(liste, topics, muster)
     _uebersetzungen(liste, werte, befehle)
     for erkenne in (_discovery, _homie, _ccu_jack, _shelly, _tasmota):

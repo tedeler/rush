@@ -64,3 +64,28 @@ async def test_haengendes_skript_wird_erkannt(tmp_path, monkeypatch, art):
         assert art == "ablauf" or not laeuft(b"987.65")
     finally:
         await m.beende()
+
+
+def test_geraete_eines_skripts_verschwinden_mit_ihm(tmp_path, monkeypatch):
+    monkeypatch.setattr(motor, "LAUF", tmp_path / "lauf")
+    skript = tmp_path / "skripte/regeln/gruppe.py"
+    skript.parent.mkdir(parents=True)
+    (tmp_path / "skripte/tabellen").mkdir()
+    (tmp_path / "habapp/rules").mkdir(parents=True)
+    (tmp_path / "habapp/rules/system.py").touch()
+    skript.write_text("# 1", "utf-8")
+    m = motor.Motor(None, {}, None, None, None)
+
+    def melde():
+        m.richte_ein(tmp_path)
+        m._meldung("erkannt", {"skript": "gruppe.py", "geraete": [{"titel": "Laden"}]})
+    melde()
+    m.richte_ein(tmp_path)
+    assert m.erkannt["gruppe.py"]
+    skript.write_text("# 2", "utf-8")
+    m.richte_ein(tmp_path)
+    assert not m.erkannt
+    melde()
+    skript.unlink()
+    m.richte_ein(tmp_path)
+    assert not m.erkannt

@@ -160,7 +160,7 @@ async function datenpunkte(e, s, reiter, m) {
     setze(funde, h("div", {class: "reihe vorschlag-kopf"}, filter, art, alleWaehlen, alle.some(v => !v.eintrag.setzen) && messwerte, nimm), platz); knopftext(); male()
   }
   setze(e, m.kopf("Szenen", "Datenpunkte sagen RUSH, was die Nachrichten bedeuten: wo ein Wert steht und wie man ihn setzt.", knopf("Von Hand anlegen", () => punkt({typ: "schalter"}, danach, null, []), {art: "haupt"})), reiter, liste,
-    h("section", {class: "abschnitt"}, h("div", {class: "seitenkopf", style: "margin:0 0 12px"}, h("div", {}, h("h2", {}, "Regeln für mehrere Geräte"), h("p", {class: "leise klein"}, "Ein regulärer Ausdruck beschreibt die Topics gleichartiger Geräte. Neue Treffer erscheinen unten als Vorschlag.")), knopf("Regel anlegen", () => regel({typ: "zahl", geraeteart: "rollladen", min: 0, max: 100, toleranz: 2, einheit: "%"}, danach))), regeln),
+    h("section", {class: "abschnitt"}, h("div", {class: "seitenkopf", style: "margin:0 0 12px"}, h("div", {}, h("h2", {}, "Regeln für mehrere Geräte"), h("p", {class: "leise klein"}, "Ein regulärer Ausdruck beschreibt die Topics gleichartiger Geräte. Neue Treffer erscheinen unten als Vorschlag.", " Für Sonderfälle gibt es bei den ", h("a", {href: "#skripte"}, "Skripten"), " die Vorlage „Gerätegruppe“.")), knopf("Regel anlegen", () => regel({typ: "zahl", geraeteart: "rollladen", min: 0, max: 100, toleranz: 2, einheit: "%"}, danach))), regeln),
     h("section", {class: "abschnitt"}, h("h2", {}, "Am Broker erkannt"), h("p", {class: "leise klein", style: "margin:-6px 0 12px"}, "Vorschläge. Erst was du bestätigst, kann eine Szene oder ein Skript benutzen."), funde))
   await lade(); await suche(); s.neu = () => lade().catch(() => {})
 }
@@ -171,13 +171,13 @@ function punkt(p, danach, alt, andere) {
   const lesen = t("lesen", {required: true, placeholder: "zigbee2mqtt/stehlampe"}), felder = {feld: t("feld", {placeholder: "state"}), setzen: t("setzen", {placeholder: "zigbee2mqtt/stehlampe/set"}), vorlage: t("vorlage", {placeholder: '{"state":"{wert}"}'}),
     ersatz: t("ersatz"), ersatz_feld: t("ersatz_feld"), einheit: t("einheit", {placeholder: "%"})}
   const schalt = {an: t("an", {placeholder: "ON"}), aus: t("aus", {placeholder: "OFF"}), meldet_an: t("meldet_an", {placeholder: "ON, true, 1 …"}), meldet_aus: t("meldet_aus", {placeholder: "OFF, false, 0 …"})}
-  const zahlen = Object.fromEntries(["min", "max", "toleranz"].map(k => [k, t(k, {type: "number", step: "any"})]))
+  const zahlen = Object.fromEntries(["min", "max", "toleranz", "faktor", "versatz"].map(k => [k, t(k, {type: "number", step: "any"})]))
   const typ = h("select", {onchange: () => arten()}, Object.entries(TYP).map(([k, x]) => h("option", {value: k, selected: k === p.typ}, x)))
   const haupt = h("select", {}, h("option", {value: ""}, "Nichts"), andere.filter(x => x.typ === "schalter" && x.setzen && !x.gehoert_zu && x.name !== p.name || x.name === p.gehoert_zu).map(x => h("option", {value: x.name, selected: x.name === p.gehoert_zu}, nameVon(x))))
   const heikel = haken("Heikel", !!p.heikel, "Schloss, Alarmanlage, Tor, Herd: Eine Szene schaltet das nur, wenn du es dort ausdrücklich erlaubst.")
   const geraet = artWahl(p.geraeteart), geraetFeld = feld("Gerät", geraet, "Damit eine Szene alle Rollläden oder Lampen auf einmal aufnehmen kann")
   const fuerSchalter = h("div", {class: "zwei"}, feld("Senden für An", schalt.an), feld("Senden für Aus", schalt.aus), feld("Gerät meldet An als", schalt.meldet_an, "Nur, wenn es anders heißt"), feld("Gerät meldet Aus als", schalt.meldet_aus))
-  const fuerZahl = h("div", {class: "zwei"}, feld("Kleinster Wert", zahlen.min), feld("Größter Wert", zahlen.max), feld("Erlaubte Abweichung", zahlen.toleranz, "Viele Geräte runden"), feld("Einheit", felder.einheit))
+  const fuerZahl = h("div", {class: "zwei"}, feld("Kleinster Wert", zahlen.min), feld("Größter Wert", zahlen.max), feld("Erlaubte Abweichung", zahlen.toleranz, "Viele Geräte runden"), feld("Einheit", felder.einheit), feld("Umrechnen: mal", zahlen.faktor, "100 macht aus 0 bis 1 Prozent"), feld("Umrechnen: plus", zahlen.versatz, "Mal -1 und plus 100 dreht Prozent um"))
   const arten = () => { fuerSchalter.hidden = typ.value !== "schalter"; fuerZahl.hidden = typ.value !== "zahl"; geraetFeld.hidden = typ.value === "text" }; arten()
   dialog(alt ? "Datenpunkt ändern" : p.lesen ? "Vorschlag bestätigen" : "Datenpunkt anlegen", [
     h("div", {class: "zwei"}, feld("Titel", titel), feld("Name in Skripten", name)), h("div", {class: "zwei"}, feld("Art", typ), p.wert != null && h("div", {class: "kasten"}, "Jetzt: ", h("b", {}, zeige(p.wert, p.einheit)))),
@@ -205,10 +205,10 @@ function regel(r, danach, alt) {
   const name = t("name", {required: true, pattern: "[a-z][a-z0-9_]{0,60}", title: "Kleinbuchstaben, Ziffern und _", placeholder: "rolllaeden", disabled: !!alt})
   const texte = {lesen: t("lesen", {required: true, class: "mono", placeholder: "quelle/([^/]+)/level"}), setzen: t("setzen", {class: "mono", placeholder: "quelle/\\1/level/set"}), titel: t("titel", {placeholder: "Rollladen \\1"}),
     feld: t("feld", {placeholder: "state"}), vorlage: t("vorlage", {placeholder: "nur der Wert"}), einheit: t("einheit"), an: t("an", {placeholder: "ON"}), aus: t("aus", {placeholder: "OFF"}), meldet_an: t("meldet_an", {placeholder: "ON, true, 1 …"}), meldet_aus: t("meldet_aus", {placeholder: "OFF, false, 0 …"})}
-  const zahlen = Object.fromEntries(["min", "max", "toleranz"].map(k => [k, t(k, {type: "number", step: "any"})]))
+  const zahlen = Object.fromEntries(["min", "max", "toleranz", "faktor", "versatz"].map(k => [k, t(k, {type: "number", step: "any"})]))
   const typ = h("select", {onchange: () => arten()}, Object.entries(TYP).map(([k, x]) => h("option", {value: k, selected: k === r.typ}, x))), geraet = artWahl(r.geraeteart)
   const fuerSchalter = h("div", {class: "zwei"}, feld("Senden für An", texte.an), feld("Senden für Aus", texte.aus), feld("Gerät meldet An als", texte.meldet_an, "Nur, wenn es anders heißt"), feld("Gerät meldet Aus als", texte.meldet_aus))
-  const fuerZahl = h("div", {class: "zwei"}, feld("Kleinster Wert", zahlen.min), feld("Größter Wert", zahlen.max), feld("Erlaubte Abweichung", zahlen.toleranz, "Viele Geräte runden"), feld("Einheit", texte.einheit))
+  const fuerZahl = h("div", {class: "zwei"}, feld("Kleinster Wert", zahlen.min), feld("Größter Wert", zahlen.max), feld("Erlaubte Abweichung", zahlen.toleranz, "Viele Geräte runden"), feld("Einheit", texte.einheit), feld("Umrechnen: mal", zahlen.faktor, "100 macht aus 0 bis 1 Prozent"), feld("Umrechnen: plus", zahlen.versatz, "Mal -1 und plus 100 dreht Prozent um"))
   const heikel = haken("Heikel", !!r.heikel, "Alle Treffer sind Schlösser, Tore oder Ähnliches.")
   const arten = () => { fuerSchalter.hidden = typ.value !== "schalter"; fuerZahl.hidden = typ.value !== "zahl" }; arten()
   const vorschau = h("div", {"aria-live": "polite"}); let gezeigt = null, neu = [], wahl = new Set()

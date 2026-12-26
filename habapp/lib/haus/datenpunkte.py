@@ -52,7 +52,9 @@ def _schalter(e, roh):
 
 def deute(e, roh):
     """Macht aus dem, was das Gerät schreibt, den Wert des Datenpunkts. ValueError, wenn das nicht geht."""
-    return zahl(roh) if e["typ"] == "zahl" else _schalter(e, roh) if e["typ"] == "schalter" else text(roh)
+    if e["typ"] == "zahl":
+        return zahl(roh, faktor=e.get("faktor", 1), versatz=e.get("versatz", 0))
+    return _schalter(e, roh) if e["typ"] == "schalter" else text(roh)
 
 
 def lies(e, topic, roh):
@@ -83,6 +85,8 @@ def nachricht(e, wert):
     wert = pruefe_wert(e, wert)
     if e["typ"] == "schalter":
         wert = e.get("an", "ON") if wert == "ON" else e.get("aus", "OFF")
+    elif "faktor" in e or "versatz" in e:       # zurück in das, was das Gerät versteht
+        wert = zahl((wert - e.get("versatz", 0)) / e.get("faktor", 1), stellen=6)
     return e["vorlage"].replace("{wert}", als_text(wert)) if "vorlage" in e else wert
 
 

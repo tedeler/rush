@@ -187,3 +187,24 @@ def test_regel_fuer_state_und_setlevel():
     regel = {"name": "laeden", "lesen": "/bus/(ROL_[^/]+)/state", "setzen": r"/bus/\1/setLevel", "typ": "zahl"}
     p = punkte({"/bus/ROL_C/state": "40", "/bus/LMP_A/state": "on"}, muster=[regel])
     assert p["rol_c"]["setzen"] == "/bus/ROL_C/setLevel" and len(p) == 1
+
+
+def test_umrechnen():
+    e = punkte({"device/status/A/1/LEVEL": {"v": 0.4}})["ccu_a_1_level"]
+    assert dp.lies(e, e["lesen"], {"v": 0.4}) == 40 and dp.nachricht(e, 40) == 0.4 and dp.nachricht(e, 100) == 1
+    umgekehrt = {"name": "x", "lesen": "x", "setzen": "y", "typ": "zahl", "faktor": -1, "versatz": 100, "min": 0, "max": 100}
+    assert dp.lies(umgekehrt, "x", 30) == 70 and dp.nachricht(umgekehrt, 70) == 30
+    with pytest.raises(tabellen.TabellenFehler, match="Faktor 0"):
+        tabellen._pruefe_datenpunkt({**umgekehrt, "faktor": 0}, "x")
+
+
+def test_geraete_aus_skripten():
+    lampe = tabellen.Geraet("Lampe", "q/l", "q/l/set", typ="schalter", geraeteart="licht").eintrag
+    hell = tabellen.Geraet("Hell", "q/h", "q/h/set", gehoert_zu="Lampe").eintrag
+    fremd = tabellen.Geraet("Fremd", "q/f", "q/f/set", gehoert_zu="Gibt es nicht").eintrag
+    tor = tabellen.Geraet("Tor", "q/t", "q/t/set", geraeteart="rollladen").eintrag
+    akku = tabellen.Geraet("Akku", "victron/x").eintrag
+    p = punkte({}, erkannt={"a.py": [hell, lampe, fremd, tor, akku]})
+    assert set(p) == {"lampe", "hell", "tor", "akku"} and p["hell"]["gehoert_zu"] == "lampe" and p["tor"]["heikel"]
+    with pytest.raises(tabellen.TabellenFehler, match="Typ"):
+        tabellen.Geraet("X", "a", typ="zal")

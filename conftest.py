@@ -68,6 +68,14 @@ def influx(monkeypatch):
 
 
 @pytest.fixture
+def geraete(broker):
+    """Was Skripte mit erkenne() gefunden haben: geraete()["Rollladen Bad"]["setzen"]"""
+    regel._erkannt.clear()
+    return lambda: {e["titel"]: e for alle in regel._erkannt.values() for topics in alle.values()
+                    for liste in topics.values() for e in liste}
+
+
+@pytest.fixture
 def ohne(monkeypatch):
     """Schaltet Befehle von Regel ab, damit ein Test nicht von der Uhrzeit abhängt: ohne("taeglich", "alle")"""
     def schalte_ab(*befehle):

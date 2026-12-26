@@ -15,7 +15,7 @@ def test_zu_jeder_vorlage_gibt_es_einen_test():
 
 
 @pytest.mark.parametrize("vorlage,name,test", FAELLE, ids=[f"{v}-{n}" for v, n, _ in FAELLE])
-async def test_vorlage(vorlage, name, test, broker, influx, caplog):
-    moeglich = {"broker": broker, "influx": influx, "caplog": caplog,
+async def test_vorlage(vorlage, name, test, broker, influx, caplog, geraete):
+    moeglich = {"geraete": geraete, "broker": broker, "influx": influx, "caplog": caplog,
                 "skript": lambda datei: runpy.run_path(str(ORDNER / vorlage))}
     await test(**{n: moeglich[n] for n in inspect.signature(test).parameters})
