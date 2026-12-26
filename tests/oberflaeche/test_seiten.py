@@ -62,3 +62,39 @@ async def test_texte_aus_skripten_werden_nicht_als_html_gelesen(seite, rush):
     assert rush.speichere("html.py", SKRIPT.format(titel="<img src=x onerror=alert(1)>"))["ok"]
     await seite.get_by_role("navigation", name="Bereiche").get_by_role("link", name="Skripte").click()
     await expect(seite.get_by_text("<img src=x onerror=alert(1)>")).to_be_visible()
+
+
+async def oeffne_einstellung(seite, name):
+    await seite.get_by_role("navigation", name="Bereiche").get_by_role("link", name="Einstellungen").click()
+    await seite.locator("main").get_by_role("link", name=re.compile(f"^{name}")).first.click()
+    await expect(seite.get_by_role("heading", name=name, level=1)).to_be_visible()
+
+
+async def test_jede_einstellung_hat_eine_seite(seite):
+    for name in ("MQTT-Broker", "InfluxDB", "GitHub", "Gitea", "Was gemeldet wird", "E-Mail", "Signal", "Neustart des Brokers",
+                 "Autoupdate", "Passwort"):
+        await oeffne_einstellung(seite, name)
+        await expect(seite.locator("main form").get_by_role("button").first).to_be_visible()
+
+
+async def test_tagesbericht_einstellen(seite, rush):
+    await oeffne_einstellung(seite, "Was gemeldet wird")
+    await seite.get_by_label("Uhrzeit").fill("07:30")
+    await seite.get_by_role("button", name="Speichern").click()
+    await expect(seite.get_by_text("Gespeichert", exact=True)).to_be_visible()
+    gespeichert = rush.api("einstellungen")["benachrichtigung"]
+    assert gespeichert["bericht"] and gespeichert["bericht_um"] == "07:30"
+
+
+async def test_ungespeichertes_geht_nicht_unbemerkt_verloren(seite):
+    fragen = []
+
+    async def bleibe(dialog):
+        fragen.append(dialog.message)
+        await dialog.dismiss()
+    seite.on("dialog", bleibe)
+    await oeffne_einstellung(seite, "MQTT-Broker")
+    await seite.get_by_label("Adresse des Brokers").fill("broker.example.org")
+    await seite.get_by_role("link", name="Alle Einstellungen").click()
+    await expect(seite.get_by_label("Adresse des Brokers")).to_have_value("broker.example.org")
+    assert len(fragen) == 1
