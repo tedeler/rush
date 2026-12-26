@@ -241,11 +241,11 @@ def muster(datei=ORDNER / "datenpunkte.yml"):
 class Geraet:
     """Ein Gerät, das ein Skript mit self.erkenne gefunden hat.
 
-    titel: so heißt es in der Oberfläche, lesen und setzen: seine Topics. Ohne setzen lässt es sich nur lesen.
+    titel: so heißt es in der Oberfläche. lesen, setzen: seine Topics. Ohne setzen lässt es sich nur lesen.
     typ: zahl, schalter oder text. geraeteart: rollladen, licht oder andere.
-    feld: Feld in einer JSON-Nachricht, vorlage: Nachricht beim Setzen, {wert} steht für den Wert.
-    min, max, toleranz, einheit: für Zahlen. faktor und versatz rechnen um: 0 bis 1 wird mit faktor=100 zu Prozent.
-    an, aus: was ein Schalter bekommt, meldet_an, meldet_aus: was er meldet, wenn es anders heißt.
+    feld: Feld in einer JSON-Nachricht. vorlage: Nachricht beim Setzen, {wert} steht für den Wert.
+    min, max, toleranz, einheit: für Zahlen. faktor, versatz: rechnen um, 0 bis 1 wird mit faktor=100 zu Prozent.
+    an, aus: was ein Schalter bekommt. meldet_an, meldet_aus: was er meldet, wenn es anders heißt.
     heikel=True: Schloss, Tor oder Ähnliches. gehoert_zu: Titel der Lampe, zu der eine Helligkeit gehört."""
 
     def __init__(self, titel, lesen, setzen=None, typ="zahl", geraeteart=None, feld=None, vorlage=None, min=None, max=None, toleranz=None,
