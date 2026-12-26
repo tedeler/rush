@@ -168,7 +168,7 @@ const schalte = (k, an) => mache(null, async () => { const a = await api("skript
 async function fuegeHinzu(dateien) {
   const aenderungen = [], ersetzt = []
   for (const d of dateien) {
-    if (!/^[a-z][a-z0-9_]*\.py$/.test(d.name)) throw new Error(`${d.name}: Erlaubt sind Dateien mit der Endung .py, der Name aus Kleinbuchstaben, Ziffern und _`)
+    if (!/^[a-z][a-z0-9_]*\.py$/.test(d.name)) throw new Error(d.name.endsWith(".zip") ? `Bitte ${d.name} zuerst entpacken und die Dateien daraus nehmen.` : `${d.name}: Erlaubt sind Dateien mit der Endung .py, der Name aus Kleinbuchstaben, Ziffern und _`)
     const pfad = `skripte/${d.name.startsWith("test_") ? "tests" : "regeln"}/${d.name}`, alt = await api("datei?pfad=" + pfad), inhalt = await d.text()
     if (alt.inhalt != null && alt.inhalt !== inhalt) ersetzt.push(d.name)
     aenderungen.push({pfad, inhalt, blob: alt.blob})
@@ -184,7 +184,14 @@ BAU.skripte = async (e, s, datei) => {
     h("a", {class: "haupt-text", href: "#skripte/" + k.datei}, h("b", {}, k.titel), h("span", {}, k.zustand === "fehler" ? k.fehler.text : k.text || k.datei)),
     !k.getestet && h("span", {class: "leise klein"}, "Ohne eigenen Test"), h("a", {class: "klein", href: "#protokoll/" + k.datei, title: "Ablauf ansehen"}, k.zuletzt ? "Zuletzt " + vor(k.zuletzt) : "Ablauf"), skriptMarke(k))))
     : h("div", {class: "leer"}, h("h2", {}, "Noch keine Skripte"), h("p", {}, "Stelle eines aus echten Nachrichten zusammen, wähle eine Vorlage oder lass Claude ein Skript in dein Repository legen."), h("a", {class: "knopf haupt", href: "#live"}, "Zusammenstellen")))
-  setze(e, kopf("Skripte", "Jedes Skript wird vor dem Einschalten getestet.", h("a", {class: "knopf haupt", href: "#live"}, "Zusammenstellen"), knopf("Aus Vorlage", neuesSkript), knopf("Dateien hinzufügen", () => dateien.click())), dateien, liste)
+  setze(e, kopf("Skripte", "Jedes Skript wird vor dem Einschalten getestet.", h("a", {class: "knopf haupt", href: "#live"}, "Zusammenstellen"), knopf("Aus Vorlage", neuesSkript), knopf("Dateien hinzufügen", () => dateien.click(), {titel: "Oder die Dateien auf diese Seite ziehen"})), dateien, liste)
+  // Dateien dürfen irgendwo auf die Seite fallen, sonst öffnet der Browser sie
+  const ziel = h("div", {class: "ablage", hidden: true}, h("p", {}, "Skripte und Tests hier loslassen")), ende = new AbortController(), hoere = (name, tun) => window.addEventListener(name, ev => { if (ev.dataTransfer?.types.includes("Files")) { ev.preventDefault(); tun(ev) } }, {signal: ende.signal})
+  e.append(ziel)
+  hoere("dragover", () => { ziel.hidden = false })
+  hoere("dragleave", ev => { if (!ev.relatedTarget) ziel.hidden = true })
+  hoere("drop", ev => { ziel.hidden = true; const gezogen = [...ev.dataTransfer.files]; if (gezogen.length && !document.querySelector("dialog[open]")) mache(null, () => fuegeHinzu(gezogen)) })
+  s.ende = () => ende.abort()
   s.neu = () => liste.neu()
 }
 async function neuesSkript() {
