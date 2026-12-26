@@ -1,4 +1,5 @@
 import {h, setze, bild, marke, knopf, api, hinweis, mache, dialog, frage, feld, haken, vor, uhr, datum, mehrzahl, pruefung, fertig, skriptPfad} from "./basis.js"
+import {doku} from "./doku.js"
 import {laeufe} from "./laeufe.js"
 import {laufzeit, laufzeitKasten} from "./laufzeit.js"
 import {einstellungen, mqttZustand, influxZustand, gitZustand} from "./einstellungen.js"
@@ -109,7 +110,7 @@ async function zeige() {
   app.firstChild.classList.remove("offen"); app.querySelector(".kopfzeile button")?.setAttribute("aria-expanded", "false")
   const bau = BAU[name] || BAU.uebersicht
   setze(inhalt); window.scrollTo(0, 0)
-  document.title = `${name === "credits" ? "Credits" : SEITEN.find(s => s[0] === name)?.[1] || "Übersicht"} – RUSH`
+  document.title = `${{credits: "Credits", doku: "Doku für Skripte"}[name] || SEITEN.find(s => s[0] === name)?.[1] || "Übersicht"} – RUSH`
   const diese = seite = {}
   maleRahmen()
   try { await bau(inhalt, diese, ...rest) } catch (f) { if (seite === diese) setze(inhalt, h("div", {class: "leer"}, h("h2", {}, f.message), knopf("Noch einmal versuchen", zeige))) }
@@ -194,7 +195,7 @@ BAU.skripte = async (e, s, datei) => {
   const nachladen = async () => { await hole(); liste.neu() }, baum = skriptBaum({zeile, status: () => status, nachladen, neuMalen: () => liste.neu(true)})
   const liste = bereich(() => [status.skripte, status.ordner], () => status.skripte.length || status.ordner.length ? baum.male()
     : h("div", {class: "leer"}, h("h2", {}, "Noch keine Skripte"), h("p", {}, "Stelle eines aus echten Nachrichten zusammen, wähle eine Vorlage oder lass Claude ein Skript in dein Repository legen."), h("a", {class: "knopf haupt", href: "#live"}, "Zusammenstellen")))
-  setze(e, kopf("Skripte", "Jedes Skript wird vor dem Einschalten getestet.", h("a", {class: "knopf haupt", href: "#live"}, "Zusammenstellen"), knopf("Aus Vorlage", neuesSkript), knopf("Neuer Ordner", () => ordnerDialog(status, null, nachladen)), knopf("Dateien hinzufügen", () => dateien.click(), {titel: "Skripte, Tests oder ein Zip. Du kannst sie auch auf diese Seite ziehen."})), dateien, liste)
+  setze(e, kopf("Skripte", "Jedes Skript wird vor dem Einschalten getestet.", h("a", {class: "knopf haupt", href: "#live"}, "Zusammenstellen"), knopf("Aus Vorlage", neuesSkript), h("a", {class: "knopf", href: "#doku"}, "Doku"), knopf("Neuer Ordner", () => ordnerDialog(status, null, nachladen)), knopf("Dateien hinzufügen", () => dateien.click(), {titel: "Skripte, Tests oder ein Zip. Du kannst sie auch auf diese Seite ziehen."})), dateien, liste)
   // Dateien dürfen irgendwo auf die Seite fallen, sonst öffnet der Browser sie
   const ziel = h("div", {class: "ablage", hidden: true}, h("p", {}, "Skripte, Tests oder Zip hier loslassen")), ende = new AbortController(), hoere = (name, tun) => window.addEventListener(name, ev => { if (ev.dataTransfer?.types.includes("Files")) { ev.preventDefault(); tun(ev) } }, {signal: ende.signal})
   e.append(ziel)
@@ -266,7 +267,7 @@ async function editorSeite(e, s, datei) {
   loeschen.hidden = blob.skript == null
   const kopfzeile = bereich(() => status.skripte.find(k => k.datei === datei), () => { const k = status.skripte.find(x => x.datei === datei); return k ? [h("div", {class: "reihe"}, skriptMarke(k), h("span", {class: "leise klein"}, k.geladen ? "geladen " + uhr(k.geladen) : "")), k.fehler && h("div", {class: "kasten schlecht", style: "margin-top:12px"}, h("b", {}, "Letzter Fehler im Betrieb, " + uhr(k.fehler.zeit)), h("pre", {}, k.fehler.text), h("a", {href: "#protokoll/" + datei}, "Im Protokoll ansehen"))] : marke("ruhig", "Neu") })
   setze(e, h("div", {class: "klein reihe", style: "margin-bottom:8px;gap:4px"}, h("a", {href: "#skripte"}, "Alle Skripte"), bereich(() => pfade.skript, () => h("span", {class: "leise"}, pfade.skript.split("/").slice(2, -1).map(o => " / " + o)))),
-    h("div", {class: "seitenkopf"}, h("div", {}, h("h1", {}, datei), h("div", {style: "margin-top:8px"}, kopfzeile)), h("div", {class: "reihe"}, zustand, verwerfen, loeschen, a.plan && knopf("Im Baukasten öffnen", () => oeffne(a.plan, datei, {skript: a.blob, test: b.blob})), knopf("KI fragen", () => frageKi({text, uebernimm: neu => { for (const k in neu) eds[k].setze(neu[k]); zu(neu.skript != null ? "skript" : "test") }})), knopf("Nur testen", pruefe), knopf("Testen und live schalten", speichere, {art: "haupt", titel: "Strg+S"}))),
+    h("div", {class: "seitenkopf"}, h("div", {}, h("h1", {}, datei), h("div", {style: "margin-top:8px"}, kopfzeile)), h("div", {class: "reihe"}, zustand, verwerfen, loeschen, a.plan && knopf("Im Baukasten öffnen", () => oeffne(a.plan, datei, {skript: a.blob, test: b.blob})), knopf("KI fragen", () => frageKi({text, uebernimm: neu => { for (const k in neu) eds[k].setze(neu[k]); zu(neu.skript != null ? "skript" : "test") }})), h("a", {class: "knopf", href: "#doku", target: "_blank", title: "Alle Befehle mit Beispielen, in einem neuen Tab"}, "Doku"), knopf("Nur testen", pruefe), knopf("Testen und live schalten", speichere, {art: "haupt", titel: "Strg+S"}))),
     h("div", {class: "reiter", role: "tablist"}, ["skript", "test"].map(k => reiter[k] = h("button", {type: "button", role: "tab", onclick: () => zu(k)}, k === "skript" ? "Skript" : "Test dazu"))),
     ["skript", "test"].map(k => felder[k] = h("div", {class: "editor", role: "tabpanel"})), h("div", {style: "margin-top:16px"}, ergebnis), kasten)
   for (const k of ["skript", "test"]) eds[k] = editor({eltern: felder[k], inhalt: text[k], sprache: "python", pfad: pfade[k], beiSpeichern: () => speichere(), beiAenderung: t => { text[k] = t; setze(ergebnis); merke() }})
@@ -276,6 +277,9 @@ async function editorSeite(e, s, datei) {
 
 // ---------- Live ----------
 BAU.live = (e, s, filter = "") => live(e, s, {filter, kopf, status: () => status, hole, uebersetze, sende, kopiere})
+
+// ---------- Doku ----------
+BAU.doku = (e, s, befehl) => doku(e, befehl, {kopf, aktuell: () => seite === s})
 
 // ---------- Szenen ----------
 BAU.szenen = (e, s, teil, name) => szenen(e, s, teil, name, {kopf, status: () => status})

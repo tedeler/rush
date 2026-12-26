@@ -37,7 +37,7 @@ Commits auf `main` gehen über das Autoupdate nach bestandenen Tests von selbst 
 - Skripte mit der letzten Zeile `# Baukasten: {...}` stammen aus der Oberfläche. Wer sie von Hand ändert, entfernt diese
   Zeile, denn der Baukasten würde die Änderung sonst überschreiben.
 - Muster stehen in `zentrale/vorlagen/`, die Befehle (`bei`, `bei_allen`, `wenn`, `gilt`, `nacheinander`, `sende`, `befehl`, `gebuendelt`, `seit`, `influx`, `timer`, `taeglich` ...) in
-  `habapp/lib/haus/regel.py`.
+  `habapp/lib/haus/regel.py`. Ein neuer Befehl braucht dort einen Docstring und in `zentrale/doku.py` ein Beispiel.
 - Geräte mit einem Datenpunkt in `skripte/tabellen/datenpunkte.yml` liest und setzt ein Skript mit `self.lies(name)` und
   `self.setze(name, wert)`. Neue Datenpunkte und Szenen (`szenen.yml`) bestätigt der Mensch, sie werden nicht geraten.
 - Gerätegruppen beschreibt ein Skript mit `self.erkenne(funktion)` und `Geraet(...)`, der Test prüft sie mit der Fixture `geraete`

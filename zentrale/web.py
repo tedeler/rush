@@ -16,7 +16,7 @@ from haus import datenpunkte as dp
 from haus import influx
 from haus import tabellen as haus
 from haus.tabellen import TabellenFehler
-from zentrale import baukasten, hochladen, kanaele, ki, laeufe, lage, laufzeit, mqtt, ordner, tabellen, vorschlaege
+from zentrale import baukasten, doku, hochladen, kanaele, ki, laeufe, lage, laufzeit, mqtt, ordner, tabellen, vorschlaege
 from zentrale.ablage import QUELLE, SERVER
 from zentrale.ablauf import Meldung, git_klartext
 from zentrale.benachrichtigung import mit_praefix
@@ -365,6 +365,11 @@ async def vorlagen(_anfrage):
 
 
 # ---- Codehilfe im Editor ----
+
+@routen.get("/api/doku")
+async def dokumentation(_anfrage):
+    return web.json_response(doku.alles())
+
 
 async def _bekannte_topics(z):
     """Alle Topics am Broker und in den Tabellen, dazu der letzte Wert, soweit bekannt"""

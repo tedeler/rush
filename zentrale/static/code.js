@@ -123,7 +123,7 @@ const zeigen = pfad => hoverTooltip(async (ansicht, pos) => {
   }
   if (!wort || /Comment|String/.test(syntaxTree(state).resolveInner(pos, 1).name)) return null
   const d = await still(api("code/doku", {pfad, text: state.doc.toString(), stelle: wort.from}))
-  return d?.titel ? {pos: wort.from, end: wort.to, above: true, create: () => ({dom: h("div", {class: "cm-doku"}, h("code", {}, d.titel), d.doku && doku(d.doku))})} : null
+  return d?.titel ? {pos: wort.from, end: wort.to, above: true, create: () => ({dom: h("div", {class: "cm-doku"}, h("code", {}, d.titel), d.doku && doku(d.doku), d.befehl && h("a", {href: "#doku/" + d.befehl, target: "_blank"}, "Beispiel in der Doku"))})} : null
 })
 
 // ---------- Fehler ----------

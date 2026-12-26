@@ -313,13 +313,13 @@ class Regel(HABApp.Rule):
         laeufe.rufe(self, "Start", self.start, ausloeser=laufzeit.ausloeser(self, "Start", "Beim Laden"))
 
     def start(self) -> None:
-        """Hier legt das eigene Skript fest, worauf es reagiert."""
+        """Hier legt das eigene Skript fest, worauf es reagiert. Läuft einmal, wenn das Skript geladen wird."""
 
     def _rufe(self, ausloeser: laufzeit.Ausloeser, funktion: Reaktion, topic: str, wert: Wert) -> None:
         laeufe.rufe(self, "Nachricht", funktion, wert, topic=topic, wert=wert, ausloeser=ausloeser)
 
     def bei(self, topic: str, funktion: Reaktion) -> None:
-        """Ruft funktion(wert) bei jeder Nachricht auf."""
+        """Ruft funktion(wert) bei jeder Nachricht auf, auch bei gespeicherten Werten, die der Broker beim Verbinden schickt."""
         ausloeser = laufzeit.ausloeser(self, "Nachricht", topic, funktion)
         self.listen_event(topic, lambda e: self._rufe(ausloeser, funktion, topic, e.value), MqttValueUpdateEventFilter())
 
@@ -403,6 +403,7 @@ class Regel(HABApp.Rule):
 
         feld: Wert aus einer JSON-Nachricht, zum Beispiel 'AM2301.Temperature'.
         einmal: nur, wenn es vorher nicht gepasst hat. Ohne Vergleich: nur, wenn sich der Wert ändert.
+
         Gespeicherte Nachrichten, die der Broker beim Verbinden wiederholt, lösen nicht aus."""
         stand: list[Any] = [None]
         quelle = f"{topic} ({feld})" if feld else topic
@@ -521,6 +522,7 @@ class Regel(HABApp.Rule):
         """Sekunden, seit sich der Wert zuletzt geändert hat, oder None, solange keiner bekannt ist.
 
         meldung=True: seit der letzten Nachricht, auch wenn sie denselben Wert brachte.
+
         In start() einmal self.merke(topic) aufrufen, sonst zählt es erst ab der ersten Abfrage.
         Nach einem Neustart der Skripte beginnt die Zeit mit dem gespeicherten Wert von vorn."""
         item = self.merke(topic)
@@ -536,7 +538,10 @@ class Regel(HABApp.Rule):
         bestaetigung: Topic, auf dem das Gerät seinen Zustand meldet. feld: Wert aus einer JSON-Nachricht.
         erwartet: was dort stehen soll, ohne Angabe der gesendete Wert. ON, true und 1 gelten als gleich.
         Steht es dort schon, geht der Befehl einmal hinaus und gilt als bestätigt.
-        zeit: Sekunden je Versuch. bei_erfolg, bei_fehler: Funktionen ohne Werte. Ein Fehlschlag steht auch im Protokoll.
+        toleranz: so weit darf eine Zahl davon abweichen.
+        zeit: Sekunden je Versuch. versuche: so oft wird höchstens gesendet.
+        bei_erfolg, bei_fehler: Funktionen ohne Werte. Ein Fehlschlag steht auch im Protokoll.
+
         Ein neuer Befehl an dasselbe Topic ersetzt den wartenden. Nicht für Befehle zum Umschalten wie TOGGLE."""
         if erwartet is None:
             if isinstance(wert, (dict, list)):
@@ -616,14 +621,18 @@ class Regel(HABApp.Rule):
         """Schreibt Messwerte mit der jetzigen Uhrzeit nach InfluxDB: influx("Klima", {"raum": "bad"}, {"Temperatur": 21.5})
 
         ziel: Name einer weiteren InfluxDB aus den Einstellungen, ohne Angabe die erste.
-        bucket: ein anderer als der aus den Einstellungen. Zahlen werden float, für integer: haus.influx.Ganzzahl(5)"""
+        bucket: ein anderer als der aus den Einstellungen.
+
+        Zahlen werden float, für integer: haus.influx.Ganzzahl(5)"""
         wohin = " ".join([*([f"({ziel})"] if ziel else []), messung, *map(str, tags.values())])
         werte = ", ".join(f"{k} {als_text(v)}" for k, v in felder.items() if v is not None)
         laeufe.schritt(self, "influx", text=f"{wohin}: {werte}")
         influx.schreibe(messung, tags, felder, bucket, ziel)
 
     def timer(self, sekunden: float, funktion: Aktion) -> Timer:
-        """Timer anlegen. Er läuft erst mit starte()."""
+        """Legt einen Timer an, der nach dieser Zeit funktion() aufruft. Er läuft erst mit starte().
+
+        starte() beginnt jedes Mal von vorn, starte(60) stellt ihn vorher auf 60 Sekunden um, stoppe() hält ihn an."""
         return Timer(self, sekunden, funktion)
 
     def _nach_plan(self, trigger: Any, name: str, funktion: Aktion) -> None:

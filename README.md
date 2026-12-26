@@ -3,6 +3,7 @@
 Python-Skripte für die Hausautomation über MQTT, mit Weboberfläche. Ersatz für Node-RED und Monit, Home Assistant bleibt.
 
 - **Skripte** im Browser schreiben, als Zip hochladen, testen und schalten, auf Wunsch in Ordnern, auch verschachtelt. Darunter arbeitet [HABApp](https://habapp.readthedocs.io).
+- **Doku** aller Befehle für Skripte mit Beispielen, unter „Skripte“, „Doku“.
 - **Befehle mit Bestätigung**: `self.befehl(...)` prüft, ob das Gerät reagiert hat, und versucht es sonst noch einmal.
 - **Ablaufprotokoll**: Wann welches Skript mit welchem Wert ausgelöst wurde und was es wohin gesendet hat, 30 Tage zurück.
 - **Szenen** speichern, wie mehrere Geräte stehen, und stellen es auf Knopfdruck, per MQTT oder aus einem Skript wieder her.
@@ -73,6 +74,10 @@ Werten oder ein Topic, das es nicht gibt. Alles davon läuft auf dem eigenen Ser
 Jede Funktion nennt ihre Typen: `def neu(self, wert: float) -> None`. Daran erkennt der Editor, was hinter einem Punkt möglich
 ist. `Wert` aus `haus.regel` steht für alles, was in einer Nachricht stehen kann. Fehlen Typen, unterstreicht der Editor die Stelle
 gelb, und „Typen im Skript ergänzen“ trägt ein, was sich sicher sagen lässt. Skripte ohne Typen laufen trotzdem weiter.
+
+Der Knopf „Doku“ öffnet alle Befehle mit Beispielen und eine Erklärung der Vorlage „Szene als Skript“ Schritt für Schritt.
+Aufrufe und Beschreibungen kommen wie die Hilfe im Editor aus den Docstrings in `habapp/lib/haus/regel.py`, Beispiele aus
+`zentrale/doku.py`.
 
 ### KI-Hilfe
 

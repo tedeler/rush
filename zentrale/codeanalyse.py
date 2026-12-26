@@ -183,7 +183,7 @@ def doku(text, pfad, stelle):
             return {}
         if _ist_befehl(n):
             b = befehle()[n.name]
-            return {"titel": b.signatur, "doku": b.doku}
+            return {"titel": b.signatur, "doku": b.doku, "befehl": n.name}
         titel = next((x.to_string() for x in n.get_signatures()), n.description) if n.type in ("function", "class") else n.description
         return {"titel": titel[:400], "doku": n.docstring(raw=True)[:3000]}
     return {}
