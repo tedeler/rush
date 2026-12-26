@@ -1,7 +1,7 @@
 import {h, setze, bild, marke, knopf, api, hinweis, mache, dialog, frage, feld, haken, vor, uhr, datum, mehrzahl, pruefung, fertig, skriptPfad} from "./basis.js"
 import {laeufe} from "./laeufe.js"
 import {einstellungen, mqttZustand, influxZustand, gitZustand} from "./einstellungen.js"
-import {flach, live, oeffne} from "./live.js"
+import {flach, live, menue, oeffne} from "./live.js"
 import {ordnerDialog, ordnerWahl, skriptBaum} from "./ordner.js"
 
 const app = document.getElementById("app")
@@ -130,18 +130,17 @@ BAU.uebersicht = (e, s) => {
     const git = Object.values(status.server).filter(v => v.eingerichtet), gitGut = git.length && git.every(v => v.zustand === "ok"), gitOffen = git.every(v => !v.zustand)
     const titel = !m.eingerichtet ? "Fast fertig eingerichtet" : p.length ? mehrzahl(p.length, "Problem", "Probleme") : status.motor.zustand === "läuft" ? "Alles läuft" : "Skripte starten"
     return h("section", {class: "lage" + (p.length ? " schlecht" : "")},
-      h("div", {}, h("h1", {}, titel), h("p", {}, !m.eingerichtet ? "Verbinde den MQTT-Broker, dann siehst du sofort alle Topics." : p.length ? "Die Einzelheiten stehen darunter." : `${mehrzahl(m.topics, "Topic", "Topics")} am Broker, ${status.uebersetzt} vereinheitlicht, ${mehrzahl(status.wache.length, "Gerät oder Dienst", "Geräte und Dienste")} überwacht.`)),
+      h("div", {}, h("h1", {}, titel), h("p", {}, !m.eingerichtet ? "Verbinde den MQTT-Broker, dann siehst du sofort alle Topics." : p.length ? "Die Einzelheiten stehen darunter." : `${mehrzahl(m.topics, "Topic", "Topics")} am Broker, ${status.uebersetzt ? status.uebersetzt + " vereinheitlicht, " : ""}${mehrzahl(status.wache.length, "Gerät oder Dienst", "Geräte und Dienste")} überwacht.`)),
       h("ol", {class: "kette"},
         h("li", {class: gitOffen ? "aus" : gitGut ? "" : "schlecht"}, h("a", {href: "#versionen"}, h("b", {}, git.length ? git.map(v => v.name).join(" und ") : "Kein Git-Server"), h("span", {}, !git.length ? "Skripte nur hier gesichert" : gitGut ? `Abgeglichen ${vor(status.letzter_abgleich)}` : git.find(v => v.zustand !== "ok")?.text || "Abgleich steht aus"))),
         h("li", {class: status.motor.zustand === "läuft" ? "" : "schlecht"}, h("a", {href: "#skripte"}, h("b", {}, `Version ${status.version}`), h("span", {}, status.skripte.length ? `${laufen} von ${mehrzahl(status.skripte.length, "Skript läuft", "Skripten laufen")}` : "Noch keine eigenen Skripte"))),
         h("li", {class: !m.eingerichtet ? "aus" : m.verbunden ? "" : "schlecht"}, h("a", {href: "#topics"}, h("b", {}, "MQTT-Broker"), h("span", {}, !m.eingerichtet ? "Noch nicht eingerichtet" : m.verbunden ? m.host + (m.nur_lesen ? ", nur zuhören" : "") : m.fehler || "Verbindet …")))))
   })
   const problemliste = bereich(() => probleme(status), () => { const p = probleme(status); return p.length > 0 && h("section", {class: "abschnitt"}, h("h2", {}, "Das braucht Aufmerksamkeit"), h("ul", {class: "liste"}, p.map(x => h("li", {}, bild_z("schlecht"), h("a", {class: "haupt-text", href: "#" + x.z}, h("b", {}, x.t), h("span", {}, x.d)))))) })
-  const schritte = bereich(() => [status.mqtt.eingerichtet, Object.values(status.server).map(v => v.eingerichtet), status.uebersetzt, status.skripte.length, status.image_neu_bauen, status.benachrichtigung.kanaele.length], () => {
+  const schritte = bereich(() => [status.mqtt.eingerichtet, Object.values(status.server).map(v => v.eingerichtet), status.skripte.length, status.image_neu_bauen, status.benachrichtigung.kanaele.length], () => {
     const offen = []
     if (!status.mqtt.eingerichtet) offen.push(["MQTT-Broker verbinden", "Adresse, Benutzer und Passwort eintragen.", "#einstellungen/mqtt", "Verbinden"])
     if (!Object.values(status.server).some(v => v.eingerichtet)) offen.push(["GitHub oder Gitea verbinden", "Sichert jede Version und bringt neue Skripte automatisch hierher.", "#einstellungen", "Verbinden"])
-    if (status.mqtt.eingerichtet && !status.uebersetzt) offen.push(["Erstes Topic vereinheitlichen", "Ein altes Topic auswählen und ihm einen einheitlichen Namen geben.", "#topics", "Topics ansehen"])
     if (!status.skripte.length) offen.push(["Erstes Skript anlegen", "Mit einer Vorlage beginnen, der passende Test ist schon dabei.", "#skripte", "Skript anlegen"])
     if (status.mqtt.eingerichtet && !status.benachrichtigung.kanaele.length) offen.push(["Benachrichtigung einrichten", "RUSH meldet sich per E-Mail oder Signal bei Fehlern und einmal am Tag mit einem Bericht.", "#einstellungen", "Einrichten"])
     if (status.image_neu_bauen.length) offen.push(["Container aktualisieren", "Der feste Teil von RUSH hat eine neue Version. In Dockge beim Stack auf „Aktualisieren“ klicken."])
@@ -277,18 +276,22 @@ BAU.live = (e, s, filter = "") => live(e, s, {filter, kopf, status: () => status
 // ---------- Topics ----------
 BAU.topics = async (e, s, teil, wort) => {
   if (teil === "suche") teil = ""
-  const reiter = h("div", {class: "reiter", role: "tablist"}, [["", "Am Broker"], ["tabelle", "Vereinheitlicht"], ["befehle", "Befehle"], ["statistik", "Statistik"]].map(([k, t]) => h("button", {type: "button", role: "tab", "aria-selected": String((teil || "") === k), onclick: () => location.hash = "topics" + (k && "/" + k)}, t)))
+  // Vereinheitlichen braucht man selten, deshalb liegt es eine Ebene tiefer hinter „⋯“
+  const tiefer = ["tabelle", "befehle"].includes(teil)
+  const reiter = h("div", {class: "reiter", role: "tablist"}, (tiefer ? [["tabelle", "Vereinheitlicht"], ["befehle", "Befehle"]] : [["", "Am Broker"], ["statistik", "Statistik"]]).map(([k, t]) => h("button", {type: "button", role: "tab", "aria-selected": String((teil || "") === k), onclick: () => location.hash = "topics" + (k && "/" + k)}, t)))
+  const zurueck = h("a", {class: "zurueck", href: "#topics"}, bild("zurueck"), "Alle Topics")
+  const mehr = (name, punkte) => { const k = h("button", {type: "button", class: "mehr", "aria-haspopup": "menu", "aria-label": name, onclick: () => { const r = k.getBoundingClientRect(); menue(r.right - 300, r.bottom + 4, {topic: name}, punkte) }}, "⋯"); return k }
   let tab = await api("tabellen")
   if (seite !== s) return
   const nachladen = async () => { tab = await api("tabellen"); await hole(); zeige() }
   if (teil === "tabelle") {
-    setze(e, kopf("Topics", "Diese alten Topics werden in ein einheitliches Format übersetzt. Automationen nutzen nur die neuen.", knopf("Übersetzung hinzufügen", () => uebersetze({}, nachladen), {art: "haupt"})), reiter,
+    setze(e, zurueck, kopf("Vereinheitlichen", "Diese alten Topics werden in ein einheitliches Format übersetzt. Automationen nutzen nur die neuen.", knopf("Übersetzung hinzufügen", () => uebersetze({}, nachladen), {art: "haupt"})), reiter,
       tab.werte.length ? h("ul", {class: "liste"}, tab.werte.map(w => h("li", {}, h("button", {type: "button", class: "haupt-text", onclick: () => uebersetze(w, nachladen, w.nach)}, h("b", {class: "mono"}, w.nach), h("span", {}, `aus ${w.von}${w.feld ? ", Feld " + w.feld : ""}`)), h("span", {class: "leise klein"}, {zahl: "Zahl", schalter: "Schalter", text: "Text"}[w.typ]), w.stumm_nach && h("span", {class: "leise klein"}, `überwacht, ${dauer(w.stumm_nach)}`))))
-        : h("div", {class: "leer"}, h("h2", {}, "Noch nichts vereinheitlicht"), h("p", {}, "Wähle unter „Am Broker“ ein Topic aus und gib ihm einen einheitlichen Namen. Das alte Topic bleibt bestehen."), h("a", {class: "knopf", href: "#topics"}, "Topics am Broker ansehen")))
+        : h("div", {class: "leer"}, h("h2", {}, "Noch nichts vereinheitlicht"), h("p", {}, "Wähle unter „Am Broker“ ein Topic aus und gib ihm über „⋯“ einen einheitlichen Namen. Das alte Topic bleibt bestehen."), h("a", {class: "knopf", href: "#topics"}, "Topics am Broker ansehen")))
     return
   }
   if (teil === "befehle") {
-    setze(e, kopf("Topics", "Befehle an haus/…/set gehen übersetzt an das jeweilige Gerät.", knopf("Befehl hinzufügen", () => befehl({}, nachladen), {art: "haupt"})), reiter,
+    setze(e, zurueck, kopf("Vereinheitlichen", "Befehle an haus/…/set gehen übersetzt an das jeweilige Gerät.", knopf("Befehl hinzufügen", () => befehl({}, nachladen), {art: "haupt"})), reiter,
       tab.befehle.length ? h("ul", {class: "liste"}, tab.befehle.map(w => h("li", {}, h("button", {type: "button", class: "haupt-text", onclick: () => befehl(w, nachladen, w.von)}, h("b", {class: "mono"}, w.von), h("span", {}, "an " + w.nach)), h("span", {class: "leise klein"}, w.werte ? Object.keys(w.werte).join(", ") : "unverändert"))))
         : h("div", {class: "leer"}, h("h2", {}, "Noch keine Befehle"), h("p", {}, "Damit ein Skript eine Lampe schalten kann, braucht es hier einen Eintrag von haus/…/set zum Topic der Lampe.")))
     return
@@ -328,9 +331,9 @@ BAU.topics = async (e, s, teil, wort) => {
     setze(detail, h("div", {class: "name"}, name), h("div", {class: "leise klein"}, `${t.retained && t.anzahl === 1 ? "Gespeicherte Nachricht" : "Zuletzt " + uhr(t.zeit)}, ${mehrzahl(t.anzahl, "Nachricht", "Nachrichten")} seit dem Start`), h("pre", {class: "nachricht"}, schoen),
       t.statistik && h("div", {class: "klein"}, "Format: ", Object.entries(t.statistik.formate).sort((a, b) => b[1] - a[1]).map(([f, n], i, l) => (i ? ", " : "") + f + (l.length > 1 ? ` (${zahlText(n)})` : "")), t.statistik.takt && h("div", {class: "leise"}, "Im Mittel alle " + takte(t.statistik.takt))),
       nachVon[name]?.map(w => h("div", {class: "klein"}, "Wird zu ", h("b", {class: "mono"}, w.nach))),
-      h("div", {class: "reihe"}, !name.startsWith("haus/") && !t.binaer && knopf("Vereinheitlichen", () => uebersetze({von: name, roh: t.wert}, nachladen), {art: "haupt"}), !t.binaer && knopf("Nachricht senden", () => sende(name, t.wert)), knopf("Name kopieren", () => kopiere(name))))
+      h("div", {class: "reihe"}, !t.binaer && knopf("Nachricht senden", () => sende(name, t.wert)), knopf("Name kopieren", () => kopiere(name)), !name.startsWith("haus/") && !t.binaer && mehr("Mehr zu " + name, [["Topic vereinheitlichen", () => uebersetze({von: name, roh: t.wert}, nachladen)]])))
   }
-  setze(e, kopf("Topics", "Alles, was gerade über den Broker läuft."), reiter, h("div", {class: "topics"}, h("div", {}, suche, zahl, liste), detail))
+  setze(e, kopf("Topics", "Alles, was gerade über den Broker läuft.", mehr("Mehr zu Topics", [["Vereinheitlichte Topics", () => location.hash = "topics/tabelle"], ["Befehle an Geräte", () => location.hash = "topics/befehle"]])), reiter, h("div", {class: "topics"}, h("div", {}, suche, zahl, liste), detail))
   s.neu = lade; await lade()
 }
 const zahlText = n => n.toLocaleString("de-DE")
@@ -459,7 +462,7 @@ BAU.ueberwachung = async (e, s) => {
   const teil = [bereich(() => sortiert("dienst"), () => { const l = sortiert("dienst"); return l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => dienst(tab.dienste.find(d => d.name === w.name) || {}, danach, w.name)))) : h("div", {class: "leer"}, h("p", {}, "Noch kein Dienst eingetragen.")) }),
     bereich(() => [sortiert("gruppe"), status.neustart, status.mqtt.nur_lesen], () => { const l = sortiert("gruppe"), n = status.neustart; return [l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => gruppe(tab.gruppen.find(g => g.name === w.name) || {}, danach, w.name)))) : h("div", {class: "leer"}, h("p", {}, "Noch keine Gruppe eingetragen.")),
       l.some(w => w.neustart) && h("p", {class: "leise klein", style: "margin-top:10px"}, !n.an ? ["Der Neustart des Brokers ist noch nicht eingerichtet. ", h("a", {href: "#einstellungen/neustart"}, "Einrichten")] : status.mqtt.nur_lesen ? "Solange „Nur zuhören“ an ist, startet RUSH den Broker nicht neu." : n.fehler ? "Letzter Neustart des Brokers fehlgeschlagen: " + n.fehler : n.letzter ? "Broker zuletzt neu gestartet " + vor(n.letzter) : "RUSH startet den Broker bei Funkstille neu.")] }),
-    bereich(() => sortiert("geraet"), () => { const l = sortiert("geraet"); return l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => { const x = tab.werte.find(y => y.nach === "haus/" + w.name); if (x) uebersetze(x, danach, x.nach) }))) : h("div", {class: "leer"}, h("p", {}, "Wähle beim Vereinheitlichen eines Topics „Bei Funkstille“ eine Zeit. Dann erscheint das Gerät hier.")) })]
+    bereich(() => sortiert("geraet"), () => { const l = sortiert("geraet"); return l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => { const x = tab.werte.find(y => y.nach === "haus/" + w.name); if (x) uebersetze(x, danach, x.nach) }))) : h("div", {class: "leer"}, h("p", {}, "Wähle unter Topics ein Topic aus, dann „⋯“ und „Topic vereinheitlichen“. Mit einer Zeit bei „Bei Funkstille“ erscheint das Gerät hier.")) })]
   setze(e, kopf("Überwachung", "Störungen erscheinen hier und in Home Assistant als Problem-Sensor.", h("div", {class: "reihe"}, knopf("Als Text", ev => mache(ev, () => alsText(danach)), {art: "blass", titel: "Alle Dienste und Gruppen auf einmal bearbeiten"}), knopf("Gruppe hinzufügen", () => gruppe({}, danach)), knopf("Dienst hinzufügen", () => dienst({}, danach), {art: "haupt"}))),
     h("section", {}, h("h2", {style: "margin-bottom:10px"}, "Dienste"), teil[0]), h("section", {class: "abschnitt"}, h("h2", {}, "Topic-Gruppen"), teil[1]), h("section", {class: "abschnitt"}, h("h2", {}, "Geräte"), teil[2]))
   ticke(); const uhrwerk = setInterval(ticke, 1000); s.ende = () => clearInterval(uhrwerk)
