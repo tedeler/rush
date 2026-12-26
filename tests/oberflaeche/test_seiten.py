@@ -62,3 +62,11 @@ async def test_texte_aus_skripten_werden_nicht_als_html_gelesen(seite, rush):
     assert rush.speichere("html.py", SKRIPT.format(titel="<img src=x onerror=alert(1)>"))["ok"]
     await seite.get_by_role("navigation", name="Bereiche").get_by_role("link", name="Skripte").click()
     await expect(seite.get_by_text("<img src=x onerror=alert(1)>")).to_be_visible()
+
+
+async def test_credits_nennen_autor_und_projekt(seite):
+    await seite.get_by_role("link", name="Credits").click()
+    await expect(seite).to_have_title("Credits – RUSH")
+    await expect(seite.get_by_role("link", name="she – smart home engine")).to_have_attribute(
+        "href", "https://github.com/hobbyquaker/she")
+    await expect(seite.get_by_text("Sebastian Raff (hobbyquaker)")).to_be_visible()

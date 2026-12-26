@@ -27,6 +27,8 @@ a{color:var(--akzent)}code,.mono{font-family:var(--mono);font-size:.875em;overfl
 .leiste nav a:hover{background:#ffffff14;color:#fff}.leiste nav a[aria-current=page]{background:#ffffff24;color:#fff}
 .leiste nav svg{width:20px;flex:none}.leiste .zahl{margin-left:auto;background:#ff8a61;color:#2a0d02;border-radius:99px;font-size:13px;font-weight:700;padding:0 8px;line-height:22px}
 .leiste footer{margin-top:auto;padding:20px 12px 0;font-size:14px;color:var(--leiste-leise);display:grid;gap:8px}
+.leiste footer a{color:inherit;text-decoration:none;padding:6px 0}.leiste footer a:hover,.leiste footer a[aria-current=page]{color:#fff;text-decoration:underline}
+.credits p{margin-top:6px;max-width:65ch}
 .leiste footer b{color:#fff;font-weight:650}
 .leiste button{color:var(--leiste-leise);background:none;border:0;font:inherit;text-align:left;padding:6px 0;cursor:pointer;min-height:36px}.leiste button:hover{color:#fff}
 .kopfzeile{display:none}
