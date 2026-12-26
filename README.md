@@ -5,7 +5,7 @@ Python-Skripte für die Hausautomation über MQTT, mit Weboberfläche. Ersatz f�
 - **Skripte** im Browser schreiben, als Zip hochladen, testen und schalten. Darunter arbeitet [HABApp](https://habapp.readthedocs.io).
 - **Befehle mit Bestätigung**: `self.befehl(...)` prüft, ob das Gerät reagiert hat, und versucht es sonst noch einmal.
 - **Ablaufprotokoll**: Wann welches Skript mit welchem Wert ausgelöst wurde und was es wohin gesendet hat, 30 Tage zurück.
-- **Topics** ansehen und uneinheitliche Topics und Formate nach `haus/...` übersetzen.
+- **Topics** ansehen und uneinheitliche Topics und Formate nach `haus/...` übersetzen (im Menü „⋯“).
 - **Live-Ansicht** aller Nachrichten. Das Kontextmenü einer Nachricht macht sie zum Auslöser, zur Bedingung oder zur Aktion,
   der Baukasten daneben setzt daraus ein Skript mit Test zusammen.
 - **Statistik** über Topics, Formate und uneinheitliche Schreibweisen, auch zum Herunterladen oder als Text für einen KI-Agenten.
