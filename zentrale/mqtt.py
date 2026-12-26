@@ -8,6 +8,7 @@ import aiomqtt
 
 from zentrale.ablage import DATEN
 from zentrale.statistik import Statistik
+from zentrale.tabellen import Punktwerte
 from zentrale.verbindung import loese_auf
 
 MAX_TOPICS, MAX_LAENGE = 10000, 20000
@@ -100,11 +101,13 @@ class Beobachter:
         self.neustart_bis = 0        # solange gehört eine Trennung zum Neustart, den RUSH selbst ausgelöst hat
         self.gruppen, self.verbunden_seit = {}, 0     # {Topic-Filter: Zeit der letzten Nachricht}
         self.statistik = Statistik(DATEN / "statistik.json")
+        self.punktwerte = Punktwerte()
         self._klient = self._aufgabe = None
 
     async def starte(self):
         await self.beende()
         self.topics.clear()
+        self.punktwerte.werte.clear()
         self.gruppen = dict.fromkeys(self.gruppen)
         self.fehler = None
         if self.einstellungen["mqtt"]["host"]:
@@ -132,6 +135,9 @@ class Beobachter:
     def beobachte(self, filter_):
         if filter_ != self.gruppen.keys():
             self.gruppen = {f: self.gruppen.get(f) for f in filter_}
+
+    def setze_punkte(self, punkte):
+        self.punktwerte.setze(punkte, [(t["zeit"], n, t["roh"]) for n, t in self.topics.items()])
 
     async def _laufe(self):
         pause, getrennt, m = 1, None, self.einstellungen["mqtt"]
@@ -166,6 +172,7 @@ class Beobachter:
         self.nummer += 1
         self.verlauf.append((self.nummer, time.time(), name, roh[:MAX_LAENGE], len(roh), bool(n.retain)))
         self.statistik.merke(name, roh, bool(n.retain))
+        self.punktwerte.nimm(name, roh, time.time())
         if not n.retain:         # Gespeichertes schickt der Broker auch für ein totes Gerät
             for f in self.gruppen:
                 if n.topic.matches(f):

@@ -3,11 +3,12 @@ import {laeufe} from "./laeufe.js"
 import {laufzeit, laufzeitKasten} from "./laufzeit.js"
 import {einstellungen, mqttZustand, influxZustand, gitZustand} from "./einstellungen.js"
 import {flach, live, menue, oeffne} from "./live.js"
+import {szenen} from "./szenen.js"
 import {ordnerDialog, ordnerWahl, skriptBaum} from "./ordner.js"
 
 const app = document.getElementById("app")
 let status = null, getrennt = false, seite = null, verlassen = null
-const SEITEN = [["uebersicht", "Übersicht"], ["live", "Live"], ["skripte", "Skripte"], ["topics", "Topics"], ["ueberwachung", "Überwachung"], ["laufzeit", "Laufzeit"], ["versionen", "Versionen"], ["protokoll", "Protokoll"], ["einstellungen", "Einstellungen"]]
+const SEITEN = [["uebersicht", "Übersicht"], ["live", "Live"], ["skripte", "Skripte"], ["szenen", "Szenen"], ["topics", "Topics"], ["ueberwachung", "Überwachung"], ["laufzeit", "Laufzeit"], ["versionen", "Versionen"], ["protokoll", "Protokoll"], ["einstellungen", "Einstellungen"]]
 
 // ---------- Anmeldung ----------
 function tor(titel, text, felder, ja, tun) {
@@ -273,6 +274,9 @@ async function editorSeite(e, s, datei) {
 
 // ---------- Live ----------
 BAU.live = (e, s, filter = "") => live(e, s, {filter, kopf, status: () => status, hole, uebersetze, sende, kopiere})
+
+// ---------- Szenen ----------
+BAU.szenen = (e, s, teil, name) => szenen(e, s, teil, name, {kopf, status: () => status})
 
 // ---------- Topics ----------
 BAU.topics = async (e, s, teil, wort) => {
@@ -561,7 +565,7 @@ BAU.einstellungen = (e, s, wahl, name) => einstellungen(e, s, wahl, name, {kopf,
 // ---------- Credits ----------
 const CREDITS = [
   ["Ideen", [["she – smart home engine", "https://github.com/hobbyquaker/she", "Sebastian Raff (hobbyquaker)", "GPL-3.0",
-    "Von dort stammen die Ideen für Befehle mit Bestätigung, gebündelte Meldungen, das Alter eines Werts, Senden nur bei Änderung, Zeitfenster mit Sonnenstand, Szenen als Topic, Ordner für Skripte und die Seite Laufzeit. In RUSH sind sie neu geschrieben, Code aus she ist nicht enthalten."]]],
+    "Von dort stammen die Ideen für Befehle mit Bestätigung, gebündelte Meldungen, das Alter eines Werts, Senden nur bei Änderung, Zeitfenster mit Sonnenstand, Ordner für Skripte, die Seite Laufzeit und Szenen, die sich als Topic speichern, prüfen und wiederherstellen lassen. In RUSH sind sie neu geschrieben, Code aus she ist nicht enthalten."]]],
   ["Darauf baut RUSH auf", [
     ["HABApp", "https://github.com/spacemanspiff2007/HABApp", "spacemanspiff2007", "EUPL-1.2", "Führt die Skripte aus."],
     ["CodeMirror", "https://codemirror.net", "Marijn Haverbeke und Mitwirkende", "MIT", "Der Editor für Skripte und Tests."],

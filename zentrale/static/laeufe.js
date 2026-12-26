@@ -13,7 +13,7 @@ function schritt(x, beginn) {
 export async function laeufe(e, s, skript, {oben, status, zeigeText}) {
   const wahl = (name, werte, jetzt) => h("select", {"aria-label": name, style: "width:auto;max-width:100%", onchange: () => neu()}, werte.map(([k, t]) => h("option", {value: k, selected: k === jetzt}, t)))
   const titel = Object.fromEntries(status().skripte.map(k => [k.datei, k.titel]))
-  const namen = Object.entries(titel); if (skript && !titel[skript]) namen.push([skript, skript])
+  const namen = [...Object.entries(titel), ["Szenen", "Szenen"]]; if (skript && !titel[skript] && skript !== "Szenen") namen.push([skript, skript])
   const welches = wahl("Skript", [["", "Alle Skripte"], ...namen], skript || ""), art = wahl("Auswahl", [["", "Alle Aufrufe"], ["befehle", "Nur mit Befehlen"], ["fehler", "Nur mit Fehlern"]], "")
   const suche = h("input", {type: "search", placeholder: "Topic oder Wert suchen", "aria-label": "Ablauf durchsuchen", style: "flex:1 1 220px;width:auto", oninput: () => { clearTimeout(suche.t); suche.t = setTimeout(neu, 250) }})
   const viele = h("div", {class: "laeufe"}), liste = h("div", {class: "laeufe"}), mehr = h("div", {class: "reihe"})
@@ -21,7 +21,7 @@ export async function laeufe(e, s, skript, {oben, status, zeigeText}) {
   const frage = () => `skript=${encodeURIComponent(welches.value)}&art=${art.value}&suche=${encodeURIComponent(suche.value)}`
   function lauf(l) {
     return h("div", {class: "lauf"}, h("time", {}, uhr(l.zeit)), h("div", {},
-      h("div", {}, h("a", {href: "#skripte/" + l.skript}, titel[l.skript] || l.skript)),
+      h("div", {}, h("a", {href: l.skript === "Szenen" ? "#szenen" : "#skripte/" + l.skript}, titel[l.skript] || l.skript)),
       h("div", {class: "anlass"}, l.topic ? [h("span", {class: "mono"}, l.topic), " = ", h("b", {}, l.wert || "(leer)")] : l.anlass),
       l.schritte.length > 0 && h("ul", {}, l.schritte.map(x => schritt(x, l.zeit)))))
   }

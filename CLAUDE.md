@@ -33,7 +33,9 @@ Commits auf `main` gehen über das Autoupdate nach bestandenen Tests von selbst 
   Zeile, denn der Baukasten würde die Änderung sonst überschreiben.
 - Muster stehen in `zentrale/vorlagen/`, die Befehle (`bei`, `bei_allen`, `wenn`, `gilt`, `nacheinander`, `sende`, `befehl`, `gebuendelt`, `seit`, `influx`, `timer`, `taeglich` ...) in
   `habapp/lib/haus/regel.py`.
-- Skripte nutzen nur `haus/...`-Topics. Fehlt eines, zuerst `skripte/tabellen/topics.yml` ergänzen. Ausnahme sind Skripte
+- Geräte mit einem Datenpunkt in `skripte/tabellen/datenpunkte.yml` liest und setzt ein Skript mit `self.lies(name)` und
+  `self.setze(name, wert)`. Neue Datenpunkte und Szenen (`szenen.yml`) bestätigt der Mensch, sie werden nicht geraten.
+- Skripte nutzen sonst nur `haus/...`-Topics. Fehlt eines, zuerst `skripte/tabellen/topics.yml` ergänzen. Ausnahme sind Skripte
   aus dem Baukasten.
 
 - Der Ablauf (Auslöser, Werte, gesendete Befehle) wird von selbst mitgeschrieben, wenn das Skript die Befehle von `Regel`

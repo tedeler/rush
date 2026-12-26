@@ -4,12 +4,17 @@ import json
 
 from ruamel.yaml import YAML
 
+from haus import datenpunkte as dp
 from haus.tabellen import wandle
 from haus.wandeln import FeldFehlt
 
 TOPICS, DIENSTE = "skripte/tabellen/topics.yml", "skripte/tabellen/dienste.yml"
+DATENPUNKTE, SZENEN = "skripte/tabellen/datenpunkte.yml", "skripte/tabellen/szenen.yml"
 AUS = "skripte/tabellen/ausgeschaltet.yml"
-SCHLUESSEL = {"werte": "nach", "befehle": "von", "dienste": "name", "gruppen": "name"}
+SCHLUESSEL = {"werte": "nach", "befehle": "von", "dienste": "name", "gruppen": "name", "datenpunkte": "name", "szenen": "name"}
+# Diese Tabellen entstehen erst mit dem ersten Eintrag
+LEER = {DATENPUNKTE: "# Was sich im Haus lesen und setzen lässt. Pflegen lässt es sich unter Szenen, Datenpunkte.\ndatenpunkte: []\n",
+        SZENEN: "# Gespeicherte Szenen. Pflegen lassen sie sich unter Szenen.\nszenen: []\n"}
 
 
 def _yaml():
@@ -54,11 +59,45 @@ def _text(y, daten):
     return aus.getvalue()
 
 
-def vorschau(eintrag, roh):
-    """Was macht dieser Eintrag aus der Nachricht?"""
+def wie_habapp(roh):
+    """Dieselbe Umwandlung wie in den Skripten: JSON, Zahl oder Text"""
     from aiomqtt import Message
     from HABApp.mqtt.mqtt_payload import get_msg_payload
-    wert = get_msg_payload(Message("t", str(roh).encode(), 0, False, 0, None))[1]
+    return get_msg_payload(Message("t", roh if isinstance(roh, bytes) else str(roh).encode(), 0, False, 0, None))[1]
+
+
+class Punktwerte:
+    """Behält zu jedem Datenpunkt den letzten guten Wert, denn nicht jede Nachricht enthält jedes Feld."""
+
+    def __init__(self):
+        self.punkte, self.werte, self._nach_topic = {}, {}, {}
+
+    def setze(self, punkte, bisher):
+        """punkte: {Name: Eintrag}, bisher: [(Zeit, Topic, Bytes)] für neue Datenpunkte"""
+        neu = {n for n, e in punkte.items() if self.punkte.get(n) != e}
+        self.werte = {n: w for n, w in self.werte.items() if n in punkte and n not in neu}
+        self.punkte, self._nach_topic = punkte, {}
+        for e in punkte.values():
+            for topic in {t for t, _ in dp.quellen(e)}:
+                self._nach_topic.setdefault(topic, []).append(e)
+        for zeit, topic, roh in sorted(b for b in bisher if b[1] in self._nach_topic):
+            self.nimm(topic, roh, zeit, neu)
+
+    def nimm(self, topic, roh, zeit, nur=None):
+        if not (betroffen := [e for e in self._nach_topic.get(topic, ()) if nur is None or e["name"] in nur]):
+            return
+        try:
+            wert = wie_habapp(roh)
+        except (ValueError, RecursionError):
+            return
+        for e in betroffen:
+            if wert is not None and (gelesen := dp.lies(e, topic, wert)) is not None:
+                self.werte[e["name"]] = gelesen, zeit
+
+
+def vorschau(eintrag, roh):
+    """Was macht dieser Eintrag aus der Nachricht?"""
+    wert = wie_habapp(roh)
     try:
         return {"ok": True, "wert": wandle(eintrag, wert)}
     except FeldFehlt:
