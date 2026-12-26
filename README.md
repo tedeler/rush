@@ -104,4 +104,24 @@ starten. Im Protokoll steht dann ein neuer Einrichtungscode.
 | `neustart.py` | Helfer, der auf einem anderen Host den Broker neu startet |
 | `start.py` | startet alles und holt bei Problemen die vorige Version zurück |
 
-Alle Tests von Hand: `python -m pytest -n 4`
+## Entwickeln
+
+```sh
+python3.13 -m venv .venv && . .venv/bin/activate
+pip install -r requirements-dev.txt
+playwright install chromium       # für die Tests der Weboberfläche
+ruff check .
+python -m pytest -n 4
+```
+
+Änderungen kommen über einen Branch und einen Pull Request nach `main`. Dort prüft GitHub Actions in drei Schritten:
+
+| Job | prüft |
+|---|---|
+| `code` | Python mit Ruff, JavaScript auf Syntaxfehler, keine Daten aus einem Haushalt |
+| `oberflaeche` | Weboberfläche in einem echten Browser |
+| `image` | Image bauen, alle Tests darin, Start, InfluxDB, Autoupdate und Neustart des Brokers |
+
+Was auf `main` landet, übernimmt jedes RUSH mit eingeschaltetem Autoupdate innerhalb von Minuten, sobald es die Tests
+selbst noch einmal bestanden hat. Jedes Image gibt es außer als `latest` auch unter der Kennung seines Commits. Wer damit
+in Dockge einen bestimmten Stand festhält, schaltet zusätzlich das Autoupdate in den Einstellungen aus.

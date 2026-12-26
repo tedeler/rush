@@ -1,0 +1,11 @@
+# Codeprüfung: ruff check .   Beheben, was von selbst geht: ruff check --fix .
+line-length = 140
+target-version = "py313"
+src = [".", "habapp/lib", "tests/system"]
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "ASYNC"]
+ignore = [
+    "ASYNC110",   # kurzes Warten in einer Schleife ist hier gewollt
+    "ASYNC240",   # einzelne Dateizugriffe sind schnell genug
+]

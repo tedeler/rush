@@ -27,7 +27,7 @@ def s(tmp_path, monkeypatch):
 
 
 def test_zaehlt_formate_felder_und_takt(s):
-    for i in range(5):
+    for _ in range(5):
         s.zeit += 60
         s.merke("tele/bad", b'{"AM2301":{"Temperature":21.5},"Ort":"Bad","an":true}', False)
     s.merke("x", b"\xff\x00", False)
@@ -94,7 +94,7 @@ def test_text_fuer_ki(s):
     s.merke("licht", b"ON", False)
     s.zeit += 30
     s.merke("licht", b"1", False)
-    s.merke("x\ny", "Zeile\nzwei".encode(), False)
+    s.merke("x\ny", b"Zeile\nzwei", False)
     text = s.als_text()
     assert '- victron/N/1/{a, b, c, d, e} | JSON-Objekt | Felder: value: Zahl | Beispiel: {"value": 1.5}' in text
     assert "- licht | Schalter ON/OFF / Zahl | alle 30 s | Beispiel: 1" in text

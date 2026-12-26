@@ -8,7 +8,6 @@ import re
 
 from haus.regel import als_text, einsetzen, passt
 from haus.wandeln import FeldFehlt, feld_lesen, zahl
-
 from zentrale.ablauf import Meldung
 from zentrale.statistik import schwaerze
 

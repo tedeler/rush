@@ -9,7 +9,6 @@ from HABApp.testing.conftest import *  # noqa: F403  (Fixtures von HABApp: simul
 
 from haus.regel import Regel
 
-
 REGELN = Path(__file__).parent / "skripte/regeln"
 
 

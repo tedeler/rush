@@ -240,8 +240,9 @@ class Regel(HABApp.Rule):
 
         ziel: Name einer weiteren InfluxDB aus den Einstellungen, ohne Angabe die erste.
         bucket: ein anderer als der aus den Einstellungen. Zahlen werden float, für integer: haus.influx.Ganzzahl(5)"""
-        laeufe.schritt(self, "influx", text=" ".join(
-            [*([f"({ziel})"] if ziel else []), messung, *map(str, tags.values())]) + ": " + ", ".join(f"{k} {als_text(v)}" for k, v in felder.items() if v is not None))
+        wohin = " ".join([*([f"({ziel})"] if ziel else []), messung, *map(str, tags.values())])
+        werte = ", ".join(f"{k} {als_text(v)}" for k, v in felder.items() if v is not None)
+        laeufe.schritt(self, "influx", text=f"{wohin}: {werte}")
         influx.schreibe(messung, tags, felder, bucket, ziel)
 
     def timer(self, sekunden, funktion):

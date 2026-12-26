@@ -155,12 +155,12 @@ def _wert(text):
 def als_text(laeufe):
     """Zum Weitergeben, zum Beispiel an einen KI-Agenten. Älteste zuerst, Zugangsdaten in JSON geschwärzt."""
     aus = ["# Ablaufprotokoll der Skripte", ""]
-    for l in reversed(laeufe):
-        zeit = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(l["zeit"]))
-        aus.append(f"{zeit} {l['skript']}: " + (
-            f"{l['topic']} = {_wert(l['wert'])}" if l["topic"] else l["anlass"]) + (
-            f" ({l['anzahl']} Aufrufe, der letzte)" if l.get("anzahl", 1) > 1 else ""))
-        for s in l["schritte"]:
+    for lauf in reversed(laeufe):
+        zeit = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(lauf["zeit"]))
+        aus.append(f"{zeit} {lauf['skript']}: " + (
+            f"{lauf['topic']} = {_wert(lauf['wert'])}" if lauf["topic"] else lauf["anlass"]) + (
+            f" ({lauf['anzahl']} Aufrufe, der letzte)" if lauf.get("anzahl", 1) > 1 else ""))
+        for s in lauf["schritte"]:
             uhr = time.strftime("%H:%M:%S", time.localtime(s["zeit"]))
             if s["art"] == "sendet":
                 was = f"{'sendet' if s['gesendet'] else 'nur zuhören, nicht gesendet:'} {s['topic']} = {_wert(s['wert'])}"

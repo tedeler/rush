@@ -1,115 +1,12 @@
 """Startet das ganze RUSH-System mit start.py und einem lokalen Git-Server, ohne Broker."""
-import http.cookiejar
-import json
 import os
-import signal
-import socket
-import subprocess
-import sys
-import time
-import urllib.error
-import urllib.request
-from pathlib import Path
 
 import pytest
 
+from umgebung import SKRIPT, WURZEL, Umgebung, warte_bis
 from zentrale.repo import kopiere
-from zentrale.web import passwort_hash
 
-WURZEL = Path(__file__).parents[2]
 pytestmark = pytest.mark.skipif(bool(os.environ.get("ZENTRALE_IM_TEST")), reason="läuft schon im Systemtest")
-SKRIPT = '"""{titel}"""\nfrom haus.regel import Regel\n\n\nclass S(Regel):\n    pass\n\n\nS()\n'
-
-
-def warte_bis(bedingung, sekunden=60):
-    ende = time.monotonic() + sekunden
-    while time.monotonic() < ende:
-        try:
-            if wert := bedingung():
-                return wert
-        except (OSError, KeyError):
-            pass
-        time.sleep(0.2)
-    raise AssertionError("Zeit abgelaufen")
-
-
-class Umgebung:
-    def __init__(self, tmp, quelle=False):
-        self.daten, self.server, self.kopie = tmp / "data", tmp / "server.git", tmp / "kopie"
-        self.daten.mkdir()
-        self.image = tmp / "image"
-        kopiere(WURZEL, self.image, ohne=("skripte",))
-        for name in ("regeln", "tests", "tabellen"):
-            (self.image / "skripte" / name).mkdir(parents=True)
-            (self.image / "skripte" / name / ".gitkeep").touch()
-        (self.image / "skripte/tabellen/topics.yml").write_text("# Kopf\nwerte: []\nbefehle: []\n")
-        (self.image / "skripte/tabellen/dienste.yml").write_text("dienste: []\n")
-        self.git("init", "-q", "--bare", "-b", "main", self.server, cwd=tmp)
-        if quelle:
-            self.git("init", "-q", "--bare", "-b", "main", tmp / "quelle.git", cwd=tmp)
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            self.port = s.getsockname()[1]
-        (self.daten / "einstellungen.json").write_text(json.dumps({
-            "passwort": passwort_hash("geheim123"), "update": {"an": True, "minuten": 1440},
-            "git": {"gitea": {"url": str(self.server), "token": ""}}}))
-        self.offen = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
-        self.protokoll = open(tmp / "protokoll.txt", "w")
-        self.prozess = subprocess.Popen(
-            [sys.executable, "start.py"], cwd=self.image, stdout=self.protokoll, stderr=subprocess.STDOUT,
-            env={"PATH": os.environ["PATH"], "HOME": str(tmp), "ZENTRALE_DATEN": str(self.daten),
-                 "ZENTRALE_PORT": str(self.port), "ZENTRALE_PROBEZEIT": "30", "ZENTRALE_IM_TEST": "1", "PUID": str(os.getuid()),
-                 "RUSH_QUELLE": str(tmp / "quelle.git") if quelle else ""})
-        warte_bis(lambda: self.api("anmelden", {"passwort": "geheim123"}).get("ok"))
-        warte_bis(lambda: self.status()["motor"]["zustand"] == "läuft")
-
-    def git(self, *argumente, cwd=None):
-        return subprocess.run(["git", *map(str, argumente)], cwd=cwd or self.kopie, check=True, text=True,
-                              capture_output=True, env={
-                                  "PATH": os.environ["PATH"], "GIT_CONFIG_GLOBAL": "/dev/null",
-                                  "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "Claude", "GIT_AUTHOR_EMAIL": "c@x",
-                                  "GIT_COMMITTER_NAME": "Claude", "GIT_COMMITTER_EMAIL": "c@x"}).stdout.strip()
-
-    def api(self, pfad, daten=None):
-        anfrage = urllib.request.Request(
-            f"http://127.0.0.1:{self.port}/api/{pfad}", None if daten is None else json.dumps(daten).encode(),
-            {"X-Zentrale": "1", "Content-Type": "application/json"})
-        try:
-            with self.offen.open(anfrage, timeout=60) as antwort:
-                return json.load(antwort)
-        except urllib.error.HTTPError as fehler:
-            return {"code": fehler.code, **json.load(fehler)}
-
-    def status(self):
-        return self.api("status")
-
-    def speichere(self, name, inhalt, blob=None):
-        return self.api("speichern", {"aenderungen": [
-            {"pfad": f"skripte/regeln/{name}", "inhalt": inhalt, "blob": blob}]})
-
-    def schiebe(self, dateien, nachricht="Von Claude"):
-        """Änderung von außen, wie sie Claude über Gitea oder GitHub liefert."""
-        if not self.kopie.exists():
-            warte_bis(lambda: self.git("for-each-ref", cwd=self.server))
-            self.git("clone", "-q", self.server, self.kopie, cwd=self.server)
-        self.git("pull", "-q", "--ff-only")
-        for name, inhalt in dateien.items():
-            (self.kopie / name).write_text(inhalt)
-        self.git("add", "-A")
-        self.git("commit", "-q", "-m", nachricht)
-        self.git("push", "-q", "origin", "HEAD:main")
-        return self.git("rev-parse", "HEAD")
-
-    def server_stand(self):
-        return self.git("rev-parse", "main", cwd=self.server)
-
-    def ende(self):
-        self.prozess.send_signal(signal.SIGTERM)
-        try:
-            self.prozess.wait(20)
-        finally:
-            self.prozess.kill()
-            self.protokoll.close()
 
 
 @pytest.fixture
