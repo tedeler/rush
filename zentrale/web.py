@@ -78,7 +78,7 @@ async def waechter(anfrage, handler):
     except Meldung as fehler:
         antwort = web.json_response({"fehler": str(fehler), **fehler.mehr}, status=fehler.code)
     except (TabellenFehler, GitFehler, ConnectionError) as fehler:
-        antwort = web.json_response({"fehler": str(fehler)}, status=400)
+        antwort = web.json_response({"fehler": str(fehler), "feld": getattr(fehler, "feld", None)}, status=400)
     except web.HTTPException:
         raise
     except Exception as fehler:
@@ -430,6 +430,20 @@ async def ki_vorschau(anfrage):
         raise Meldung(str(fehler), 400) from None
 
 
+@routen.post("/api/ki/regel")
+async def ki_regel(anfrage):
+    """Wie /api/ki/vorschau, für eine Regel über mehrere Geräte"""
+    z, d = anfrage.app[Z], await _daten(anfrage, "regel", "frage")
+    if not isinstance(d["regel"], dict) or not isinstance(d["frage"], str) or not d["frage"].strip() or len(d["frage"]) > 5000 or \
+            not all(isinstance(w, str | int | float) for w in d["regel"].values()):
+        raise Meldung("Bitte eine Frage eingeben.", 400)
+    if not z.einstellungen["ki"]["token"]:
+        raise Meldung("Bitte zuerst in den Einstellungen den Schlüssel für die KI-Hilfe eintragen.", 400)
+    topics = _texte(z)
+    return web.json_response(z.ki.vorschau_regel(d["regel"], d["frage"], {
+        t: topics[t] for t in vorschlaege.zur_frage(str(d["regel"].get("lesen") or ""), d["frage"], topics)}))
+
+
 @routen.post("/api/ki/senden")
 async def ki_senden(anfrage):
     z, d = anfrage.app[Z], await _daten(anfrage, "kennung")
@@ -630,6 +644,24 @@ async def zeige_vorschlaege(anfrage):
     return web.json_response(_mit_wert(gefunden, topics))
 
 
+@routen.post("/api/datenpunkte/aus_topic")
+async def zeige_aus_topic(anfrage):
+    """Welches Gerät steckt hinter diesem Topic, und welche Regel träfe auch die gleichartigen? Gespeichert wird nichts."""
+    z, d = anfrage.app[Z], await _daten(anfrage, "topic")
+    if not isinstance(d["topic"], str):
+        raise Meldung("Ungültige Anfrage", 400)
+    punkte, _ = await _punkte_und_szenen(z)
+    t, regeln, topics = tabellen.lies(await z.repo.datei("main", tabellen.TOPICS)), await _muster(z), _texte(z)
+    if d.get("auch_bestaetigte"):       # für eine Regel zählt auch, was einzeln schon bestätigt ist
+        punkte = {}
+    da, neu = vorschlaege.aus_topic(d["topic"], topics, punkte, t.get("werte") or [], t.get("befehle") or [], regeln, z.motor.erkannt)
+    if not da and not neu:
+        raise Meldung("Aus diesem Topic lässt sich kein Gerät ableiten. Bei einem Befehl fehlt vielleicht noch das Topic, das den "
+                      "Zustand meldet.", 404)
+    regel = vorschlaege.regel_aus(neu[0], topics, regeln) if len(neu) == 1 else None
+    return web.json_response({"da": da, "neu": _mit_wert(neu, topics), "regel": regel})
+
+
 def _texte(z):
     return {n: x["wert"] for n in list(z.beobachter.topics) if not (x := z.beobachter.eintrag(n))["binaer"]}
 
@@ -647,10 +679,14 @@ async def zeige_muster(anfrage):
     """Welche Geräte trifft diese Regel gerade? Gespeichert wird nichts."""
     z, d = anfrage.app[Z], await _daten(anfrage, "eintrag")
     text = tabellen.setze(tabellen.LEER[tabellen.DATENPUNKTE], "muster", d["eintrag"])
-    await _punkte_und_szenen(z, {tabellen.DATENPUNKTE: text, tabellen.SZENEN: tabellen.LEER[tabellen.SZENEN]})
+    try:
+        await _punkte_und_szenen(z, {tabellen.DATENPUNKTE: text, tabellen.SZENEN: tabellen.LEER[tabellen.SZENEN]})
+    except TabellenFehler as fehler:       # beim Tippen normal, die Oberfläche zeigt ihn am Feld
+        return web.json_response({"treffer": 0, "neu": [], "fehler": str(fehler), "feld": fehler.feld})
     topics, punkte = _texte(z), (await _punkte_und_szenen(z))[0]
     alle, neu = (_mit_wert(vorschlaege.nur_muster(topics, p, d["eintrag"]), topics) for p in ({}, punkte))
-    return web.json_response({"treffer": len(alle), "neu": neu})
+    return web.json_response({"treffer": len(alle), "neu": neu, "vorschlag": vorschlaege.passend(d["eintrag"], topics),
+                              "aehnlich": [] if alle else vorschlaege.aehnliche(d["eintrag"]["lesen"], topics)[:8]})
 
 
 @routen.post("/api/datenpunkte")

@@ -9,6 +9,7 @@ import re
 import secrets
 import time
 
+from haus.wandeln import AN, AUS, zahl
 from zentrale.codeanalyse import WURZEL, befehle
 from zentrale.platzhalter import Platzhalter
 
@@ -19,6 +20,42 @@ ANTWORT = {"type": "object", "additionalProperties": False, "required": ["erklae
     "erklaerung": {"type": "string", "description": "Antwort auf Deutsch, kurz und ohne Markdown"},
     "skript": {"anyOf": [{"type": "string"}, {"type": "null"}], "description": "Das ganze neue Skript, null ohne Änderung"},
     "test": {"anyOf": [{"type": "string"}, {"type": "null"}], "description": "Der ganze neue Test, null ohne Änderung"}}}
+
+
+TEXTFELDER = ("name", "lesen", "setzen", "titel", "feld", "vorlage", "einheit", "an", "aus", "meldet_an", "meldet_aus")
+ZAHLFELDER = ("min", "max", "toleranz", "faktor", "versatz")
+ANTWORT_REGEL = {"type": "object", "additionalProperties": False, "required": ["erklaerung", "regel"], "properties": {
+    "erklaerung": {"type": "string", "description": "Was nicht passte und was sich ändert, deutsch, höchstens drei Sätze ohne Markdown"},
+    "regel": {"anyOf": [{"type": "null"}, {
+        "type": "object", "additionalProperties": False, "required": ["name", "lesen", "setzen", "typ", "geraeteart", "angaben"],
+        "properties": {
+            **{k: {"type": "string"} for k in ("name", "lesen", "setzen")},
+            "typ": {"type": "string", "enum": ["schalter", "zahl", "text"]},
+            "geraeteart": {"type": "string", "enum": ["rollladen", "licht", "andere"]},
+            "angaben": {"type": "array", "description": "Weitere Felder, nur soweit nötig", "items": {
+                "type": "object", "additionalProperties": False, "required": ["feld", "wert"], "properties": {
+                    "feld": {"type": "string", "enum": [*TEXTFELDER[3:], *ZAHLFELDER]},
+                    "wert": {"type": "string"}}}}}}],
+        "description": "Die ganze Regel, null ohne Änderung"}}}
+ANLEITUNG_REGEL = """Du hilfst in RUSH, einer Hausautomation über MQTT, beim Ausfüllen einer Regel, die gleichartige Geräte an ihren
+Topics erkennt.
+
+lesen: regulärer Ausdruck in der Schreibweise von Python. Er muss auf das ganze Topic passen, auf dem das Gerät seinen Zustand meldet,
+und fängt mit der ersten Klammer den Namen des Geräts, meistens mit ([^/]+).
+setzen: Topic für Befehle, \\1 steht für die erste Klammer. Leer, wenn sich das Gerät nur lesen lässt.
+typ: schalter, zahl oder text. geraeteart: rollladen, licht oder andere.
+name: kurz, nur Kleinbuchstaben, Ziffern und _.
+Weitere Angaben, nur wenn sie nötig sind: titel (Name der Geräte, sonst die erste Klammer), feld (bei JSON, Punkt trennt Ebenen), vorlage
+(Nachricht beim Setzen, {wert} steht für den Wert), an und aus (was ein Schalter bekommt, sonst ON und OFF, viele Geräte achten auf
+Groß- und Kleinschreibung), meldet_an und meldet_aus (nur wenn das Gerät etwas anderes meldet als on, true, 1 und off, false, 0), min, max,
+toleranz, einheit, faktor, versatz (für Zahlen, gelesener Wert mal faktor plus versatz).
+Bei state und set nimmt set oft nur Befehle wie up und stop an, die Höhe eines Rollladens gehört dann nach setLevel. Meldet ein Gerät
+set_on, ist der Befehl nur unterwegs, das behandelt RUSH selbst.
+
+Namen in Topics sind zum Schutz der Privatsphäre durch teil1, teil2 und so weiter ersetzt, name1 steht für den Namen einer Gruppe. Gleiche
+Wörter haben dieselbe Nummer. Übernimm sie unverändert, sie werden danach zurückgetauscht. Statt Messwerten steht nur ihre Art da.
+Du siehst nur einen Teil der Topics. Erfinde keine: Fehlt ein Topic zum Setzen, sag das und lass setzen leer.
+Beantworte die Frage und gib die ganze Regel zurück. Ist nur eine Erklärung gefragt, bleibt regel null."""
 
 
 class KiFehler(Exception):
@@ -77,28 +114,52 @@ class Ki:
         """{'kennung', 'gesendet', 'anleitung'}: genau das, was sende(kennung) verschickt"""
         p = Platzhalter()
         teile = [f"<skript>\n{p.code(skript)}</skript>", f"<test>\n{p.code(test)}</test>"]
-        text = "\n\n".join([*teile, f"<frage>\n{p.frage(frage.strip())}\n</frage>"])
+        return self._merke("\n\n".join([*teile, f"<frage>\n{p.frage(frage.strip())}\n</frage>"]), anleitung(), ANTWORT,
+                           lambda d: {k: d[k] and p.zurueck(d[k]) for k in ("erklaerung", "skript", "test")})
+
+    def vorschau_regel(self, regel, frage, topics):
+        """Wie vorschau(). topics: {Topic: letzte Nachricht}, davon geht nur der Aufbau hinaus und die Art des Werts"""
+        p = Platzhalter()
+        felder = {k: p.muster(w) if isinstance(w, str) and k not in ("typ", "geraeteart") else w for k, w in regel.items()
+                  if k in (*TEXTFELDER, *ZAHLFELDER, "typ", "geraeteart")}
+        zeilen = [f"{p.muster(t)}: {_art_des_werts(p, roh)}" for t, roh in topics.items()]
+        text = "\n\n".join([f"<regel>\n{json.dumps(felder, ensure_ascii=False, indent=1)}\n</regel>",
+                            "<topics>\n" + "\n".join(zeilen) + "\n</topics>", f"<frage>\n{p.frage_zum_muster(frage.strip())}\n</frage>"])
+
+        def lies(d):
+            r, neu = d["regel"], None
+            if r:
+                neu = {k: p.muster_zurueck(r[k]) for k in ("name", "lesen", "setzen")} | {k: r[k] for k in ("typ", "geraeteart")}
+                for a in r["angaben"]:
+                    if a["feld"] in ZAHLFELDER:
+                        neu[a["feld"]] = zahl(a["wert"])
+                    elif a["wert"]:
+                        neu[a["feld"]] = p.muster_zurueck(a["wert"])
+            return {"erklaerung": p.muster_zurueck(d["erklaerung"]), "regel": neu}
+        return self._merke(text, ANLEITUNG_REGEL, ANTWORT_REGEL, lies)
+
+    def _merke(self, text, fest, schema, lies):
         for geheim in _geheimes(self._einstellungen):
             text = text.replace(geheim, "[entfernt]")
         jetzt = time.monotonic()
         self._offen = {k: v for k, v in self._offen.items() if jetzt - v[0] < FRIST}
-        kennung, fest = secrets.token_urlsafe(16), anleitung()
-        self._offen[kennung] = (jetzt, fest, text, p)
+        kennung = secrets.token_urlsafe(16)
+        self._offen[kennung] = (jetzt, fest, text, schema, lies)
         return {"kennung": kennung, "gesendet": text, "anleitung": fest}
 
     async def sende(self, kennung):
-        """{'erklaerung', 'skript', 'test'} mit den echten Namen. Jede Vorschau gilt für ein Mal."""
+        """{'erklaerung', 'skript', 'test'} oder {'erklaerung', 'regel'} mit den echten Namen. Jede Vorschau gilt für ein Mal."""
         import anthropic
         token, modell = self._einstellungen["ki"]["token"], self._einstellungen["ki"]["modell"]
         if not token:
             raise KiFehler("Bitte zuerst in den Einstellungen den Schlüssel für die KI-Hilfe eintragen.")
-        zeit, fest, text, p = self._offen.pop(kennung, (None,) * 4)
+        zeit, fest, text, schema, lies = self._offen.pop(kennung, (None,) * 5)
         if zeit is None or time.monotonic() - zeit > FRIST:
             raise KiFehler("Diese Vorschau ist abgelaufen. Bitte noch einmal ansehen und senden.")
         try:
             async with _client(token) as client, client.beta.messages.stream(
                     model=modell, max_tokens=64000, system=fest, messages=[{"role": "user", "content": text}],
-                    output_config={"effort": "medium", "format": {"type": "json_schema", "schema": ANTWORT}},
+                    output_config={"effort": "medium", "format": {"type": "json_schema", "schema": schema}},
                     betas=["server-side-fallback-2026-07-01"], fallbacks="default") as strom:
                 antwort = await strom.get_final_message()
         except anthropic.AnthropicError as fehler:
@@ -108,10 +169,32 @@ class Ki:
                             "max_tokens": "Die Antwort war zu lang. Bitte eine kleinere Änderung erfragen."}.get(
                                 antwort.stop_reason, "Die Antwort war unbrauchbar. Bitte noch einmal versuchen."))
         try:
-            daten = json.loads("".join(b.text for b in antwort.content if b.type == "text"))
-            return {k: daten[k] and p.zurueck(daten[k]) for k in ("erklaerung", "skript", "test")}
-        except (ValueError, KeyError, TypeError):
+            return lies(json.loads("".join(b.text for b in antwort.content if b.type == "text")))
+        except (ValueError, KeyError, TypeError, AttributeError):
             raise KiFehler("Die Antwort war unbrauchbar. Bitte noch einmal versuchen.") from None
+
+
+def _art_des_werts(p, roh):
+    """on, off und Ähnliches bleiben stehen, von allem anderen nur, was es ist"""
+    ohne = roh.removeprefix("set_")
+    if ohne.strip().lower() in (AN | AUS) - {"0", "1"}:
+        return roh.strip()
+    try:
+        daten = json.loads(roh)
+    except (ValueError, RecursionError):
+        daten = None
+    if isinstance(daten, dict):
+        return "JSON mit " + ", ".join(f"{p.muster(k)} ({'Objekt' if isinstance(w, dict | list) else _art_des_werts(p, _als_text(w))})"
+                                       for k, w in list(daten.items())[:30])
+    try:
+        zahl(ohne)
+        return "Zahl"
+    except ValueError:
+        return "Text" if roh else "leer"
+
+
+def _als_text(wert):
+    return str(wert).lower() if isinstance(wert, bool) else "" if wert is None else str(wert)
 
 
 def _client(token):
