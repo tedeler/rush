@@ -32,15 +32,21 @@ export function oeffne(plan, datei, blob) {
   belegt(alt) && alt.datei !== datei ? frage("Angefangenes Skript ersetzen?", "Im Baukasten liegt noch ein anderes, nicht gespeichertes Skript.", "Ersetzen", async () => los()) : los()
 }
 
+let zu = () => {}
+/** Schließt selbst: Beim automatischen Schließen verhalten sich die Browser nach einem Rechtsklick verschieden. */
 function menue(x, y, n, punkte) {
-  const m = h("div", {class: "menue", popover: "auto", role: "menu", "aria-label": n.topic},
+  zu()
+  const m = h("div", {class: "menue", popover: "manual", role: "menu", "aria-label": n.topic},
     h("div", {class: "menue-kopf"}, h("b", {class: "mono"}, n.topic), h("pre", {}, n.wert.slice(0, 2000))),
-    punkte.filter(Boolean).map(([text, tun]) => h("button", {type: "button", role: "menuitem", onclick: () => { m.hidePopover(); tun() }}, text)))
-  m.addEventListener("toggle", e => { if (e.newState === "closed") m.remove() })
+    punkte.filter(Boolean).map(([text, tun]) => h("button", {type: "button", role: "menuitem", onclick: () => { zu(); tun() }}, text)))
+  const vorher = document.activeElement, daneben = e => { if (!m.contains(e.target)) zu() }
+  zu = () => { zu = () => {}; document.removeEventListener("pointerdown", daneben, true); const drin = m.contains(document.activeElement); m.remove(); if (drin && vorher?.isConnected) vorher.focus({preventScroll: true}) }
+  document.addEventListener("pointerdown", daneben, true)
   m.addEventListener("keydown", e => {
     const alle = [...m.querySelectorAll("[role=menuitem]")], i = alle.indexOf(document.activeElement)
-    const zu = {ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: -1}[e.key]
-    if (zu !== undefined) { e.preventDefault(); alle.at(zu % alle.length).focus() }
+    if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); return zu() }
+    const ziel = {ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: -1}[e.key]
+    if (ziel !== undefined) { e.preventDefault(); alle.at(ziel % alle.length).focus() }
   })
   document.body.append(m); m.showPopover()
   const r = m.getBoundingClientRect()
@@ -58,8 +64,9 @@ export async function live(e, s, {kopf, status, hole, uebersetze, sende, kopiere
   liste.addEventListener("pointerenter", ev => { if (ev.pointerType === "mouse") { maus = true; male() } })
   liste.addEventListener("pointerleave", () => { maus = false; male() })
   const steht = () => angehalten || (maus && gezeigt > 0) || offen?.isConnected
+  const waehle = z => { liste.querySelector(".gewaehlt")?.classList.remove("gewaehlt"); z.classList.add("gewaehlt") }
   function zeile(n) {
-    const auf = (x, y) => { offen = menue(x, y, n, [
+    const auf = (x, y) => { waehle(mehr.parentElement); offen = menue(x, y, n, [
       !n.binaer && ["Als Auslöser verwenden", () => dazu("ausloeser", vergleich(n))],
       !n.binaer && ["Als Bedingung verwenden", () => dazu("bedingungen", vergleich(n, true))],
       !n.binaer && ["Als Aktion verwenden", () => dazu("aktionen", {art: "senden", topic: n.topic, wert: n.wert, behalten: n.retained})],
@@ -68,7 +75,11 @@ export async function live(e, s, {kopf, status, hole, uebersetze, sende, kopiere
       !n.binaer && ["Nachricht senden", () => sende(n.topic, n.wert)],
       ["Topic kopieren", () => kopiere(n.topic)], !n.binaer && ["Inhalt kopieren", () => kopiere(n.wert)]]) }
     const mehr = h("button", {type: "button", class: "mehr", "aria-haspopup": "menu", "aria-label": `Menü zu ${n.topic}`, onclick: ev => { ev.stopPropagation(); const r = mehr.getBoundingClientRect(); auf(r.right - 260, r.bottom + 4) }}, "⋯")
-    return h("div", {class: "strom-zeile", oncontextmenu: ev => { ev.preventDefault(); auf(ev.clientX, ev.clientY) }, onclick: ev => { if (!getSelection().toString()) auf(ev.clientX, ev.clientY) }},
+    return h("div", {class: "strom-zeile", oncontextmenu: ev => { ev.preventDefault(); auf(ev.clientX, ev.clientY) }, onclick: ev => {
+      // Mit der Maus wählt ein Klick nur aus, auf dem Touchscreen gibt es keinen Rechtsklick
+      if (ev.pointerType === "touch") return auf(ev.clientX, ev.clientY)
+      waehle(ev.currentTarget)
+    }},
       h("time", {}, uhr(n.zeit)), h("span", {class: "n"}, n.topic), h("span", {class: "w"}, n.retained && h("small", {}, "gespeichert "), n.wert.slice(0, 300)), mehr)
   }
   function male() {
@@ -79,7 +90,7 @@ export async function live(e, s, {kopf, status, hole, uebersetze, sende, kopiere
       gezeigt = liste.childElementCount
     }
     const st = status()
-    setze(lage, !st.mqtt.eingerichtet ? "" : !st.mqtt.verbunden ? "Keine Verbindung zum Broker" : steht() ? `${angehalten ? "Angehalten" : "Angehalten, solange die Maus über der Liste ist"}${wartend.length ? `, ${wartend.length >= ZEILEN ? "mehr als " : ""}${mehrzahl(wartend.length, "neue Nachricht", "neue Nachrichten")}` : ""}` : "Läuft mit. Klick oder Rechtsklick auf eine Nachricht öffnet das Menü.")
+    setze(lage, !st.mqtt.eingerichtet ? "" : !st.mqtt.verbunden ? "Keine Verbindung zum Broker" : steht() ? `${angehalten ? "Angehalten" : "Angehalten, solange die Maus über der Liste ist"}${wartend.length ? `, ${wartend.length >= ZEILEN ? "mehr als " : ""}${mehrzahl(wartend.length, "neue Nachricht", "neue Nachrichten")}` : ""}` : "Läuft mit. Rechtsklick auf eine Nachricht oder „⋯“ öffnet das Menü.")
     if (!gezeigt && !wartend.length && !liste.childElementCount)
       setze(liste, h("div", {class: "leer"}, !st.mqtt.eingerichtet ? [h("h2", {}, "Kein Broker verbunden"), h("a", {class: "knopf haupt", href: "#einstellungen"}, "Broker verbinden")] : [h("h2", {}, suche.value ? "Kein Treffer" : "Noch keine Nachrichten"), h("p", {}, "Neue Nachrichten erscheinen hier sofort.")]))
   }
@@ -163,7 +174,7 @@ export async function live(e, s, {kopf, status, hole, uebersetze, sende, kopiere
   function baue() {
     const da = belegt(plan)
     setze(kasten, h("div", {class: "reihe"}, h("h2", {}, plan.datei ? "Skript ändern" : "Skript zusammenstellen"), (da || plan.datei) && knopf("Verwerfen", () => frage("Zusammenstellung verwerfen?", plan.datei ? "Das gespeicherte Skript läuft unverändert weiter." : "Auslöser, Bedingungen und Aktionen gehen verloren.", "Verwerfen", async () => weg()), {art: "blass"})),
-      !da && h("p", {class: "leise"}, "Klicke links auf eine Nachricht und wähle, ob sie Auslöser, Bedingung oder Aktion sein soll."),
+      !da && h("p", {class: "leise"}, "Klicke in der Liste mit der rechten Maustaste auf eine Nachricht oder auf „⋯“ und wähle, ob sie Auslöser, Bedingung oder Aktion sein soll."),
       feld("Name", text(plan, "titel", {placeholder: "Flurlicht bei Bewegung", maxlength: 80})),
       block("ausloeser", "Wenn", "Eines davon genügt, damit das Skript startet."), block("bedingungen", "Aber nur, solange", "Freiwillig. Alle müssen zutreffen."), block("aktionen", "Dann", "Läuft der Reihe nach ab."),
       da && [h("div", {class: "kasten"}, satz), status().mqtt.nur_lesen && h("p", {class: "klein z achtung", style: "white-space:normal"}, "„Nur zuhören“ ist an: Das Skript läuft, sendet aber nichts."),
@@ -181,6 +192,6 @@ export async function live(e, s, {kopf, status, hole, uebersetze, sende, kopiere
   baue(); if (belegt(plan)) geaendert()
   if (plan.datei) ergaenze()
   const uhrwerk = async () => { if (!seiteLebt) return; if (!document.hidden) await holeNeue().catch(() => {}); setTimeout(uhrwerk, 1000) }
-  s.ende = () => { seiteLebt = false; clearTimeout(satz.t); offen?.isConnected && offen.hidePopover() }
+  s.ende = () => { seiteLebt = false; clearTimeout(satz.t); zu() }
   await uhrwerk()
 }

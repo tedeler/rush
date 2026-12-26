@@ -5,7 +5,7 @@ Python-Skripte für die Hausautomation über MQTT, mit Weboberfläche. Ersatz f�
 - **Skripte** im Browser schreiben, testen und schalten. Darunter arbeitet [HABApp](https://habapp.readthedocs.io).
 - **Ablaufprotokoll**: Wann welches Skript mit welchem Wert ausgelöst wurde und was es wohin gesendet hat, 30 Tage zurück.
 - **Topics** ansehen und uneinheitliche Topics und Formate nach `haus/...` übersetzen.
-- **Live-Ansicht** aller Nachrichten. Ein Klick auf eine Nachricht macht sie zum Auslöser, zur Bedingung oder zur Aktion,
+- **Live-Ansicht** aller Nachrichten. Das Kontextmenü einer Nachricht macht sie zum Auslöser, zur Bedingung oder zur Aktion,
   der Baukasten daneben setzt daraus ein Skript mit Test zusammen.
 - **Statistik** über Topics, Formate und uneinheitliche Schreibweisen, auch zum Herunterladen oder als Text für einen KI-Agenten.
 - **InfluxDB 2**: Skripte schreiben Messwerte mit `self.influx(...)`. Fällt die Datenbank aus, warten die Werte.
