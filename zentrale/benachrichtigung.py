@@ -1,21 +1,27 @@
-"""Schickt eine Nachricht, wenn etwas Aufmerksamkeit braucht, und auf Wunsch eine, wenn es wieder geht.
+"""Schickt jeden Fehler aus dem Protokoll sofort und einmal am Tag einen Bericht mit Zustand und Warnungen.
 
-Was dazu zählt, steht in lage.py. Über welche Wege es hinausgeht, steht in kanaele.py.
+Was im Bericht als Zustand steht, kommt aus lage.py. Über welche Wege es hinausgeht, steht in kanaele.py.
 """
 import asyncio
+import datetime
+import os
+import re
 import time
+import zoneinfo
+from collections import deque
 
 from zentrale.ablage import lies_json, schreibe_json
 from zentrale.kanaele import KANAELE, stelle_zu
 
-TAKT = 15
-SAMMELN = 60                             # was so kurz nacheinander kommt, geht in eine Nachricht
-ABGEKLUNGEN = 180                        # so lange muss es gut sein, damit es als behoben gilt
-PAUSE = 3600                             # dasselbe Problem frühestens danach wieder melden
+TAKT = 5
+SAMMELN, SAMMELN_VIEL = 10, 600          # ein Fehler zieht oft weitere nach sich, die kommen in eine Nachricht
+VIELE = 6                                # so viele Nachrichten in einer Stunde, dann wird länger gesammelt
+PAUSE = 6 * 3600                         # derselbe Fehler frühestens danach wieder sofort, sonst nur im Bericht
 VERSUCH, VERSUCH_MAX = 60, 1800          # Abstand der Versuche, wenn kein Kanal geht
-
-
 JE_KANAL = 10                            # so viele Zustellungen bleiben zum Nachsehen
+HOECHSTENS = 200                         # verschiedene Meldungen zwischen zwei Berichten
+JE_NACHRICHT, IM_BERICHT = 20, 50
+EIGENE = ("benachrichtigung", "verbindung")        # der Versand meldet sich nie selbst, Tests sieht man in der Oberfläche
 
 
 def dauer(sekunden):
@@ -26,46 +32,164 @@ def dauer(sekunden):
     return "weniger als einer Minute"
 
 
+def zeitzone():
+    try:
+        return zoneinfo.ZoneInfo(os.environ.get("TZ") or "Europe/Berlin")
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError):
+        return None                      # dann gilt die des Containers
+
+
+def ortszeit(zeit):
+    return datetime.datetime.fromtimestamp(zeit, zeitzone())
+
+
 def mit_praefix(praefix, betreff):
-    return f"{praefix} {betreff}".strip()
+    return f"{praefix} {' '.join(betreff.split())[:150]}".strip()
 
 
-def verfasse(neu, behoben, adresse, jetzt):
-    """(Betreff, Text). neu: Punkte aus lage(), behoben: gemerkte Einträge"""
+def bloecke(eintraege):
+    """Ein Traceback kommt Zeile für Zeile ins Protokoll. Hier wird daraus wieder ein Fehler."""
+    fertig = []
+    for e in eintraege:
+        letzter = fertig[-1] if fertig else None
+        # Zeilen eines Eintrags haben dieselbe Zeit. HABApp macht aus einem Fehler aber auch mehrere Einträge.
+        abstand = 0.5 if e["quelle"].startswith("HABApp") and e["stufe"] != "WARNING" else 0
+        if letzter and not e.get("problem") and (letzter["quelle"], letzter["stufe"]) == (e["quelle"], e["stufe"]) \
+                and 0 <= e["zeit"] - letzter["ende"] <= abstand:
+            letzter["text"] += "\n" + e["text"]
+            letzter["ende"] = e["zeit"]
+        else:
+            fertig.append({**e, "ende": e["zeit"]})
+    return fertig
+
+
+def kern(block):
+    """Die aussagekräftige Zeile: bei einem Traceback Skript und Fehler, sonst die erste"""
+    zeilen = [z.strip() for z in block["text"].splitlines() if z.strip()] or ["Ohne Text"]
+    if any(z.startswith("Traceback") or re.match(r'File ".*", line \d+', z) for z in zeilen):
+        for z in reversed(zeilen):
+            if re.match(r"[\w.]*(Error|Exception|Interrupt)\b", z):
+                skripte = re.findall(r"/regeln/(\w+\.py)", block["text"])
+                return f"{skripte[-1]}: {z}" if skripte else z
+    return zeilen[0]
+
+
+def kuerze(text):
+    """HABApp schreibt vor den Traceback noch den Wert jeder Variablen. In der Nachricht stört das."""
+    return text[max(text.rfind("Traceback (most recent"), 0):][-3000:]
+
+
+def kennung(block):
+    """Gleicher Fehler, auch wenn darin andere Zahlen stehen"""
+    return f"{block['quelle']}|" + re.sub(r"0x[0-9a-f]+|\d+", "#", kern(block))[:200]
+
+
+def als_liste(tagebuch):
+    zeilen = []
+    for t in sorted(tagebuch, key=lambda t: -t["letzte"])[:IM_BERICHT]:
+        wann = f"{ortszeit(t['letzte']):%H:%M}"
+        zeilen.append(f"- {t['text']} ({t['quelle']}, " + (wann if t["anzahl"] == 1 else f"{t['anzahl']}-mal, zuletzt {wann}") + ")")
+    if len(tagebuch) > IM_BERICHT:
+        zeilen.append(f"- und {len(tagebuch) - IM_BERICHT} weitere, siehe Protokoll")
+    return "\n".join(zeilen)
+
+
+def verfasse_fehler(neu, behoben, adresse):
+    """(Betreff, Text) der Sofortmeldung"""
     if len(neu) == 1:
         betreff = neu[0]["titel"]
     elif neu:
-        betreff = f"{len(neu)} Probleme"
+        betreff = f"{len(neu)} Fehler"
     else:
-        betreff = f"Wieder in Ordnung: {behoben[0]['titel']}" if len(behoben) == 1 else f"{len(behoben)} Probleme behoben"
+        betreff = "Wieder in Ordnung: " + ", ".join(b["titel"] for b in behoben)
     teile = []
-    for p in neu:
-        zeilen = [p["titel"], p["text"][:500], p.get("zeit") and f"Seit {dauer(jetzt - p['zeit'])}",
-                  adresse and f"{adresse}/#{p['seite']}"]
+    for b in neu[:JE_NACHRICHT]:
+        zeilen = [f"{ortszeit(b['zeit']):%H:%M:%S} {b['quelle']}", "" if b["text"].startswith(b["titel"]) else b["titel"], b["text"],
+                  f"Schon {b['vorher']}-mal seit der letzten Nachricht dazu" if b["vorher"] else ""]
         teile.append("\n".join(filter(None, zeilen)))
-    if behoben:
-        teile.append("Wieder in Ordnung:\n" + "\n".join(
-            f"- {g['titel']} (gemeldet vor {dauer(jetzt - g['zeit'])})" for g in behoben))
-    return " ".join(betreff.split())[:150], "\n\n".join(teile) + "\n"
+    if len(neu) > JE_NACHRICHT:
+        teile.append(f"Und {len(neu) - JE_NACHRICHT} weitere, siehe Protokoll")
+    if neu and behoben:
+        teile.append("Wieder in Ordnung:")
+    teile += [f"{ortszeit(b['zeit']):%H:%M:%S} {b['text']}" for b in behoben]
+    if adresse:
+        teile.append(f"{adresse}/#protokoll/system")
+    return betreff, "\n\n".join(teile) + "\n"
+
+
+def verfasse_bericht(s, punkte, tagebuch, seit, jetzt, adresse):
+    """(Betreff, Text). s: stand() und punkte: lage() aus lage.py"""
+    schlecht = [p for p in punkte.values() if p["zustand"] == "schlecht"]
+    fehler = [t for t in tagebuch if t["stufe"] != "WARNING"]
+    warnungen = [t for t in tagebuch if t["stufe"] == "WARNING"]
+
+    def zahl(n, eins, viele):
+        return f"{n} {eins if n == 1 else viele}"
+    kurz = [zahl(len(x), *w) for x, w in ((schlecht, ("Problem", "Probleme")), (fehler, ("Fehler", "Fehler")),
+                                          (warnungen, ("Warnung", "Warnungen"))) if x]
+    m, wache, skripte = s["mqtt"], s["wache"], s["skripte"]
+    alarme = [(w, n) for w in wache if (n := sum(a["beginn"] >= seit for a in w["alarme"]))]
+    je = {z: sum(k["zustand"] == z for k in skripte) for z in ("läuft", "fehler", "aus")}
+    offen = {p for p, x in punkte.items() if x["zustand"] == "schlecht"}
+    gestoert = sum(f"{w['art']}/{w['name']}" in offen for w in wache)
+    zustand = [
+        f"RUSH {s['version']}, Skripte: HABApp {s['motor']['zustand']} seit {dauer(jetzt - s['motor']['seit'])}",
+        "Broker: " + ("nicht eingerichtet" if not m["eingerichtet"] else f"verbunden, {zahl(m['topics'], 'Topic', 'Topics')}"
+                      if m["verbunden"] else "nicht verbunden"),
+        f"Eigene Skripte: {je['läuft']} aktiv, {je['fehler']} mit Fehler, {je['aus']} aus",
+        f"Überwachung: {len(wache) - gestoert} von {len(wache)} ohne Störung"]
+    ziele = [("InfluxDB", s["influx"])] if s["influx"]["eingerichtet"] else []
+    for name, i in ziele + [(f"InfluxDB {i['name']}", i) for i in s["influx"]["weitere"]]:
+        zustand.append(f"{name}: " + (i["fehler"] if i.get("fehler") else
+                                      f"{zahl(i['geschrieben'], 'Wert', 'Werte')} seit dem Start der Skripte" if i.get("geschrieben") else
+                                      "noch keine Werte"))
+    zustand += [f"{v['name']}: {v.get('text') or 'Abgleich steht aus'}" for v in s["server"].values() if v["eingerichtet"]]
+    teile = [f"Vom {ortszeit(seit):%d.%m. %H:%M} bis {ortszeit(jetzt):%d.%m. %H:%M}"]
+    if schlecht:
+        teile.append("Das braucht Aufmerksamkeit\n" + "\n".join(
+            f"- {p['titel']}" + (f": {' '.join(p['text'].split())[:300]}" if p["text"] else "") +
+            (f", seit {dauer(jetzt - p['zeit'])}" if p.get("zeit") else "") for p in schlecht))
+    teile.append("Zustand\n" + "\n".join(f"- {z}" for z in zustand))
+    if alarme:
+        teile.append("Ausfälle\n" + "\n".join(f"- {w['name']}: {n}-mal gestört" for w, n in alarme))
+    if fehler:
+        teile.append("Fehler\n" + als_liste(fehler))
+    teile.append("Warnungen\n" + als_liste(warnungen) if warnungen else "Keine Warnungen")
+    if adresse:
+        teile.append(adresse)
+    return "Tagesbericht: " + (", ".join(kurz) or "alles in Ordnung"), "\n\n".join(teile) + "\n"
 
 
 class Benachrichtiger:
-    def __init__(self, datei, einstellungen, lies_lage, melde, uhr=time.time, kanaele=KANAELE):
-        self.datei, self.einstellungen, self.lies_lage = datei, einstellungen, lies_lage
+    def __init__(self, datei, einstellungen, lies_stand, melde, uhr=time.time, kanaele=KANAELE):
+        """lies_stand: gibt (stand(), lage()) aus lage.py"""
+        self.datei, self.einstellungen, self.lies_stand = datei, einstellungen, lies_stand
         self._melde, self.uhr, self.kanaele = melde, uhr, kanaele
+        self.daten = {"bericht": None,           # Zeit des letzten Berichts
+                      "tagebuch": {},            # {Kennung: alles seit dem letzten Bericht}
+                      "gemeldet": {},            # {Kennung: {"zeit", "seither"}}, wann ein Fehler sofort hinausging
+                      "offen": {},               # {Problem: Titel}, gemeldet und noch nicht wieder in Ordnung
+                      "wartend": [], "behoben": []}
         try:
-            self.gemeldet = lies_json(datei)     # {Schlüssel: {"titel", "zeit", "stand": offen|behoben|zu}}
+            alt = lies_json(datei)
+            if "tagebuch" in alt:                # die Datei der ersten Fassung sah anders aus
+                self.daten.update(alt)
         except ValueError:
-            self.gemeldet = {}
+            pass
         self.datei_zustellungen = datei.with_name("zustellungen.json")
         try:
             self.zustellungen = lies_json(self.datei_zustellungen)      # {Kanal: [Ergebnis von stelle_zu]}, neueste zuerst
         except ValueError:
             self.zustellungen = {}
-        self.gesehen = {}                        # {Schlüssel: {"seit", "zuletzt"}}
         self.fehler, self.zuletzt = {}, None     # {Kanal: Grund}, Zeit der letzten Nachricht
-        self._sammelt_seit, self._naechster, self._abstand = None, 0, VERSUCH
-        self._aufgabe = None
+        self._eingang, self._verschickt = deque(maxlen=5000), deque(maxlen=VIELE)
+        self._naechster, self._abstand, self._aufgabe = 0, VERSUCH, None
+        self._schloss = asyncio.Lock()
+
+    def hoere(self, eintrag):
+        """Bekommt jede Zeile des Protokolls"""
+        if eintrag["quelle"] not in EIGENE and (eintrag["stufe"] in ("WARNING", "ERROR", "CRITICAL") or eintrag.get("problem")):
+            self._eingang.append(eintrag)
 
     async def starte(self):
         self._aufgabe = asyncio.create_task(self._laufe())
@@ -74,6 +198,8 @@ class Benachrichtiger:
         if self._aufgabe:
             self._aufgabe.cancel()
             await asyncio.gather(self._aufgabe, return_exceptions=True)
+        if self._ordne_ein(self.uhr()):
+            self._sichere()
 
     async def _laufe(self):
         while True:
@@ -81,7 +207,7 @@ class Benachrichtiger:
             try:
                 await self.runde()
             except Exception as fehler:          # die Schleife muss weiterlaufen
-                self._melde(f"Benachrichtigung: {type(fehler).__name__}: {fehler}", "ERROR")
+                self._melde(f"{type(fehler).__name__}: {fehler}", "ERROR")
 
     def aktive(self):
         return [k for k in self.kanaele if self.einstellungen[k]["an"]]
@@ -91,82 +217,124 @@ class Benachrichtiger:
                 "zuletzt": self.zuletzt}
 
     async def runde(self):
-        if not self.aktive():
-            if self.gemeldet or self.gesehen:    # nach dem Einschalten beginnt alles von vorn
-                self.gemeldet, self.gesehen = {}, {}
+        async with self._schloss:
+            jetzt = self.uhr()
+            if self._ordne_ein(jetzt):
                 self._sichere()
-            self.fehler, self._sammelt_seit = {}, None
+            await self._sofort(jetzt)
+            if self._bericht_faellig(jetzt):
+                await self._bericht(jetzt)
+
+    # ---- Fehler ----
+
+    def _ordne_ein(self, jetzt):
+        """Neue Zeilen ins Tagebuch, Fehler außerdem in die nächste Nachricht"""
+        # Kommt gerade noch ein Traceback an, bis zur nächsten Runde warten
+        if not self._eingang or 0 <= jetzt - self._eingang[-1]["zeit"] < 1:
+            return False
+        eintraege = [self._eingang.popleft() for _ in range(len(self._eingang))]
+        d = self.daten
+        for b in bloecke(eintraege):
+            problem = b.pop("problem", None)
+            if b["stufe"] == "INFO":             # wieder in Ordnung
+                self._behoben(problem, b)
+                continue
+            k = kennung(b)
+            if k in d["tagebuch"] or len(d["tagebuch"]) < HOECHSTENS:
+                t = d["tagebuch"].setdefault(k, {"stufe": b["stufe"], "quelle": b["quelle"], "anzahl": 0})
+                t.update(text=kern(b)[:300], letzte=b["zeit"], anzahl=t["anzahl"] + 1)
+            if b["stufe"] == "WARNING" or not self.aktive():
+                continue
+            if problem:
+                d["behoben"] = [x for x in d["behoben"] if x["problem"] != problem]
+            alt = d["gemeldet"].get(k)
+            if alt and jetzt - alt["zeit"] < PAUSE:
+                alt["seither"] += 1
+                continue
+            d["wartend"] = [*d["wartend"], {
+                "quelle": b["quelle"], "zeit": b["zeit"], "text": kuerze(b["text"]), "titel": kern(b), "problem": problem,
+                "vorher": alt["seither"] if alt else 0}][-HOECHSTENS:]
+            d["gemeldet"][k] = {"zeit": jetzt, "seither": 0}
+        d["gemeldet"] = {k: g for k, g in d["gemeldet"].items() if jetzt - g["zeit"] < 7 * 86400}
+        return True
+
+    def _behoben(self, problem, b):
+        titel = self.daten["offen"].pop(problem, None)
+        if titel and self.einstellungen["benachrichtigung"]["behoben"]:
+            self.daten["behoben"].append({"problem": problem, "titel": titel, "text": b["text"], "zeit": b["zeit"]})
+
+    async def _sofort(self, jetzt):
+        d = self.daten
+        if not self.aktive():
+            if d["wartend"] or d["behoben"] or d["offen"]:
+                d.update(wartend=[], behoben=[], offen={})
+                self._sichere()
+            self.fehler = {}
             return
-        jetzt, lage = self.uhr(), await self.lies_lage()
-        self._verfolge(lage, jetzt)
-        neu = [s for s, p in lage.items() if p["zustand"] == "schlecht" and self._faellig(s, p, jetzt)]
-        behoben = [s for s, g in self.gemeldet.items() if g["stand"] == "behoben"]
-        if not neu and not behoben:
-            self._sammelt_seit = None
+        if not d["wartend"] and not d["behoben"] or jetzt < self._naechster:
             return
-        self._sammelt_seit = self._sammelt_seit or jetzt
-        if jetzt - self._sammelt_seit < SAMMELN or jetzt < self._naechster:
+        voll = len(self._verschickt) == VIELE and jetzt - self._verschickt[0] < 3600
+        if jetzt - min(x["zeit"] for x in d["wartend"] + d["behoben"]) < (SAMMELN_VIEL if voll else SAMMELN):
             return
-        e = self.einstellungen["benachrichtigung"]
-        betreff, text = verfasse([lage[s] for s in neu], [self.gemeldet[s] for s in behoben], e["adresse"], jetzt)
-        if not await self._sende(mit_praefix(e["praefix"], betreff), text):
-            self._melde(f"„{betreff}“ ging nicht hinaus. Nächster Versuch in {dauer(self._abstand)}", "WARNING")
-            self._naechster, self._abstand = jetzt + self._abstand, min(self._abstand * 2, VERSUCH_MAX)
+        neu, behoben = d["wartend"], d["behoben"]
+        betreff, text = verfasse_fehler(neu, behoben, self.einstellungen["benachrichtigung"]["adresse"])
+        if not await self._sende(betreff, text, jetzt):
             return
-        self._naechster, self._abstand, self._sammelt_seit, self.zuletzt = 0, VERSUCH, None, jetzt
-        for s in neu:
-            self.gemeldet[s] = {"titel": lage[s]["titel"], "zeit": jetzt, "stand": "offen"}
-        for s in behoben:
-            self.gemeldet[s]["stand"] = "zu"
+        self._verschickt.append(jetzt)
+        for b in neu:
+            if b["problem"]:
+                d["offen"][b["problem"]] = b["titel"][:150]
+        d.update(wartend=[], behoben=[])
         self._sichere()
 
-    def _faellig(self, s, p, jetzt):
-        alt = self.gemeldet.get(s)
-        if alt and (alt["stand"] != "zu" or jetzt - alt["zeit"] < p.get("pause", PAUSE)):
-            return False
-        return jetzt - self.gesehen[s]["seit"] >= p["warte"]
+    # ---- Tagesbericht ----
 
-    def _aussicht(self, s, p, jetzt):
-        """Wann eine Nachricht dazu kommt, für das Protokoll"""
-        rest = self.gemeldet[s]["zeit"] + p.get("pause", PAUSE) - jetzt if s in self.gemeldet else 0
-        if rest > max(p["warte"], SAMMELN):
-            return f". Schon einmal gemeldet, wieder frühestens in {dauer(rest)}"
-        return f". Nachricht folgt, wenn es {dauer(max(p['warte'], SAMMELN))} anhält"
-
-    def _verfolge(self, lage, jetzt):
-        """Merkt sich, seit wann etwas gestört ist. Kurze Lichtblicke und Unklares nach einem Neustart zählen nicht."""
-        geaendert = False
-        for s, p in lage.items():
-            if p["zustand"] == "schlecht":
-                if s not in self.gesehen and self.gemeldet.get(s, {}).get("stand", "zu") == "zu":
-                    self._melde(f"Neues Problem: {p['titel']}" + self._aussicht(s, p, jetzt))
-                self.gesehen.setdefault(s, {"seit": jetzt})["zuletzt"] = jetzt
-                if self.gemeldet.get(s, {}).get("stand") == "behoben":     # die Entwarnung war noch nicht verschickt
-                    self.gemeldet[s]["stand"], geaendert = "offen", True
-        offen = [s for s, g in self.gemeldet.items() if g["stand"] == "offen"]
-        for s in {*self.gesehen, *offen}:
-            zustand = lage.get(s, {}).get("zustand")       # None: gelöscht, oder es gibt keinen eindeutigen guten Zustand
-            g = self.gesehen.setdefault(s, {"seit": jetzt, "zuletzt": jetzt})
-            if zustand == "unklar":
-                g["zuletzt"] = jetzt
-            if zustand in ("schlecht", "unklar") or jetzt - g["zuletzt"] < ABGEKLUNGEN:
-                continue
-            del self.gesehen[s]
-            if s not in offen:
-                self._melde(f"Ohne neue Nachricht erledigt: {lage.get(s, self.gemeldet.get(s, {})).get('titel', s)}")
-            if s in offen:
-                sagen = zustand == "gut" and self.einstellungen["benachrichtigung"]["behoben"]
-                self.gemeldet[s]["stand"], geaendert = "behoben" if sagen else "zu", True
-        for s in [s for s, g in self.gemeldet.items() if g["stand"] == "zu" and jetzt - g["zeit"] > 86400]:
-            del self.gemeldet[s]
-            geaendert = True
-        if geaendert:
+    def _bericht_faellig(self, jetzt):
+        e, letzter = self.einstellungen["benachrichtigung"], self.daten["bericht"]
+        stunde, minute = map(int, e["bericht_um"].split(":"))
+        faellig = ortszeit(jetzt).replace(hour=stunde, minute=minute, second=0, microsecond=0)
+        if letzter is None:                      # der erste kommt zur nächsten eingestellten Uhrzeit
+            letzter = self.daten["bericht"] = jetzt
             self._sichere()
+        if jetzt < faellig.timestamp() or letzter >= faellig.timestamp():
+            return False
+        if not e["bericht"] or not self.aktive():       # trotzdem jeden Tag neu anfangen
+            self._neuer_tag(jetzt)
+            return False
+        return jetzt >= self._naechster
 
-    async def _sende(self, betreff, text):
+    def _neuer_tag(self, jetzt):
+        self.daten.update(bericht=jetzt, tagebuch={})
+        self._sichere()
+
+    async def _bericht(self, jetzt):
+        s, punkte = await self.lies_stand()
+        betreff, text = verfasse_bericht(s, punkte, list(self.daten["tagebuch"].values()), self.daten["bericht"], jetzt,
+                                         self.einstellungen["benachrichtigung"]["adresse"])
+        if ging := await self._sende(betreff, text, jetzt):
+            self._neuer_tag(jetzt)
+        return ging
+
+    async def bericht_jetzt(self):
+        """Von Hand. Der nächste kommt trotzdem zur eingestellten Zeit und beginnt dort, wo dieser aufhört."""
+        async with self._schloss:
+            self._ordne_ein(self.uhr())
+            if self.daten["bericht"] is None:
+                self.daten["bericht"] = self.uhr()
+            return await self._bericht(self.uhr())
+
+    # ---- Versand ----
+
+    async def _sende(self, betreff, text, jetzt):
         """Über alle Kanäle zugleich. Einer genügt, damit die Nachricht als zugestellt gilt."""
+        betreff = mit_praefix(self.einstellungen["benachrichtigung"]["praefix"], betreff)
         ergebnisse = await asyncio.gather(*(self.stelle_zu(k, self.einstellungen[k], betreff, text) for k in self.aktive()))
-        return any(r["ging"] for r in ergebnisse)
+        if any(r["ging"] for r in ergebnisse):
+            self._naechster, self._abstand, self.zuletzt = 0, VERSUCH, jetzt
+            return True
+        self._melde(f"„{betreff}“ ging nicht hinaus. Nächster Versuch in {dauer(self._abstand)}", "WARNING")
+        self._naechster, self._abstand = jetzt + self._abstand, min(self._abstand * 2, VERSUCH_MAX)
+        return False
 
     async def stelle_zu(self, k, einstellung, betreff, text):
         """Schickt über einen Kanal, merkt sich den Ablauf und schreibt ihn ins Protokoll."""
@@ -185,7 +353,7 @@ class Benachrichtiger:
         self._naechster, self._abstand = 0, VERSUCH
 
     def _sichere(self):
-        self._schreibe(self.datei, self.gemeldet)
+        self._schreibe(self.datei, self.daten)
 
     def _schreibe(self, datei, daten):
         try:
