@@ -69,9 +69,12 @@ def vorschau(eintrag, roh):
 def felder(roh):
     """Alle Einzelwerte einer JSON-Nachricht: [{'feld': 'AM2301.Temperature', 'wert': 21.5}, ...]"""
     try:
-        daten = json.loads(roh)
+        return flach(json.loads(roh))
     except ValueError:
         return []
+
+
+def flach(daten):
     gefunden = []
 
     def geh(wert, pfad):

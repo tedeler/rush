@@ -5,6 +5,9 @@ import time
 
 import aiomqtt
 
+from zentrale.ablage import DATEN
+from zentrale.statistik import Statistik
+
 MAX_TOPICS, MAX_LAENGE = 10000, 20000
 BASIS = "haus/ueberwachung/"
 
@@ -53,6 +56,7 @@ class Beobachter:
         self.protokoll, self.einstellungen = protokoll, einstellungen
         self.topics, self.verbunden, self.fehler = {}, False, None
         self.gruppen, self.verbunden_seit = {}, 0     # {Topic-Filter: Zeit der letzten Nachricht}
+        self.statistik = Statistik(DATEN / "statistik.json")
         self._klient = self._aufgabe = None
 
     async def starte(self):
@@ -61,7 +65,7 @@ class Beobachter:
         self.gruppen = dict.fromkeys(self.gruppen)
         self.fehler = None
         if self.einstellungen["mqtt"]["host"]:
-            self._aufgabe = asyncio.create_task(self._laufe())
+            self._aufgabe = asyncio.gather(self._laufe(), self._sichere())
 
     async def beende(self):
         if self._aufgabe:
@@ -69,6 +73,18 @@ class Beobachter:
             await asyncio.gather(self._aufgabe, return_exceptions=True)
             self._aufgabe = None
         self.verbunden = False
+        self._speichere()
+
+    async def _sichere(self):
+        while True:
+            await asyncio.sleep(300)
+            self._speichere()
+
+    def _speichere(self):
+        try:
+            self.statistik.sichere()
+        except OSError as fehler:
+            self.protokoll.dazu("ERROR", "zentrale", f"Statistik lässt sich nicht speichern: {fehler}")
 
     def beobachte(self, filter_):
         if filter_ != self.gruppen.keys():
@@ -82,6 +98,7 @@ class Beobachter:
                     await k.subscribe("#")
                     self._klient, self.verbunden, self.fehler, pause = k, True, None, 1
                     self.verbunden_seit = time.time()
+                    self.statistik.verbunden(f"{self.einstellungen['mqtt']['host']}:{self.einstellungen['mqtt']['port']}")
                     async for n in k.messages:
                         self._merke(n)
             except (aiomqtt.MqttError, OSError, ValueError) as fehler:
@@ -95,6 +112,7 @@ class Beobachter:
 
     def _merke(self, n):
         name, roh = n.topic.value, n.payload if isinstance(n.payload, bytes) else b""
+        self.statistik.merke(name, roh, bool(n.retain))
         if not n.retain:         # Gespeichertes schickt der Broker auch für ein totes Gerät
             for f in self.gruppen:
                 if n.topic.matches(f):

@@ -326,7 +326,29 @@ async def topic(anfrage):
     eintrag = anfrage.app[Z].beobachter.eintrag(anfrage.query.get("name", ""))
     if not eintrag:
         raise Meldung("Zu diesem Topic kam noch keine Nachricht.", 404)
-    return web.json_response({**eintrag, "felder": [] if eintrag["binaer"] else tabellen.felder(eintrag["wert"])})
+    s = anfrage.app[Z].beobachter.statistik.topics.get(eintrag["topic"], {})
+    return web.json_response({**eintrag, "statistik": {k: s.get(k) for k in ("formate", "takt", "anzahl")} if s else None,
+                              "felder": [] if eintrag["binaer"] else tabellen.felder(eintrag["wert"])})
+
+
+@routen.get("/api/statistik")
+async def statistik(anfrage):
+    return web.json_response(anfrage.app[Z].beobachter.statistik.auswertung())
+
+
+@routen.get("/api/statistik/export")
+async def statistik_export(anfrage):
+    s = anfrage.app[Z].beobachter.statistik
+    return web.json_response({**s.auswertung(), "topics": s.topics}, headers={
+        "Content-Disposition": f'attachment; filename="rush-statistik-{time.strftime("%Y-%m-%d")}.json"'})
+
+
+@routen.post("/api/statistik/zuruecksetzen")
+async def statistik_zuruecksetzen(anfrage):
+    s = anfrage.app[Z].beobachter.statistik
+    s.leere(s.broker)
+    s.sichere()
+    return web.json_response({"ok": True})
 
 
 @routen.post("/api/senden")

@@ -4,7 +4,7 @@ import re
 
 AN = {"on", "true", "1", "an", "ein", "yes", "ja", "open", "offen", "online"}
 AUS = {"off", "false", "0", "aus", "no", "nein", "closed", "zu", "offline"}
-_ZAHL = re.compile(r"\s*([-+]?[\d.,]*\d[\d.,]*(?:[eE][-+]?\d+)?)\s*([^\d\s.,:;/_-]\S*)?\s*")
+ZAHL = re.compile(r"\s*([-+]?[\d.,]*\d[\d.,]*(?:[eE][-+]?\d+)?)\s*([^\d\s.,:;/_-]\S*)?\s*")
 
 
 class FeldFehlt(LookupError):
@@ -26,7 +26,7 @@ def zahl(roh, faktor=1, versatz=0, min=None, max=None, stellen=3):
     if isinstance(roh, bool) or not isinstance(roh, (int, float, str)):
         raise ValueError(f"keine Zahl: {roh!r}")
     if isinstance(roh, str):
-        treffer = _ZAHL.fullmatch(roh)
+        treffer = ZAHL.fullmatch(roh)
         if not treffer:
             raise ValueError(f"keine Zahl: {roh!r}")
         text = treffer[1]

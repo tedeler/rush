@@ -86,6 +86,11 @@ button.haupt-text{background:none;border:0;font:inherit;text-align:left;padding:
 pre{font-family:var(--mono);font-size:13px;line-height:1.55;overflow:auto;margin:0;max-height:50vh;white-space:pre-wrap;overflow-wrap:anywhere}
 .nachricht{background:var(--grund);border-radius:8px;padding:12px}
 
+/* Statistik */
+.tabelle{overflow-x:auto}.tabelle table{border-collapse:collapse;width:100%;font-size:15px}.tabelle th{text-align:left;font-weight:600;color:var(--leise);font-size:14px;padding:0 16px 8px 4px;white-space:nowrap}
+.tabelle td{border-top:1px solid var(--linie);padding:10px 16px 10px 4px;vertical-align:top;min-width:88px}.tabelle .zahl{text-align:right;font-variant-numeric:tabular-nums}.tabelle td.zahl{white-space:nowrap}
+details.klein{margin-top:6px}details.klein summary{cursor:pointer}
+
 /* Editor */
 .editor{border:1px solid var(--linie);border-radius:10px;overflow:hidden;background:var(--grund)}
 .cm-editor{height:max(380px,calc(100dvh - 330px));font-size:14px;color:var(--tinte)}.cm-editor.cm-focused{outline:none!important}.editor:focus-within{border-color:var(--akzent)}

@@ -28,6 +28,19 @@ jobs:
           test "$(stat -c %u data/repo)" = 1000
           docker compose restart && docker compose up -d --wait --wait-timeout 90
           docker compose down
+      - name: Autoupdate im Container
+        run: |
+          git clone -q --bare . quelle.git
+          git -C quelle.git update-ref refs/heads/main HEAD
+          git clone -q quelle.git neu && cd neu && git checkout -q -B main
+          echo "# neue Version" >> zentrale/ablage.py
+          git -c user.name=ci -c user.email=ci@localhost commit -qam "Neue Version" && git push -q origin main && cd ..
+          sudo chown -R 1000:1000 quelle.git
+          docker run -d --name update -e RUSH_QUELLE=/quelle.git -v "$PWD/quelle.git:/quelle.git" ghcr.io/${{ github.repository }}:latest
+          for i in $(seq 90); do docker logs update 2>&1 | grep -q "Neue Version läuft" && break; sleep 2; done
+          docker logs update
+          docker logs update 2>&1 | grep -q "Neue Version läuft"
+          docker rm -f update
       - name: Helfer startet einen Container neu
         run: |
           docker run -d --name broker ghcr.io/${{ github.repository }}:latest sleep 600

@@ -218,8 +218,9 @@ async function editorSeite(e, s, datei) {
 }
 
 // ---------- Topics ----------
-BAU.topics = async (e, s, teil) => {
-  const reiter = h("div", {class: "reiter", role: "tablist"}, [["", "Am Broker"], ["tabelle", "Vereinheitlicht"], ["befehle", "Befehle"]].map(([k, t]) => h("button", {type: "button", role: "tab", "aria-selected": String((teil || "") === k), onclick: () => location.hash = "topics" + (k && "/" + k)}, t)))
+BAU.topics = async (e, s, teil, wort) => {
+  if (teil === "suche") teil = ""
+  const reiter = h("div", {class: "reiter", role: "tablist"}, [["", "Am Broker"], ["tabelle", "Vereinheitlicht"], ["befehle", "Befehle"], ["statistik", "Statistik"]].map(([k, t]) => h("button", {type: "button", role: "tab", "aria-selected": String((teil || "") === k), onclick: () => location.hash = "topics" + (k && "/" + k)}, t)))
   let tab = await api("tabellen")
   if (seite !== s) return
   const nachladen = async () => { tab = await api("tabellen"); await hole(); zeige() }
@@ -235,7 +236,8 @@ BAU.topics = async (e, s, teil) => {
         : h("div", {class: "leer"}, h("h2", {}, "Noch keine Befehle"), h("p", {}, "Damit ein Skript eine Lampe schalten kann, braucht es hier einen Eintrag von haus/…/set zum Topic der Lampe.")))
     return
   }
-  const suche = h("input", {type: "search", placeholder: "Topics durchsuchen, zum Beispiel bad temp", "aria-label": "Topics durchsuchen", oninput: () => { clearTimeout(suche.t); suche.t = setTimeout(lade, 200) }})
+  if (teil === "statistik") return statistik(e, s, reiter)
+  const suche = h("input", {type: "search", placeholder: "Topics durchsuchen, zum Beispiel bad temp", "aria-label": "Topics durchsuchen", value: wort || "", oninput: () => { clearTimeout(suche.t); suche.t = setTimeout(lade, 200) }})
   const liste = h("div"), zahl = h("p", {class: "leise klein", style: "margin:10px 0"}), detail = h("aside", {class: "detail", hidden: true})
   const nachVon = Object.groupBy ? Object.groupBy(tab.werte, w => w.von) : tab.werte.reduce((m, w) => ((m[w.von] ||= []).push(w), m), {})
   let gewaehlt = null, laedt = false, zeilen = new Map()
@@ -267,11 +269,35 @@ BAU.topics = async (e, s, teil) => {
     detail.alt = t.wert + t.zeit
     let schoen = t.wert; try { const j = JSON.parse(t.wert); if (typeof j === "object") schoen = JSON.stringify(j, null, 2) } catch { /* kein JSON */ }
     setze(detail, h("div", {class: "name"}, name), h("div", {class: "leise klein"}, `${t.retained && t.anzahl === 1 ? "Gespeicherte Nachricht" : "Zuletzt " + uhr(t.zeit)}, ${mehrzahl(t.anzahl, "Nachricht", "Nachrichten")} seit dem Start`), h("pre", {class: "nachricht"}, schoen),
+      t.statistik && h("div", {class: "klein"}, "Format: ", Object.entries(t.statistik.formate).sort((a, b) => b[1] - a[1]).map(([f, n], i, l) => (i ? ", " : "") + f + (l.length > 1 ? ` (${zahlText(n)})` : "")), t.statistik.takt && h("div", {class: "leise"}, "Im Mittel alle " + takte(t.statistik.takt))),
       nachVon[name]?.map(w => h("div", {class: "klein"}, "Wird zu ", h("b", {class: "mono"}, w.nach))),
       h("div", {class: "reihe"}, !name.startsWith("haus/") && !t.binaer && knopf("Vereinheitlichen", () => uebersetze({von: name, roh: t.wert}, nachladen), {art: "haupt"}), !t.binaer && knopf("Nachricht senden", () => sende(name, t.wert)), knopf("Name kopieren", () => kopiere(name))))
   }
   setze(e, kopf("Topics", "Alles, was gerade über den Broker läuft."), reiter, h("div", {class: "topics"}, h("div", {}, suche, zahl, liste), detail))
   s.neu = lade; await lade()
+}
+const zahlText = n => n.toLocaleString("de-DE")
+const anzahl = (n, eins, viele) => `${zahlText(n)} ${n === 1 ? eins : viele}`
+const takte = s => s < 1 ? "Sekunde oder öfter" : s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 172800 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} Tage`
+async function statistik(e, s, reiter) {
+  const link = (t, text = t) => h("a", {class: "mono", href: "#topics/suche/" + encodeURIComponent(t)}, text)
+  const tabelle = (spalten, zeilen) => h("div", {class: "tabelle"}, h("table", {}, h("thead", {}, h("tr", {}, spalten.map(([t, z]) => h("th", {scope: "col", class: z ? "zahl" : ""}, t)))), h("tbody", {}, zeilen.map(z => h("tr", {}, z.map((x, i) => h("td", {class: spalten[i][1] ? "zahl" : ""}, x)))))))
+  const block = (titel, text, ...kinder) => h("section", {class: "abschnitt"}, h("h2", {}, titel), text && h("p", {class: "leise klein", style: "margin:-6px 0 12px"}, text), kinder)
+  const inhaltS = h("div"); let zuletzt = 0, offen = new Set()
+  async function lade() {
+    if (Date.now() - zuletzt < 10000) return; zuletzt = Date.now()
+    const d = await api("statistik"); if (seite !== s) return
+    if (!d.topics) { setze(inhaltS, h("div", {class: "leer"}, h("h2", {}, "Noch nichts gezählt"), h("p", {}, status.mqtt.eingerichtet ? "Sobald ein Gerät etwas sendet, erscheint es hier." : "RUSH zählt mit, sobald der Broker verbunden ist."), !status.mqtt.eingerichtet && h("a", {class: "knopf haupt", href: "#einstellungen"}, "Broker verbinden"))); return }
+    setze(inhaltS, h("p", {}, h("b", {}, anzahl(d.topics, "Topic", "Topics")), ` und ${anzahl(d.nachrichten, "Nachricht", "Nachrichten")} seit ${new Date(d.seit * 1000).toLocaleString("de-DE", {day: "numeric", month: "long", hour: "2-digit", minute: "2-digit"})}. Zurzeit etwa ${zahlText(Math.round(d.je_minute))} je Minute.`),
+      d.uebergangen > 0 && h("p", {class: "kasten achtung", style: "margin-top:12px"}, "Mehr als 10.000 Topics. Weitere werden nicht mehr gezählt."),
+      block("Auffälligkeiten", null, d.auffaellig.length ? h("ul", {class: "liste"}, d.auffaellig.map(a => h("li", {}, h("div", {class: "haupt-text"}, h("b", {}, a.titel), h("span", {}, a.text), a.topics.length > 0 && h("details", {class: "klein", open: offen.has(a.titel), ontoggle: ev => offen[ev.target.open ? "add" : "delete"](a.titel)}, h("summary", {}, "Topics ansehen"), a.topics.map(t => h("div", {}, link(t))), a.anzahl > a.topics.length && h("div", {class: "leise"}, `und ${zahlText(a.anzahl - a.topics.length)} weitere`))), h("span", {class: "leise klein"}, a.topics.length ? anzahl(a.anzahl, "Topic", "Topics") : `${a.anzahl} Schreibweisen`)))) : h("p", {class: "leise"}, "Nichts gefunden, die Formate sind einheitlich.")),
+      block("Formate", "Felder sind einzelne Werte innerhalb von JSON-Nachrichten.", tabelle([["Format"], ["Topics", 1], ["Felder", 1], ["Beispiele"]], d.formate.map(f => [f.name, zahlText(f.topics), zahlText(f.felder), f.beispiele.map(b => h("div", {}, link(b.topic), b.feld && h("span", {class: "leise"}, ` ${b.feld}`)))]))),
+      block("Bereiche", "Der erste Teil des Topic-Namens zeigt meist, welches System sendet.", tabelle([["Bereich"], ["Topics", 1], ["Nachrichten", 1], ["Häufigste Formate"], ["Zuletzt"]], d.bereiche.map(b => [link(b.name + "/", b.name), zahlText(b.topics), zahlText(b.nachrichten), b.formate.join(", "), b.zuletzt ? vor(b.zuletzt) : "nur gespeichert"]))),
+      d.haeufig.length > 0 && block("Die aktivsten Topics", null, tabelle([["Topic"], ["Nachrichten", 1], ["Im Mittel alle", 1]], d.haeufig.map(t => [link(t.topic), zahlText(t.anzahl), t.takt ? takte(t.takt) : ""]))))
+  }
+  setze(e, kopf("Topics", "Was über den Broker läuft und in welcher Schreibweise.", h("a", {class: "knopf", href: "api/statistik/export", download: "", title: "Alle Topics mit Formaten, Feldern und Beispielen als JSON"}, "Herunterladen"),
+    knopf("Neu beginnen", () => frage("Statistik neu beginnen?", "Alle Zählungen werden gelöscht. Skripte und Übersetzungen bleiben.", "Neu beginnen", async () => { await api("statistik/zuruecksetzen", {}); zuletzt = 0; await lade() }), {art: "blass"})), reiter, inhaltS)
+  s.neu = () => lade().catch(() => { zuletzt = 0 }); await lade()
 }
 const kopiere = async t => { try { await navigator.clipboard.writeText(t); hinweis("Kopiert") } catch { hinweis("Kopieren geht nur über HTTPS", true) } }
 const dauer = s => s % 86400 === 0 ? mehrzahl(s / 86400, "Tag", "Tage") : s % 3600 === 0 ? mehrzahl(s / 3600, "Stunde", "Stunden") : s % 60 === 0 ? mehrzahl(s / 60, "Minute", "Minuten") : s + " s"
