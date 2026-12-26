@@ -158,3 +158,32 @@ async def test_schluessel_pruefen(anthropic):
 def test_anleitung_nennt_alle_befehle():
     text = ki.anleitung()
     assert "self.befehl(topic, wert, bestaetigung" in text and "self.start(" not in text
+
+
+FHEM = {"/heim/LMP_KIND/state": "on", "/heim/LMP_KIND/set": "on", "/heim/ROL_BAD/state": "40", "/heim/ROL_BAD/setLevel": "37.5",
+        "/heim/KLIMA/info": '{"state": "ON", "raumtemp": 21.7, "Notiz": "Erika"}', "/heim/TEXT/x": "Hallo Erika"}
+
+
+def test_regel_verraet_keine_namen_und_messwerte(einstellungen):
+    k = ki.Ki(einstellungen)
+    regel = {"name": "lampen", "lesen": r"/heim/(?P<geraet>LMP_.*)/state\d{2,3}", "setzen": r"/heim/\1/set", "typ": "schalter", "an": "ON"}
+    v = k.vorschau_regel(regel, "Warum fehlt LMP_KIND aus /heim/LMP_KIND/state? Und kind?", FHEM)
+    klein = v["gesendet"].lower()
+    assert not [w for w in ("heim", "lmp", "kind", "rol_", "bad", "erika", "klima", "notiz", "raum", "21.7", "37.5", "40", "geraet>",
+                            "lampen") if w in klein]
+    assert r"/teil2/(?P<name1>teil3_.*)/state\\d{2,3}" in v["gesendet"] and r"/teil2/\\1/set" in v["gesendet"]
+    assert all(x in v["gesendet"] for x in ("/teil2/teil3_teil4/state: on", "/setLevel: Zahl", "Warum fehlt teil3_teil4"))
+    lies = k._offen[v["kennung"]][4]
+    antwort = lies({"erklaerung": "Bei teil3_teil4 zählt klein.", "regel": {
+        "name": "lampen", "lesen": "/teil2/(teil3_[^/]+)/state", "setzen": r"/teil2/\1/set", "typ": "schalter", "geraeteart": "licht",
+        "angaben": [{"feld": "an", "wert": "on"}, {"feld": "min", "wert": "0"}, {"feld": "titel", "wert": ""}]}})
+    assert antwort == {"erklaerung": "Bei LMP_KIND zählt klein.", "regel": {
+        "name": "lampen", "lesen": "/heim/(LMP_[^/]+)/state", "setzen": r"/heim/\1/set", "typ": "schalter", "geraeteart": "licht",
+        "an": "on", "min": 0}}
+
+
+def test_muster_kommt_unveraendert_zurueck():
+    for text in (r"/a.b/(LMP_[^/]+)/state", r"x/([a-z0-9_]+)-(\d{4})/(?:auf|Zu)$", r"q/\1/\g<raum>/set", r"\dabc", '{"position":{wert}}',
+                 "Küche_2/°C"):
+        p = Platzhalter()
+        assert p.muster_zurueck(p.muster(text)) == text

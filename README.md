@@ -82,11 +82,15 @@ und Grenzen. RUSH erkennt viele davon an Home Assistant Discovery, Homie, CCU-Ja
 `self.lies("stehlampe")` und `self.setze("stehlampe", "ON")`.
 
 Gleichartige Geräte beschreibt eine Regel mit regulärem Ausdruck: lesen `quelle/([^/]+)/level`, setzen `quelle/\1/level/set`.
-Vor dem Speichern zeigt sie ihre Treffer. Was später dazukommt, erscheint als Vorschlag und rutscht nicht von selbst in eine Szene.
+Ein Topic als Beispiel genügt, den Rest füllt RUSH aus. Die Treffer stehen immer darunter, ebenso Tipps, wenn etwas nicht zu dem passt,
+was die Geräte melden. Mit eigenem Schlüssel hilft auch hier die KI, Namen in Topics und Messwerte gehen dabei nicht hinaus. Was später dazukommt, erscheint als Vorschlag und rutscht nicht von selbst in eine Szene.
 Für Geräte aus FHEM zum Beispiel: lesen `/fhem/(LMP_[^/]+)/state`, setzen `/fhem/\1/set`, Senden für An `on` und für Aus `off`. Meldet
 ein Gerät erst `set_on` und dann `on`, wartet RUSH auf das `on`.
 Für Sonderfälle beschreibt ein Skript die Gruppe in Python, mit Test und Versionen wie jedes andere: `self.erkenne(funktion)` fragt
 die Funktion zu jedem Topic, und die gibt `Geraet(...)` zurück. Die Vorlage „Gerätegruppe“ zeigt, wie es geht.
+
+Am schnellsten geht es aus der Live-Ansicht: „Gerät für Szenen“ im Menü einer Nachricht füllt alles aus, auf Wunsch auch die Regel für
+alle gleichartigen Geräte. War noch kein Befehl zu sehen, das Gerät vorher einmal schalten.
 
 Eine Szene speichert den Zustand ausgewählter Datenpunkte, auf Wunsch von allen Rollläden oder Lampen auf einmal:
 

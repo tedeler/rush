@@ -5,7 +5,7 @@ import pytest
 
 from haus import datenpunkte as dp
 from haus import tabellen
-from zentrale.vorschlaege import finde
+from zentrale.vorschlaege import aehnliche, aus_topic, finde, nur_muster, passend, regel_aus, zur_frage
 
 
 def punkte(topics, vorhanden=None, **mehr):
@@ -208,3 +208,70 @@ def test_geraete_aus_skripten():
     assert set(p) == {"lampe", "hell", "tor", "akku"} and p["hell"]["gehoert_zu"] == "lampe" and p["tor"]["heikel"]
     with pytest.raises(tabellen.TabellenFehler, match="Typ"):
         tabellen.Geraet("X", "a", typ="zal")
+
+
+FHEM = {"/bus/LMP_A/state": "on", "/bus/LMP_B/state": "set_off", "/bus/LMP_B/set": "off", "/bus/FENSTER_A/state": "closed",
+        "/bus/ROL_A/state": "40", "/bus/ROL_B/state": "100", "/bus/ROL_B/setLevel": "100", "/bus/ROL_C/state": "0", "/bus/ROL_C/set": "up"}
+
+
+def einer(topic, topics=FHEM, vorhanden=None):
+    da, neu = aus_topic(topic, topics, vorhanden or {})
+    assert not da and len(neu) == 1
+    tabellen._pruefe_datenpunkt(neu[0]["eintrag"], topic)
+    return neu[0]
+
+
+@pytest.mark.parametrize("topic,setzen,lesen,regel_setzen,treffer", [
+    ("/bus/LMP_A/state", "/bus/LMP_A/set", "/bus/(LMP_[^/]+)/state", r"/bus/\1/set", ["LMP_A", "LMP_B"]),
+    ("/bus/LMP_B/set", "/bus/LMP_B/set", "/bus/(LMP_[^/]+)/state", r"/bus/\1/set", ["LMP_A", "LMP_B"]),
+    ("/bus/ROL_A/state", "/bus/ROL_A/setLevel", "/bus/(ROL_[^/]+)/state", r"/bus/\1/setLevel", ["ROL_A", "ROL_B", "ROL_C"])])
+def test_aus_einem_topic_wird_geraet_und_regel(topic, setzen, lesen, regel_setzen, treffer):
+    """Wohin ein Befehl geht, zeigt notfalls ein Nachbar, bei dem schon einmal geschaltet wurde."""
+    v = einer(topic)
+    assert v["eintrag"]["setzen"] == setzen and v["geraeteart"] == ("licht" if "LMP" in topic else "rollladen")
+    regel = regel_aus(v, FHEM, [{"name": "lampen"}])
+    tabellen._pruefe_muster(regel, "x")
+    assert (regel["lesen"], regel["setzen"]) == (lesen, regel_setzen) and regel["typ"] == v["eintrag"]["typ"] and \
+        regel["name"] in ("lampen_2", "rolllaeden")
+    assert [x["eintrag"]["titel"] for x in nur_muster(FHEM, {}, regel)] == treffer
+
+
+def test_ohne_sichtbaren_befehl_nur_lesen():
+    """Bei ROL_C war nur set zu sehen. Dorthin gehört keine Höhe."""
+    topics = {t: w for t, w in FHEM.items() if not t.endswith("/setLevel") and t != "/bus/LMP_B/set"}
+    for topic in ("/bus/LMP_A/state", "/bus/ROL_C/state"):
+        v = einer(topic, topics)
+        assert "setzen" not in v["eintrag"] and "noch nicht zu sehen" in v["hinweis"]
+        assert "_[^/]+)/state" in regel_aus(v, topics)["lesen"]
+
+
+def test_aus_json():
+    topics = {"z/a": '{"linkquality": 90, "helle": 7, "state": "ON"}', "z/a/set": "",
+              "z/b": '{"state": "OFF"}', "z/c": '{"temperatur": 21}'}
+    v = einer("z/a", topics)
+    assert v["eintrag"]["feld"] == "state" and dp.nachricht(v["eintrag"], "OFF") == '{"state": "OFF"}'
+    regel = regel_aus(v, topics)
+    assert (regel["lesen"], regel["setzen"], regel["feld"]) == ("z/([^/]+)", r"z/\1/set", "state")
+    assert {x["eintrag"]["lesen"] for x in nur_muster(topics, {}, regel)} >= {"z/a", "z/b"}
+
+
+def test_schon_bestaetigt_oder_nichts_zu_machen():
+    lampe = einer("/bus/LMP_A/state")["eintrag"]
+    assert aus_topic("/bus/LMP_A/state", FHEM, {lampe["name"]: lampe}) == (lampe["name"], [])
+    topics = {"a/leer": "", "a/liste": "[1]", "a/json": '{"zeit": 1}', "b/set": "on", "haus/szene/film": "ON"}
+    assert all(aus_topic(t, topics, {}) == (None, []) for t in [*topics, "weg"])
+    nur = einer("victron/x/state", {"victron/x/state": "1", "victron/x/set": "1"})
+    assert "setzen" not in nur["eintrag"] and regel_aus(nur, {}) is None
+
+
+def test_regel_wird_an_den_treffern_geprueft():
+    """Was der Mensch in der Regel falsch hat, zeigt der Broker: Art, on statt ON und das Topic zum Setzen."""
+    lampen = {"lesen": "/bus/(LMP_.*)/state", "setzen": "", "typ": "zahl"}
+    assert passend(lampen, FHEM) == {"typ": "schalter", "geraeteart": "licht", "setzen": r"/bus/\1/set", "an": "on", "aus": "off"}
+    laeden = passend({"lesen": "/bus/(ROL_[^/]+)/state", "setzen": r"/bus/\1/set", "typ": "schalter"}, FHEM)
+    assert laeden["setzen"] == r"/bus/\1/setLevel" and (laeden["typ"], laeden["max"]) == ("zahl", 100)
+    assert passend({"lesen": "nichts/(.*)", "setzen": "", "typ": "zahl"}, FHEM) == {}
+    assert passend({"lesen": "z/(.*)", "setzen": "", "typ": "zahl", "feld": "s"}, {"z/a": '{"s": true}', "z/b": '{"x": 1}'}) == {
+        "typ": "schalter", "an": "true", "aus": "false"}
+    assert aehnliche("/bus/(LAMPE_.*)/state", FHEM)[0].startswith("/bus/") and aehnliche("weg/(.*)", FHEM) == []
+    assert zur_frage("", "Was ist mit fenster_a?", FHEM)[0] == "/bus/FENSTER_A/state"

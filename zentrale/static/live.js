@@ -1,5 +1,6 @@
 /** Live-Ansicht aller Nachrichten und der Baukasten, der aus ihnen Skripte macht. */
 import {h, setze, bild, marke, knopf, api, hinweis, mache, frage, feld, haken, uhr, mehrzahl, fertig, skriptPfad} from "./basis.js"
+import {ausTopic} from "./szenen.js"
 
 const SPEICHER = "baukasten", ZEILEN = 400
 const SCHALT = /^(on|off|true|false|an|aus|ein|open|closed|offen|zu|online|offline|yes|no|ja|nein)$/i
@@ -71,6 +72,7 @@ export async function live(e, s, {filter, kopf, status, hole, uebersetze, sende,
       !n.binaer && ["Als Auslöser verwenden", () => dazu("ausloeser", vergleich(n))],
       !n.binaer && ["Als Bedingung verwenden", () => dazu("bedingungen", vergleich(n, true))],
       !n.binaer && ["Als Aktion verwenden", () => dazu("aktionen", {art: "senden", topic: n.topic, wert: n.wert, behalten: n.retained})],
+      !n.binaer && ["Gerät für Szenen", () => ausTopic(n.topic).catch(x => hinweis(x.message, true))],
       ["Nur dieses Topic zeigen", () => { suche.value = n.topic; neuLaden() }],
       !n.binaer && ["Nachricht senden", () => sende(n.topic, n.wert)],
       ["Topic kopieren", () => kopiere(n.topic)], !n.binaer && ["Inhalt kopieren", () => kopiere(n.wert)],
