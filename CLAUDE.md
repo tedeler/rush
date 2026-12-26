@@ -2,6 +2,19 @@
 
 Commits auf `main` gehen über das Autoupdate nach bestandenen Tests von selbst live. Entsprechend sorgfältig arbeiten.
 
+## Git
+
+- Für RUSH selbst nie direkt auf `main` arbeiten: Branch anlegen, Pull Request öffnen, CI abwarten. Zusammenführen heißt
+  live schalten, das entscheidet der Mensch.
+- Ein Pull Request behandelt ein Thema und wird als ein Commit zusammengeführt (Squash). Sein Titel sagt auf Deutsch, was
+  sich für den Nutzer ändert, denn er erscheint in RUSH unter „Versionen“.
+- Ein Fehler bekommt zuerst einen Test, der ihn zeigt, dann die Korrektur.
+- Schlägt eine Prüfung fehl, die Ursache beheben. Tests nicht abschalten oder aufweichen.
+- Zurück geht es mit einem Revert als Pull Request, nie mit Force-Push auf `main`.
+- Im privaten Repository mit den eigenen Skripten geht es ohne Pull Request: RUSH prüft dort jeden Commit selbst.
+
+## Repositorys
+
 - `https://github.com/tedeler/rush` ist öffentlich und enthält RUSH selbst. Dort keine eigenen Skripte, Adressen, Namen
   oder Topics aus einem Haushalt ablegen.
 - Eigene Skripte liegen im privaten Repository, dort nur `skripte/` ändern. Alles andere überschreibt die nächste
@@ -34,6 +47,8 @@ Commits auf `main` gehen über das Autoupdate nach bestandenen Tests von selbst 
 ## Allgemein
 
 - Deutsch in Texten, Namen und Kommentaren.
-- Vor dem Commit `python -m pytest -n 4`. Neue Pakete exakt gepinnt in `requirements.txt`.
+- Vor dem Commit `ruff check .` und `python -m pytest -n 4`. Neue Pakete exakt gepinnt in `requirements.txt`, reine
+  Entwicklungswerkzeuge in `requirements-dev.txt`.
+- Änderungen an `zentrale/static/` deckt `tests/oberflaeche/` im echten Browser ab. Ohne Playwright wird das übersprungen.
 - Keine Zugangsdaten ins Repository, sie liegen in `data/einstellungen.json`.
 - `start.py` und `Dockerfile` wirken erst nach einem neuen Image. Nur ändern, wenn nötig.

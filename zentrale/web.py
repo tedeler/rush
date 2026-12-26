@@ -8,10 +8,10 @@ import time
 from pathlib import Path
 
 from aiohttp import web
-from haus import influx
-from haus.tabellen import TabellenFehler
 from yarl import URL
 
+from haus import influx
+from haus.tabellen import TabellenFehler
 from zentrale import baukasten, hochladen, kanaele, laeufe, lage, mqtt, tabellen
 from zentrale.ablage import QUELLE, SERVER
 from zentrale.ablauf import Meldung, git_klartext
@@ -189,7 +189,7 @@ async def laeufe_als_text(anfrage):
     if not q.get("art"):
         alle += [g for v in anfrage.app[Z].laeufe.zusammengefasst(q.get("skript", ""), q.get("suche", "").strip())
                  for g in v["gruppen"]]
-        alle.sort(key=lambda l: -l["zeit"])
+        alle.sort(key=lambda lauf: -lauf["zeit"])
     return web.json_response({"text": laeufe.als_text(alle)})
 
 
@@ -281,7 +281,7 @@ async def schalten(anfrage):
 
 
 @routen.post("/api/baukasten")
-async def baue(anfrage):
+async def baukasten_erzeugen(anfrage):
     """Macht aus einem Bauplan Skript und Test. Gespeichert wird erst über /api/speichern."""
     d = await _daten(anfrage, "plan")
     name = str(d.get("datei") or "").removesuffix(".py") or None
@@ -403,6 +403,7 @@ async def tabelle_aendern(anfrage):
 def _pruefe_tabelle(pfad, text):
     """Verständliche Meldung sofort, statt erst im Test."""
     import tempfile
+
     from haus import tabellen as haus
     with tempfile.NamedTemporaryFile("w", suffix=".yml", encoding="utf-8") as f:
         f.write(text)

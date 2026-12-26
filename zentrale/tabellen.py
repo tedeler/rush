@@ -2,9 +2,10 @@
 import io
 import json
 
+from ruamel.yaml import YAML
+
 from haus.tabellen import wandle
 from haus.wandeln import FeldFehlt
-from ruamel.yaml import YAML
 
 TOPICS, DIENSTE = "skripte/tabellen/topics.yml", "skripte/tabellen/dienste.yml"
 AUS = "skripte/tabellen/ausgeschaltet.yml"

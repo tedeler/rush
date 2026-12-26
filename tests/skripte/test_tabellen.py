@@ -3,8 +3,8 @@ import runpy
 from pathlib import Path
 
 import pytest
-from conftest import wie_vom_broker
 
+from conftest import wie_vom_broker
 from haus import tabellen
 
 WERTE, _ = tabellen.topics()
