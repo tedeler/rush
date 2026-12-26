@@ -6,6 +6,8 @@ import shutil
 import time
 from pathlib import Path
 
+from haus.tabellen import TabellenFehler
+from haus.tabellen import datenpunkte as lies_datenpunkte
 from zentrale import ablage, lage
 from zentrale.ablage import DATEN, IMAGE, LAUF, QUELLE, REPO, SERVER, VERSIONEN, WURZEL, aktiv, setze_aktiv
 from zentrale.alarme import Alarme
@@ -18,7 +20,7 @@ from zentrale.motor import Motor, Protokoll
 from zentrale.mqtt import Beobachter
 from zentrale.pruefung import pruefe
 from zentrale.repo import GitFehler, Repo
-from zentrale.tabellen import DIENSTE
+from zentrale.tabellen import DATENPUNKTE, DIENSTE
 from zentrale.ueberwachung import Ueberwachung
 from zentrale.verbindung import Verbindungstests
 from zentrale.waechter import Waechter
@@ -105,12 +107,19 @@ class Zentrale:
         ordner = await self.repo.auspacken(sha, VERSIONEN / sha)
         self.melde(f"RUSH {self.nummer} startet")
         await self.motor.starte(ordner)
+        self._lade_datenpunkte(ordner)
         await self.ueberwachung.starte()      # vor dem Beobachter, sonst fehlen ihr die ersten Nachrichten
         await self.beobachter.starte()
         await self.waechter.starte()
         self.laufzeit.starte(self.motor.pid, lambda: self.beobachter.nummer)
         await self.benachrichtiger.starte()
         self._schleife = asyncio.create_task(self._pflege())
+
+    def _lade_datenpunkte(self, ordner):
+        try:
+            self.beobachter.setze_punkte(lies_datenpunkte(ordner / DATENPUNKTE))
+        except (TabellenFehler, ValueError) as fehler:       # RUSH muss auch damit starten
+            self.melde(f"datenpunkte.yml: {fehler}", "ERROR")
 
     async def starte_skripte(self):
         """HABApp neu starten, immer mit der Version, die live ist. motor.ordner kann eine ältere sein, weil neue
@@ -209,6 +218,7 @@ class Zentrale:
                 raise Meldung(grund) from None
         else:
             self.motor.richte_ein(ordner)
+        self._lade_datenpunkte(ordner)
         await self.repo.setze_main(sha)
         self.nummer = await self.repo.nummer(sha)
         self.melde(f"Version {self.nummer} ist live")

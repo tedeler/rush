@@ -1,14 +1,19 @@
 """Liest und prüft die YAML-Tabellen. Fehler in einer Tabelle fallen damit im Test auf, nicht im Betrieb."""
 import inspect
 import os
+import re
 from pathlib import Path
 
 from ruamel.yaml import YAML
 
+from haus import datenpunkte as dp
 from haus.wandeln import TYPEN, feld_lesen
 
 ORDNER = Path(os.environ.get("HAUS_TABELLEN") or Path(__file__).resolve().parents[3] / "skripte/tabellen")
 PREFIX = "haus/"
+KENNUNG = re.compile(r"[a-z][a-z0-9_]{0,60}")
+NUR_LESEN = ("victron/",)       # Bridges, über die RUSH nie etwas setzt
+EIGENE = ("haus/szene/", "haus/ueberwachung/")       # veröffentlicht RUSH selbst
 
 
 class TabellenFehler(ValueError):
@@ -17,6 +22,14 @@ class TabellenFehler(ValueError):
 
 def _lesen(datei):
     return YAML(typ="safe").load(Path(datei).read_text("utf-8")) or {}
+
+
+def _lesen_falls_da(datei):
+    """Datenpunkte und Szenen legt erst die Oberfläche an."""
+    daten = _lesen(datei) if Path(datei).exists() else {}
+    if not isinstance(daten, dict):
+        raise TabellenFehler(f"{Path(datei).name}: hier werden Felder erwartet")
+    return daten
 
 
 def _liste(daten, name):
@@ -132,3 +145,111 @@ def dienste(datei=ORDNER / "dienste.yml"):
         _pruefe_dauer(d.get("alle", 60), wo)
         _pruefe_dauer(d.get("fehlversuche", 3), wo)
     return liste
+
+
+def _pruefe_kennung(name, namen, wo):
+    if not isinstance(name, str) or not KENNUNG.fullmatch(name):
+        raise TabellenFehler(f"{wo}: Name nur aus Kleinbuchstaben, Ziffern und _, am Anfang ein Buchstabe")
+    if name in namen:
+        raise TabellenFehler(f"{wo}: Name kommt doppelt vor")
+
+
+def _pruefe_datenpunkt(e, wo):
+    _pruefe_topic(e["lesen"], wo)
+    if e["typ"] not in TYPEN:
+        raise TabellenFehler(f"{wo}: Typ '{e['typ']}' gibt es nicht ({', '.join(TYPEN)})")
+    if "ersatz" in e:
+        _pruefe_topic(e["ersatz"], wo)
+    for feld in ("titel", "feld", "ersatz_feld", "vorlage", "einheit"):
+        if feld in e and not isinstance(e[feld], str):
+            raise TabellenFehler(f"{wo}: {feld} ist ein Text")
+    for feld in ("min", "max", "toleranz"):
+        if feld in e and (isinstance(e[feld], bool) or not isinstance(e[feld], (int, float))):
+            raise TabellenFehler(f"{wo}: {feld} ist eine Zahl")
+        if feld in e and e["typ"] != "zahl":
+            raise TabellenFehler(f"{wo}: {feld} gibt es nur bei Zahlen")
+    if e.get("toleranz", 0) < 0 or e.get("min", float("-inf")) > e.get("max", float("inf")):
+        raise TabellenFehler(f"{wo}: min, max und toleranz passen nicht zusammen")
+    for feld in ("an", "aus", "meldet_an", "meldet_aus"):
+        if feld in e and (e["typ"] != "schalter" or isinstance(e[feld], (dict, list)) or e[feld] is None):
+            raise TabellenFehler(f"{wo}: {feld} ist ein einzelner Wert und gehört zu einem Schalter")
+    if not isinstance(e.get("heikel", False), bool):
+        raise TabellenFehler(f"{wo}: heikel ist true oder false")
+    if "vorlage" in e and "{wert}" not in e["vorlage"]:
+        raise TabellenFehler(f"{wo}: In der Vorlage steht {{wert}} an der Stelle des Werts")
+    if "setzen" in e:
+        _pruefe_topic(e["setzen"], wo)
+        if e["setzen"].startswith(NUR_LESEN):
+            raise TabellenFehler(f"{wo}: {e['setzen'].split('/')[0]}/ ist nur zum Lesen da, dort sendet RUSH nichts")
+        if e["setzen"].startswith(EIGENE):
+            raise TabellenFehler(f"{wo}: {e['setzen']} gehört RUSH selbst")
+
+
+def datenpunkte(datei=ORDNER / "datenpunkte.yml"):
+    """{Name: Eintrag}"""
+    daten, punkte = _lesen_falls_da(datei), {}
+    _pruefe_felder(daten, set(), {"datenpunkte"}, "datenpunkte.yml")
+    for e in _liste(daten, "datenpunkte"):
+        wo = f"datenpunkte → {e.get('name') if isinstance(e, dict) else e}"
+        _pruefe_felder(e, {"name", "lesen", "typ"}, {
+            "titel", "feld", "ersatz", "ersatz_feld", "setzen", "vorlage", "an", "aus", "meldet_an", "meldet_aus", "einheit",
+            "min", "max", "toleranz", "heikel", "gehoert_zu"}, wo)
+        _pruefe_kennung(e["name"], punkte, wo)
+        _pruefe_datenpunkt(e, wo)
+        punkte[e["name"]] = e
+    for e in punkte.values():
+        haupt = punkte.get(e["gehoert_zu"]) if "gehoert_zu" in e else None
+        if "gehoert_zu" in e and (haupt is None or haupt["typ"] != "schalter" or "setzen" not in haupt or "gehoert_zu" in haupt):
+            raise TabellenFehler(f"datenpunkte → {e['name']}: gehoert_zu nennt einen Schalter, der sich setzen lässt")
+    return punkte
+
+
+def szenen(punkte, datei=ORDNER / "szenen.yml"):
+    """{Name: Eintrag}. punkte: was datenpunkte() liefert"""
+    daten, alle = _lesen_falls_da(datei), {}
+    _pruefe_felder(daten, set(), {"szenen"}, "szenen.yml")
+    for s in _liste(daten, "szenen"):
+        wo = f"szenen → {s.get('name') if isinstance(s, dict) else s}"
+        _pruefe_felder(s, {"name", "punkte"}, {"titel", "aus"}, wo)
+        _pruefe_kennung(s["name"], alle, wo)
+        if not isinstance(s.get("titel", ""), str) or s.get("aus", "nichts") not in ("nichts", "vorher"):
+            raise TabellenFehler(f"{wo}: titel ist ein Text, aus ist nichts oder vorher")
+        if not isinstance(s["punkte"], list) or not s["punkte"]:
+            raise TabellenFehler(f"{wo}: mindestens einen Datenpunkt aufnehmen")
+        dabei = set()
+        for m in s["punkte"]:
+            _pruefe_felder(m, {"punkt", "wert"}, {"bestaetigt"}, wo)
+            name = m["punkt"]
+            if not isinstance(name, str) or (e := punkte.get(name)) is None:
+                raise TabellenFehler(f"{wo}: Den Datenpunkt {name} gibt es nicht")
+            if name in dabei:
+                raise TabellenFehler(f"{wo}: {name} kommt doppelt vor")
+            dabei.add(name)
+            try:
+                dp.nachricht(e, m["wert"])
+            except ValueError as fehler:
+                raise TabellenFehler(f"{wo}, {name}: {fehler}") from None
+        for name in dabei:
+            if (haupt := punkte[name].get("gehoert_zu")) and haupt not in dabei:
+                raise TabellenFehler(f"{wo}: {name} braucht auch {haupt}, sonst ginge das Gerät beim Setzen ungewollt an")
+        alle[s["name"]] = s
+    return alle
+
+
+def unbestaetigt(szene, punkte):
+    """Namen der heiklen Datenpunkte, für die das ausdrückliche Ja noch fehlt"""
+    return [m["punkt"] for m in szene["punkte"] if dp.ist_heikel(punkte[m["punkt"]]) and m.get("bestaetigt") is not True]
+
+
+_stand = {}      # {Datei: (Änderungszeit, Datenpunkte)}
+
+
+def datenpunkt(name):
+    """Ein Eintrag aus der Tabelle, immer in der neuesten Fassung"""
+    datei = ORDNER / "datenpunkte.yml"
+    zeit = datei.stat().st_mtime_ns if datei.exists() else None
+    if _stand.get(datei, (0,))[0] != zeit:
+        _stand[datei] = zeit, datenpunkte(datei)
+    if name not in _stand[datei][1]:
+        raise ValueError(f"Den Datenpunkt {name} gibt es nicht. Angelegt werden sie unter Szenen, Datenpunkte")
+    return _stand[datei][1][name]

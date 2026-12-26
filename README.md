@@ -5,6 +5,7 @@ Python-Skripte für die Hausautomation über MQTT, mit Weboberfläche. Ersatz f�
 - **Skripte** im Browser schreiben, als Zip hochladen, testen und schalten, auf Wunsch in Ordnern, auch verschachtelt. Darunter arbeitet [HABApp](https://habapp.readthedocs.io).
 - **Befehle mit Bestätigung**: `self.befehl(...)` prüft, ob das Gerät reagiert hat, und versucht es sonst noch einmal.
 - **Ablaufprotokoll**: Wann welches Skript mit welchem Wert ausgelöst wurde und was es wohin gesendet hat, 30 Tage zurück.
+- **Szenen** speichern, wie mehrere Geräte stehen, und stellen es auf Knopfdruck, per MQTT oder aus einem Skript wieder her.
 - **Laufzeit**: Speicher, CPU, Nachrichten und Aufrufe über den letzten Tag, dazu je Skript alle Auslöser und Timer mit Anzahl,
   Dauer und nächstem Lauf.
 - **Topics** ansehen und uneinheitliche Topics und Formate nach `haus/...` übersetzen (im Menü „⋯“).
@@ -64,6 +65,23 @@ Tab oder Enter übernimmt, Strg+Leertaste öffnet die Vorschläge von Hand. In d
 beim Zeigen mit der Maus erscheint die Beschreibung, über einem Topic die letzte Nachricht. Fehler sind sofort
 unterstrichen, auch solche, die nur hier welche sind: ein vertippter Befehl, eine Funktion mit der falschen Zahl von
 Werten oder ein Topic, das es nicht gibt. Alles davon läuft auf dem eigenen Server, nichts geht ins Internet.
+
+## Datenpunkte und Szenen
+
+Ein Datenpunkt sagt, was eine Nachricht bedeutet: auf welchem Topic ein Wert steht, wie er gesetzt wird, seine Art, Einheit
+und Grenzen. RUSH erkennt viele davon an Home Assistant Discovery, Homie, CCU-Jack, Shelly und Tasmota und schlägt sie unter
+„Szenen“, „Datenpunkte“ vor. Benutzt wird nur, was dort bestätigt ist. Skripte lesen und setzen sie mit
+`self.lies("stehlampe")` und `self.setze("stehlampe", "ON")`.
+
+Eine Szene speichert den Zustand ausgewählter Datenpunkte:
+
+| Topic | Bedeutung |
+|---|---|
+| `haus/szene/<name>` | `ON`, solange alles so steht, sonst `OFF` |
+| `haus/szene/<name>/set` | `ON` stellt die Szene her und schaltet nur, was abweicht. `OFF` stellt auf Wunsch den Zustand davor her, aber nur bei dem, was seitdem niemand verstellt hat |
+
+Schlösser, Alarmanlagen und Ähnliches schaltet eine Szene nur, wenn das beim Speichern ausdrücklich erlaubt wurde, und beim
+Ausschalten nie. Unter `victron/` sendet RUSH nichts.
 
 ## Überwachung und Neustart des Brokers
 
@@ -162,5 +180,6 @@ in Dockge einen bestimmten Stand festhält, schaltet zusätzlich das Autoupdate 
 
 Einige Ideen stammen aus [she – smart home engine](https://github.com/hobbyquaker/she) von Sebastian Raff
 ([hobbyquaker](https://github.com/hobbyquaker)), GPL-3.0: Befehle mit Bestätigung, gebündelte Meldungen, das Alter eines
-Werts, Senden nur bei Änderung, Zeitfenster mit Sonnenstand, Szenen als Topic, Ordner für Skripte und die Seite Laufzeit. Sie sind hier neu geschrieben, Code aus
-she ist nicht enthalten. Die Weboberfläche nennt alle Projekte unter „Credits“.
+Werts, Senden nur bei Änderung, Zeitfenster mit Sonnenstand, Ordner für Skripte, die Seite Laufzeit und Szenen, die sich als
+Topic speichern, prüfen und wiederherstellen lassen. Sie sind hier neu geschrieben, Code aus she ist nicht enthalten. Die
+Weboberfläche nennt alle Projekte unter „Credits“.

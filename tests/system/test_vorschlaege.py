@@ -1,0 +1,121 @@
+"""Datenpunkte aus dem erkennen, was am Broker liegt. Alle Geräte sind erfunden."""
+import json
+
+import pytest
+
+from haus import datenpunkte as dp
+from haus import tabellen
+from zentrale.vorschlaege import finde
+
+
+def punkte(topics, vorhanden=None, **mehr):
+    """{Name: Eintrag}, und jeder Vorschlag besteht die Prüfung der Tabelle"""
+    texte = {t: w if isinstance(w, str) else json.dumps(w) for t, w in topics.items()}
+    gefunden = {v["eintrag"]["name"]: v["eintrag"] for v in finde(texte, vorhanden or {}, **mehr)}
+    for e in gefunden.values():
+        tabellen._pruefe_datenpunkt(e, e["name"])
+        assert "gehoert_zu" not in e or e["gehoert_zu"] in {**gefunden, **(vorhanden or {})}
+    return gefunden
+
+
+LAMPE = {"homeassistant/light/0x1/light/config": {
+    "name": None, "schema": "json", "brightness": True, "stat_t": "z/lampe", "cmd_t": "z/lampe/set", "dev": {"name": "Stehlampe"}}}
+
+
+def test_discovery_lampe_mit_helligkeit():
+    p = punkte(LAMPE)
+    assert dp.nachricht(p["stehlampe"], "ON") == '{"state":"ON"}'
+    assert dp.nachricht(p["stehlampe_helligkeit"], 80) == '{"brightness":80}' and p["stehlampe_helligkeit"]["gehoert_zu"] == "stehlampe"
+
+
+def test_vorhandenes_wird_nicht_noch_einmal_vorgeschlagen():
+    p = punkte(LAMPE)
+    da = {"meine": {**p["stehlampe"], "name": "meine"}}
+    assert {n: e["gehoert_zu"] for n, e in punkte(LAMPE, da).items()} == {"stehlampe_helligkeit": "meine"}
+
+
+def test_discovery_kurzformen_und_vorlagen():
+    p = punkte({
+        "homeassistant/switch/pumpe/config": {"~": "g/pumpe", "name": "Pumpe", "stat_t": "~/state", "cmd_t": "~/set", "pl_on": True,
+                                              "pl_off": False, "val_tpl": "{{ value_json['relais'][0].an }}"},
+        "homeassistant/climate/bad/config": {"name": "Bad", "temp_stat_t": "g/bad", "temp_stat_tpl": "{{ value_json.soll | float }}",
+                                             "temp_cmd_t": "g/bad/soll/set", "temp_cmd_tpl": '{"soll": {{ value }} }', "max_temp": 28},
+        "homeassistant/device/rollo/config": {"dev": {"name": "Rollo"}, "~": "g/rollo", "cmps": {
+            "a": {"p": "cover", "pos_t": "~/pos", "set_pos_t": "~/pos/set"},
+            "b": {"p": "sensor", "name": "Licht", "stat_t": "~/lux", "unit_of_meas": "lx"}}}})
+    assert p["pumpe"]["lesen"] == "g/pumpe/state" and p["pumpe"]["feld"] == "relais.0.an" and dp.nachricht(p["pumpe"], "ON") == "true"
+    assert dp.lies(p["pumpe"], "g/pumpe/state", {"relais": [{"an": False}]}) == "OFF"
+    assert dp.nachricht(p["bad_solltemperatur"], 21.5) == '{"soll": 21.5 }' and p["bad_solltemperatur"]["max"] == 28
+    assert dp.nachricht(p["rollo_position"], 40) == 40 and p["rollo_position"]["einheit"] == "%"
+    assert p["rollo_licht"]["einheit"] == "lx" and "setzen" not in p["rollo_licht"]
+
+
+def test_schloesser_und_tore_sind_heikel():
+    p = punkte({
+        "homeassistant/lock/a/config": {"name": "Eingang", "stat_t": "g/a", "cmd_t": "g/a/set"},
+        "homeassistant/cover/b/config": {"name": "Einfahrt", "device_class": "garage", "pos_t": "g/b", "set_pos_t": "g/b/set"},
+        "homeassistant/alarm_control_panel/c/config": {"name": "Anlage", "stat_t": "g/c", "cmd_t": "g/c/set"},
+        "homeassistant/switch/d/config": {"name": "Sirene", "stat_t": "g/d", "cmd_t": "g/d/set"},
+        "homeassistant/switch/e/config": {"name": "Lüfter", "stat_t": "g/e", "cmd_t": "g/e/set"}})
+    assert {n: e.get("heikel", False) for n, e in p.items()} == {
+        "eingang_verriegelt": True, "einfahrt_position": True, "sirene": True, "luefter": False}
+    assert dp.nachricht(p["eingang_verriegelt"], "ON") == "LOCK" and dp.lies(p["eingang_verriegelt"], "g/a", "UNLOCKED") == "OFF"
+
+
+@pytest.mark.parametrize("config", [
+    {"stat_t": "a", "cmd_t": "b", "val_tpl": "{% if value > 3 %}ON{% endif %}"}, {"cmd_t": "b"}, {"stat_t": "a", "cmd_t": 5, "name": []},
+    {"stat_t": "a", "cmd_t": "b", "ent_cat": "config"}, {"stat_t": 3, "cmd_t": "b"}, {"stat_t": "a/#", "cmd_t": "b"}, {}])
+def test_unklares_wird_kein_vorschlag(config):
+    assert not [e for e in punkte({"homeassistant/switch/x/config": config}).values() if e.get("setzen") == "b"]
+
+
+def test_kaputte_nachrichten_stoeren_nicht():
+    p = punkte({"homeassistant/device/x/config": {"cmps": [1]}, "homie/5/x/$description": {"nodes": 3},
+                "homeassistant/light/x/config": "[]", "a/status/switch:0": "nix", **LAMPE})
+    assert "stehlampe" in p
+
+
+def test_nur_lesende_bridges_bekommen_kein_topic_zum_setzen():
+    p = punkte({"homeassistant/number/v/config": {"name": "Limit", "stat_t": "victron/x/limit", "cmd_t": "victron/x/limit/set"},
+                "victron/a": "5", "victron/a/set": "5"})
+    assert p and all("setzen" not in e for e in p.values())
+
+
+def test_homie():
+    p = punkte({
+        "homie/ofenrohr/$name": "Klappe", "homie/ofenrohr/k/pos/$name": "Stellung", "homie/ofenrohr/k/pos/$datatype": "integer",
+        "homie/ofenrohr/k/pos/$format": "0:100", "homie/ofenrohr/k/pos/$settable": "true", "homie/ofenrohr/k/pos": "3",
+        "homie/5/licht/$description": {"name": "Licht", "nodes": {"n": {"properties": {
+            "an": {"name": "An", "datatype": "boolean", "settable": True}, "watt": {"datatype": "float", "unit": "W"}}}}}})
+    assert p["klappe_stellung"]["max"] == 100 and p["klappe_stellung"]["setzen"] == "homie/ofenrohr/k/pos/set"
+    assert dp.nachricht(p["licht_an"], "OFF") == "false" and p["licht_an"]["lesen"] == "homie/5/licht/n/an"
+    assert "setzen" not in p["licht_watt"]
+
+
+def test_ccu_jack():
+    p = punkte({"device/status/ABC0000001/1/STATE": {"v": True, "ts": 1, "s": 0}, "device/status/ABC0000002/1/LEVEL": {"v": 0.4},
+                "device/status/ABC0000003/1/STATE": {"v": 1}, "device/status/ABC0000001/0/RSSI": {"v": 1}, "sysvar/status/123": {"v": 7}})
+    assert set(p) == {"ccu_abc0000001_1_state", "ccu_abc0000002_1_level", "systemvariable_123"}
+    schalter = p["ccu_abc0000001_1_state"]
+    assert schalter["heikel"] and schalter["setzen"] == "device/set/ABC0000001/1/STATE" and dp.nachricht(schalter, "OFF") == "false"
+    assert dp.lies(schalter, schalter["lesen"], {"v": False}) == "OFF"
+
+
+def test_shelly_und_tasmota():
+    p = punkte({"g/status/switch:0": {"id": 0, "output": False}, "g/status/cover:1": {"current_pos": 40}, "g/status/sys": {},
+                "shellies/alt/relay/0": "on", "tele/dose/STATE": {"POWER": "ON", "Dimmer": 30},
+                "tele/leiste/STATE": {"POWER1": "ON", "POWER2": "ON"}})
+    assert dp.nachricht(p["g_switch_0"], "ON") == "on" and p["g_switch_0"]["setzen"] == "g/command/switch:0"
+    assert dp.nachricht(p["g_cover_1"], 20) == "pos,20" and p["alt_relay_0"]["setzen"] == "shellies/alt/relay/0/command"
+    assert dp.lies(p["dose"], "tele/dose/STATE", {"POWER": "ON"}) == "ON" and p["dose_helligkeit"]["gehoert_zu"] == "dose"
+    assert {"leiste_1", "leiste_2"} <= set(p)
+
+
+def test_uebersetzungen_und_set_topics():
+    p = punkte({"g/x": "21.5", "g/x/set": "20", "g/y": "true", "g/y/set": "false", "g/z": "5"},
+               werte=[{"von": "g/a", "nach": "haus/bad/heizung", "typ": "zahl", "optionen": {"max": 30}},
+                      {"von": "g/b", "nach": "haus/b", "typ": "text"}],
+               befehle=[{"von": "haus/bad/heizung/set", "nach": "g/a/set"}])
+    assert p["bad_heizung"] == {"name": "bad_heizung", "titel": "bad heizung", "lesen": "haus/bad/heizung",
+                                "setzen": "haus/bad/heizung/set", "typ": "zahl", "max": 30}
+    assert p["g_x"]["typ"] == "zahl" and dp.nachricht(p["g_y"], "ON") == "true" and "g_z" not in p and "haus_b" not in p

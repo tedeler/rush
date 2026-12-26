@@ -114,7 +114,7 @@ def lage(s):
     punkt("motor", {"abgestürzt": "schlecht", "läuft": "gut"}.get(m["zustand"], "unklar"), "Die Skripte laufen nicht",
           "HABApp wurde unerwartet beendet und startet gleich neu.", "protokoll/system")
     if m["systemfehler"]:
-        punkt("system", "schlecht", "Die Vereinheitlichung meldet einen Fehler", m["systemfehler"]["text"],
+        punkt("system", "schlecht", "Vereinheitlichung oder Szenen melden einen Fehler", m["systemfehler"]["text"],
               "protokoll/system")
     if b["eingerichtet"]:
         punkt("broker", "gut" if b["verbunden"] else "schlecht" if b["fehler"] else "unklar",
