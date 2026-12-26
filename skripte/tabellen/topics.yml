@@ -1,0 +1,18 @@
+# Übersetzt die alten Topics in einheitliche. Die alten Topics bleiben unverändert.
+#
+# werte: Gerät → haus/<raum>/<größe>
+#   - von: tele/bad/SENSOR            # altes Topic, genau eines (keine Platzhalter)
+#     feld: AM2301.Temperature        # nur bei JSON, Punkt trennt Ebenen
+#     nach: haus/bad/temperatur
+#     typ: zahl                       # zahl | schalter (ON/OFF) | text
+#     optionen: {min: -30, max: 60}   # zahl: faktor, versatz, min, max, stellen | schalter: an, aus
+#     stumm_nach: 3600                # Alarm, wenn so viele Sekunden nichts Brauchbares kommt
+#     beispiele:                      # echte Nachrichten, laufen als Test mit
+#       - {roh: '{"AM2301":{"Temperature":21.5}}', wert: 21.5}
+#
+# befehle: haus/.../set → Gerät
+#   - von: haus/flur/licht/set
+#     nach: zigbee2mqtt/flur_licht/set
+#     werte: {'ON': {state: 'ON'}, 'OFF': {state: 'OFF'}}   # ohne werte wird unverändert weitergereicht
+werte: []
+befehle: []

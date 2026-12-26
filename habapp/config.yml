@@ -1,0 +1,28 @@
+directories:
+  logging: ${HAUS_LOG}
+  rules: ${HAUS_REGELN}
+  lib: lib
+location:            # für Sonnenauf-/-untergang, bei Bedarf genauer eintragen
+  latitude: 51.0
+  longitude: 10.0
+  elevation: 200.0
+  country: DE
+mqtt:
+  connection:
+    identifier: habapp-automation
+    host: ${MQTT_HOST}
+    port: ${MQTT_PORT}
+    user: ${MQTT_USER}
+    password: ${MQTT_PASS}
+    tls:
+      enabled: ${MQTT_TLS}
+  subscribe:
+    topics: ['#']
+  general:
+    listen_only: ${NUR_LESEN}
+openhab:             # nicht vorhanden
+  connection:
+    url: ''
+  general:
+    listen_only: true
+    wait_for_openhab: false

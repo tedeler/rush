@@ -1,0 +1,26 @@
+name: Image
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency: image-${{ github.ref }}
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Image bauen
+        run: docker build --pull -t ghcr.io/${{ github.repository }}:latest .
+      - name: Tests im Image
+        run: docker run --rm --user 1000 -e HOME=/tmp ghcr.io/${{ github.repository }}:latest python -m pytest -n 4 -p no:cacheprovider
+      - name: Veröffentlichen
+        if: github.ref == 'refs/heads/main'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+          docker push ghcr.io/${{ github.repository }}:latest

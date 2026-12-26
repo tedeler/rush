@@ -1,0 +1,27 @@
+"""Prüft die echten Tabellen und jede Regeldatei. Neue Zeilen in topics.yml sind damit automatisch getestet."""
+import runpy
+from pathlib import Path
+
+import pytest
+from conftest import wie_vom_broker
+
+from haus import tabellen
+
+WERTE, _ = tabellen.topics()
+FAELLE = [(e, b) for e in WERTE for b in e["beispiele"]]
+WURZEL = Path(__file__).parents[2]
+REGELN = [WURZEL / "habapp/rules/system.py", *sorted((WURZEL / "skripte/regeln").glob("*.py"))]
+
+
+@pytest.mark.parametrize("eintrag,beispiel", FAELLE, ids=[e["nach"] for e, _ in FAELLE])
+def test_beispiel(eintrag, beispiel):
+    assert tabellen.wandle(eintrag, wie_vom_broker(beispiel["roh"])) == beispiel["wert"]
+
+
+def test_dienste():
+    tabellen.dienste()
+
+
+@pytest.mark.parametrize("datei", REGELN, ids=lambda d: d.name)
+async def test_laedt(datei, broker):
+    runpy.run_path(str(datei))

@@ -1,0 +1,39 @@
+# In Dockge: „+ Compose“, Name „rush“, diesen Inhalt einfügen, Adresse anpassen, „Deploy“.
+# Alles Weitere (Broker, GitHub, Gitea) kommt in die Weboberfläche und liegt danach in ./data.
+services:
+  rush:
+    image: ghcr.io/tedeler/rush:latest
+    container_name: rush
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 20s
+    environment:
+      TZ: Europe/Berlin
+      PUID: 1000               # diesem Benutzer gehört ./data
+      PGID: 1000
+    volumes:
+      - ./data:/data
+    networks:
+      - proxy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/gesund', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 40s
+      retries: 5
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=proxy
+      - traefik.http.routers.rush.rule=Host(`rush.example.org`)   # Adresse anpassen
+      - traefik.http.routers.rush.entrypoints=websecure
+      - traefik.http.routers.rush.tls=true
+      - traefik.http.routers.rush.service=rush
+      - traefik.http.services.rush.loadbalancer.server.port=8080
+
+networks:
+  proxy:
+    external: true

@@ -1,0 +1,4 @@
+# Dienste, deren Erreichbarkeit geprüft wird. alle: Sekunden (60), fehlversuche bis zum Alarm (3).
+#   - {name: gitea, http: 'https://gitea.example.org/'}
+#   - {name: mosquitto, tcp: '192.168.1.10:1883'}
+dienste: []

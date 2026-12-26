@@ -1,0 +1,424 @@
+"""Der Kern: Jede Änderung wird geprüft, ein Commit und erst dann live geschaltet."""
+import asyncio
+import hashlib
+import os
+import shutil
+import time
+from pathlib import Path
+
+from zentrale import ablage
+from zentrale.ablage import DATEN, IMAGE, QUELLE, REPO, VERSIONEN, WURZEL, aktiv, setze_aktiv
+from zentrale.motor import Motor, Protokoll
+from zentrale.mqtt import Beobachter
+from zentrale.pruefung import pruefe
+from zentrale.repo import GitFehler, Repo
+
+ERSTER_COMMIT = "2026-12-26T12:00:00+0000"
+SERVER = {"github": "GitHub", "gitea": "Gitea"}
+NEUSTART = 42
+
+
+class Meldung(Exception):
+    """Fehler mit verständlichem Text für die Oberfläche."""
+
+    def __init__(self, text, code=409, **mehr):
+        super().__init__(text)
+        self.code, self.mehr = code, mehr
+
+
+def ist_system(pfade):
+    return any(p.startswith("zentrale/") or p == "requirements.txt" for p in pfade)
+
+
+def nur_skripte(pfade):
+    return all(p.startswith("skripte/") for p in pfade)
+
+
+class Zentrale:
+    def __init__(self):
+        self.einstellungen = ablage.Einstellungen()
+        self.protokoll = Protokoll()
+        self.repo = Repo(REPO)
+        self.motor = Motor(self.protokoll, self.einstellungen)
+        self.beobachter = Beobachter(self.protokoll, self.einstellungen)
+        self.server = {}
+        self.quelle = {}
+        self.vorgang = None
+        self.nummer = "?"
+        self.neustart = asyncio.Event()
+        self._schloss = asyncio.Lock()
+        self._anstoss = asyncio.Event()
+        self._schleife = None
+        self.letzter_abgleich = None
+
+    def melde(self, text, stufe="INFO"):
+        self.protokoll.dazu(stufe, "zentrale", text)
+
+    # ---- Start und Ende ----
+
+    async def starte(self):
+        VERSIONEN.mkdir(parents=True, exist_ok=True)
+        for rest in [*DATEN.glob("arbeit-*"), *VERSIONEN.glob("neu-*")]:
+            shutil.rmtree(rest, ignore_errors=True)
+        if not aktiv().get("aktiv"):
+            if REPO.exists():        # erster Start wurde unterbrochen
+                shutil.rmtree(REPO)
+            sha = await self.repo.anlegen(IMAGE, ERSTER_COMMIT)
+            setze_aktiv(aktiv=sha, vorher=None, probe=False, image=fingerabdruck(IMAGE))
+        stand = aktiv()
+        sha = stand["aktiv"]
+        if (abgelehnt := await self.repo.kopf()) != sha:
+            # start.py hat die neue Version zurückgenommen
+            grund = stand.get("gesperrt", {}).get(abgelehnt, "Die Version ließ sich nicht starten")
+            if stand.get("herkunft"):
+                self.sperre(stand["herkunft"], grund)
+            self.melde(f"Version {await self.repo.nummer(abgelehnt)} zurückgenommen: {grund}", "ERROR")
+            await self.repo.setze_main(sha)
+        self.nummer = await self.repo.nummer(sha)
+        ordner = await self.repo.auspacken(sha, VERSIONEN / sha)
+        self.melde(f"RUSH {self.nummer} startet")
+        await self.motor.starte(ordner)
+        await self.beobachter.starte()
+        self._schleife = asyncio.create_task(self._pflege())
+
+    async def beende(self):
+        if self._schleife:
+            self._schleife.cancel()
+            await asyncio.gather(self._schleife, return_exceptions=True)
+        await self.beobachter.beende()
+        await self.motor.beende()
+
+    async def _pflege(self):
+        while aktiv().get("probe"):
+            await asyncio.sleep(1)
+        for schritt in (self.uebernimm_image, self.raeume_auf):
+            try:
+                await schritt()
+            except Exception as fehler:   # die Schleife muss weiterlaufen
+                self.melde(f"{schritt.__name__}: {fehler}", "ERROR")
+        while not self.neustart.is_set():
+            try:
+                await self.gleiche_ab()
+            except Meldung as fehler:
+                self.melde(str(fehler), "WARNING")
+            except Exception as fehler:
+                self.melde(f"Abgleich: {type(fehler).__name__}: {fehler}", "ERROR")
+            try:
+                await asyncio.wait_for(self._anstoss.wait(), max(1, self.einstellungen["update"]["minuten"]) * 60)
+            except TimeoutError:
+                pass
+            self._anstoss.clear()
+
+    def stosse_abgleich_an(self):
+        self._anstoss.set()
+
+    # ---- Prüfen und live schalten ----
+
+    def _schritt(self, text):
+        self.vorgang = text and {"text": text, "seit": time.time()}
+
+    def _exklusiv(self):
+        zentrale = self
+
+        class Exklusiv:
+            async def __aenter__(self):
+                await zentrale._schloss.acquire()
+                if zentrale.neustart.is_set() or aktiv().get("probe"):
+                    zentrale._schloss.release()
+                    raise Meldung("Gerade startet eine neue Version. Bitte gleich noch einmal versuchen.")
+
+            async def __aexit__(self, *_):
+                zentrale._schritt(None)
+                zentrale._schloss.release()
+        return Exklusiv()
+
+    def sperre(self, sha, grund):
+        gesperrt = {**aktiv().get("gesperrt", {}), sha: grund}
+        setze_aktiv(gesperrt=dict(list(gesperrt.items())[-50:]))
+
+    async def _pruefe(self, sha, alles):
+        self._schritt("Tests laufen")
+        ordner = await self.repo.auspacken(sha, VERSIONEN / sha)
+        return await pruefe(ordner, alles)
+
+    async def _aktiviere(self, sha, herkunft=None):
+        alt = aktiv()["aktiv"]
+        pfade = await self.repo.geaendert(alt, sha)
+        ordner = await self.repo.auspacken(sha, VERSIONEN / sha)
+        self._schritt("Wird live geschaltet")
+        system = ist_system(pfade)
+        # Reihenfolge: Nach einem Stromausfall gilt aktiv.json, main wird beim Start nachgezogen
+        setze_aktiv(aktiv=sha, vorher=alt, probe=system, herkunft=herkunft)
+        if system:
+            await self.repo.setze_main(sha)
+            self.melde(f"Version {await self.repo.nummer(sha)} wird gestartet")
+            asyncio.get_running_loop().call_later(0.7, self.neustart.set)
+            return
+        if any(p.startswith("habapp/") for p in pfade):
+            await self.motor.starte(ordner)
+            try:
+                await asyncio.wait_for(self.motor.bereit.wait(), 40)
+            except TimeoutError:
+                grund = "HABApp startet mit dieser Version nicht"
+                setze_aktiv(aktiv=alt, vorher=None, probe=False)
+                self.sperre(sha, grund)
+                await self.motor.starte(VERSIONEN / alt)
+                raise Meldung(grund) from None
+        else:
+            self.motor.richte_ein(ordner)
+        await self.repo.setze_main(sha)
+        self.nummer = await self.repo.nummer(sha)
+        self.melde(f"Version {self.nummer} ist live")
+
+    async def aendere(self, aenderungen, nachricht, stand=None, nur_pruefen=False):
+        """Prüft Änderungen {Pfad: Inhalt|None} und schaltet sie live. stand: {Pfad: Blob}, auf dem sie beruhen."""
+        async with self._exklusiv():
+            main = await self.repo.kopf()
+            if stand:
+                jetzt = await self.repo.dateien(main, "skripte")
+                for pfad, blob in stand.items():
+                    if jetzt.get(pfad) != blob:
+                        raise Meldung(f"{Path(pfad).name} wurde inzwischen an anderer Stelle geändert.", konflikt=pfad)
+            sha = await self.repo.aendere(main, aenderungen, nachricht)
+            if sha is None:
+                if not nur_pruefen:
+                    return {"ok": True, "unveraendert": True, "version": self.nummer}
+                sha = main
+            ergebnis = await self._pruefe(sha, alles=False)
+            if nur_pruefen or not ergebnis["ok"]:
+                return {"ok": ergebnis["ok"], "pruefung": ergebnis}
+            await self._aktiviere(sha)
+            self.stosse_abgleich_an()
+            return {"ok": True, "pruefung": ergebnis, "version": self.nummer}
+
+    async def stelle_her(self, alt):
+        async with self._exklusiv():
+            main = await self.repo.kopf()
+            if not await self.repo.ist_vorfahre(alt, main):
+                raise Meldung("Diese Version gehört nicht zum Verlauf.", 404)
+            nummer = await self.repo.nummer(alt)
+            sha = await self.repo.wie(main, alt, f"Zurück zu Version {nummer}")
+            if sha is None:
+                return {"ok": True, "unveraendert": True, "version": self.nummer}
+            ergebnis = await self._pruefe(sha, not nur_skripte(await self.repo.geaendert(main, sha)))
+            if not ergebnis["ok"]:
+                return {"ok": False, "pruefung": ergebnis}
+            await self._aktiviere(sha)
+            self.stosse_abgleich_an()
+            return {"ok": True, "pruefung": ergebnis, "version": await self.repo.nummer(sha)}
+
+    # ---- Abgleich mit RUSH, GitHub und Gitea ----
+
+    async def gleiche_ab(self, name=None, jetzt=False, bevorzugt=None):
+        """Holt neue Commits, prüft sie, schaltet sie live und schiebt den eigenen Stand zurück.
+
+        jetzt: auch bei ausgeschaltetem Autoupdate übernehmen und Abgelehntes neu prüfen."""
+        async with self._exklusiv():
+            if QUELLE:
+                self._schritt("Suche neue Version von RUSH")
+                try:
+                    zustand = await self._hole_rush(jetzt and name is None)
+                except (GitFehler, Meldung) as fehler:
+                    zustand = {"zustand": "fehler", "text": git_klartext(str(fehler))}
+                if zustand["zustand"] != "ok" and zustand["text"] != self.quelle.get("text"):
+                    self.melde(f"RUSH: {zustand['text']}", "WARNING")
+                self.quelle = zustand
+            for kennung in SERVER:
+                if not self.einstellungen["git"][kennung]["url"]:
+                    self.server.pop(kennung, None)
+                    continue
+                if self.neustart.is_set():
+                    return
+                gemeint = name in (None, kennung)
+                self._schritt(f"Abgleich mit {SERVER[kennung]}")
+                try:
+                    zustand = await self._hole_von(kennung, jetzt and gemeint, bevorzugt if gemeint else None)
+                except (GitFehler, Meldung) as fehler:
+                    zustand = {"zustand": "fehler", "text": git_klartext(str(fehler))}
+                if zustand != {k: v for k, v in self.server.get(kennung, {}).items() if k != "zeit"} and \
+                        zustand["zustand"] != "ok":
+                    self.melde(f"{SERVER[kennung]}: {zustand['text']}", "WARNING")
+                self.server[kennung] = {**zustand, "zeit": time.time()}
+            if self.neustart.is_set():
+                return     # erst zeigen, dass die neue Version läuft, dann weitergeben
+            main = await self.repo.kopf()
+            for kennung in SERVER:
+                if self.server.get(kennung, {}).get("zustand") != "ok":
+                    continue
+                g = self.einstellungen["git"][kennung]
+                try:
+                    if await self._server_stand(kennung) != main:
+                        self._schritt(f"Übertrage zu {SERVER[kennung]}")
+                        await self.repo.schiebe(kennung, g["url"], g["token"], main)
+                        self.melde(f"Version {self.nummer} zu {SERVER[kennung]} übertragen")
+                except GitFehler as fehler:
+                    self.server[kennung] = {"zustand": "fehler", "text": git_klartext(str(fehler), True),
+                                            "zeit": time.time()}
+                    self.melde(f"{SERVER[kennung]}: {self.server[kennung]['text']}", "WARNING")
+            self.letzter_abgleich = time.time()
+
+    async def _hole_rush(self, jetzt):
+        """Übernimmt neue Versionen von RUSH selbst. Eigene Skripte bleiben, dorthin übertragen wird nichts."""
+        ok = {"zustand": "ok", "text": "RUSH ist aktuell"}
+        neu = await self.repo.hole("rush", QUELLE, "")
+        stand = aktiv()
+        if neu is None or stand.get("quelle") == neu:
+            return ok
+        if (grund := stand.get("gesperrt", {}).get(neu)) and not jetzt:
+            return {"zustand": "abgelehnt", "text": f"Neue Version nicht übernommen: {grund}"}
+        if not (self.einstellungen["update"]["an"] or jetzt):
+            return {"zustand": "verfuegbar", "text": "Neue Version verfügbar"}
+        if "zentrale/ablauf.py" not in await self.repo.dateien(neu, "zentrale"):
+            return {"zustand": "fehler", "text": "Die Quelle enthält kein RUSH"}
+        betreff = await self.repo.git("log", "-1", "--format=%s", neu)
+        sha = await self.repo.ersetze_system(await self.repo.kopf(), neu, f"RUSH aktualisiert: {betreff}")
+        if sha is None:       # auch der Abschluss nach einem Neustart mit der neuen Version
+            setze_aktiv(quelle=neu)
+            return ok
+        self.melde("Neue Version von RUSH gefunden, prüfe")
+        ergebnis = await self._pruefe(sha, alles=True)
+        if not ergebnis["ok"]:
+            grund = "Tests laufen nicht durch"
+            self.sperre(neu, grund)
+            return {"zustand": "abgelehnt", "text": f"Neue Version nicht übernommen: {grund}"}
+        try:
+            await self._aktiviere(sha, herkunft=neu)
+        except Meldung as fehler:
+            self.sperre(neu, str(fehler))
+            raise
+        return ok
+
+    async def _server_stand(self, kennung):
+        try:
+            return await self.repo.kopf(f"refs/server/{kennung}")
+        except GitFehler:
+            return None
+
+    async def _hole_von(self, kennung, jetzt, bevorzugt):
+        g, ok = self.einstellungen["git"][kennung], {"zustand": "ok", "text": "Auf gleichem Stand"}
+        fremd = await self.repo.hole(kennung, g["url"], g["token"])
+        main = await self.repo.kopf()
+        if fremd is None:
+            if await self._server_stand(kennung):     # Repository wurde dort geleert
+                await self.repo.git("update-ref", "-d", f"refs/server/{kennung}")
+            return ok
+        if await self.repo.ist_vorfahre(fremd, main):
+            return ok
+        if (grund := aktiv().get("gesperrt", {}).get(fremd)) and not (jetzt or bevorzugt):
+            return {"zustand": "abgelehnt", "text": f"Neue Version nicht übernommen: {grund}",
+                    "pruefung": self.server.get(kennung, {}).get("pruefung")}
+        neu = int(await self.repo.git("rev-list", "--count", f"{main}..{fremd}"))
+        if not (self.einstellungen["update"]["an"] or jetzt or bevorzugt):
+            return {"zustand": "verfuegbar", "text": f"{neu} neue {'Änderung' if neu == 1 else 'Änderungen'}"}
+
+        if await self.repo.ist_vorfahre(main, fremd):
+            kandidat = fremd
+        elif not await self._verwandt(main, fremd):
+            if int(await self.repo.git("rev-list", "--count", main)) == 1 or bevorzugt == "fremd":
+                # Frische Installation: den gesicherten Stand vom Server übernehmen
+                await self.repo.git("update-ref", f"refs/sicherung/{int(time.time())}", main)
+                kandidat = fremd
+            elif bevorzugt == "eigen":
+                kandidat = await self.repo.git("commit-tree", f"{main}^{{tree}}", "-p", main, "-p", fremd, "-m",
+                                               f"Eigenen Stand mit {SERVER[kennung]} verbunden")
+            else:
+                return {"zustand": "konflikt", "dateien": [],
+                        "text": "Dort liegt ein anderer Stand ohne gemeinsamen Verlauf"}
+        else:
+            kandidat, dateien = await self.repo.verbinde(main, fremd, bevorzugt)
+            if kandidat is None:
+                return {"zustand": "konflikt", "dateien": dateien,
+                        "text": "Hier und dort wurden dieselben Stellen geändert"}
+        pfade = await self.repo.geaendert(main, kandidat)
+        if "zentrale/ablauf.py" not in await self.repo.dateien(kandidat, "zentrale"):
+            return {"zustand": "fehler", "text": "Das Repository enthält kein RUSH"}
+        if pfade:
+            self.melde(f"{neu} neue {'Änderung' if neu == 1 else 'Änderungen'} von {SERVER[kennung]}, prüfe")
+            ergebnis = await self._pruefe(kandidat, alles=not nur_skripte(pfade))
+            if not ergebnis["ok"]:
+                rot = sum(not t["ok"] for t in ergebnis["tests"])
+                grund = f"{rot} {'Test ist' if rot == 1 else 'Tests sind'} rot" if rot else "Tests laufen nicht durch"
+                self.sperre(fremd, grund)
+                return {"zustand": "abgelehnt", "text": f"Neue Version nicht übernommen: {grund}",
+                        "pruefung": ergebnis}
+        try:
+            await self._aktiviere(kandidat, herkunft=fremd)
+        except Meldung as fehler:
+            self.sperre(fremd, str(fehler))
+            raise
+        return ok
+
+    async def _verwandt(self, a, b):
+        try:
+            await self.repo.git("merge-base", a, b)
+            return True
+        except GitFehler:
+            return False
+
+    # ---- Pflege ----
+
+    async def uebernimm_image(self):
+        """Wurde das Image mit neuem Code gebaut, kommt dieser als eigene Version dazu. Skripte bleiben."""
+        abdruck = fingerabdruck(IMAGE)
+        if aktiv().get("image") == abdruck:
+            return
+        async with self._exklusiv():
+            main = await self.repo.kopf()
+            sha = await self.repo.ersetze_system(main, IMAGE, "RUSH aus dem Image aktualisiert")
+            setze_aktiv(image=abdruck, quelle=None)
+            if sha is None:
+                return
+            ergebnis = await self._pruefe(sha, alles=True)
+            if not ergebnis["ok"]:
+                self.melde("Der Code aus dem Image besteht die Tests nicht und bleibt außen vor:\n" +
+                           ergebnis["ausgabe"], "ERROR")
+                return
+            await self._aktiviere(sha)
+
+    async def raeume_auf(self):
+        stand = aktiv()
+        behalten = {stand["aktiv"], stand.get("vorher"), WURZEL.name, self.motor.ordner.name}
+        alte = sorted((o for o in VERSIONEN.iterdir() if o.name not in behalten), key=lambda o: o.stat().st_mtime)
+        for ordner in alte[:-5]:
+            shutil.rmtree(ordner, ignore_errors=True)
+        await self.repo.git("gc", "-q", "--auto")
+
+    def image_veraltet(self):
+        """Diese Dateien liegen fest im Image. Unterscheiden sie sich, muss es neu gebaut werden."""
+        ordner = VERSIONEN / aktiv()["aktiv"]
+        return [n for n in ("start.py", "Dockerfile")
+                if (IMAGE / n).exists() and (ordner / n).exists()
+                and (IMAGE / n).read_bytes() != (ordner / n).read_bytes()]
+
+
+def fingerabdruck(ordner):
+    summe = hashlib.sha256()
+    for wurzel, unter, dateien in os.walk(ordner):
+        oben = Path(wurzel) == Path(ordner)
+        unter[:] = sorted(u for u in unter if u not in ("__pycache__", ".pytest_cache") and
+                          not (oben and u in (".git", "data", "skripte", ".venv")))
+        for datei in sorted(dateien):
+            if oben and datei == ".env":
+                continue
+            pfad = Path(wurzel) / datei
+            summe.update(str(pfad.relative_to(ordner)).encode() + b"\0" + pfad.read_bytes())
+    return summe.hexdigest()
+
+
+def git_klartext(text, schreiben=False):
+    klein = text.lower()
+    if "authentication failed" in klein or "invalid username or" in klein or "could not read" in klein:
+        return "Der Zugangsschlüssel wird nicht akzeptiert"
+    if "403" in klein or "permission" in klein or "denied" in klein:
+        return "Der Zugangsschlüssel darf dort nicht schreiben" if schreiben else "Zugriff verweigert"
+    if "not found" in klein or "404" in klein:
+        return "Dieses Repository gibt es nicht, oder der Zugangsschlüssel darf es nicht sehen"
+    if "could not resolve" in klein:
+        return "Diese Adresse gibt es nicht"
+    if "fetch first" in klein or "non-fast-forward" in klein:
+        return "Dort kam gerade etwas Neues an. Der nächste Abgleich holt es"
+    if "failed to connect" in klein or "timed out" in klein or "nicht geantwortet" in klein:
+        return "Der Server ist nicht erreichbar"
+    return text.splitlines()[-1] if text else "Unbekannter Fehler"
+
+

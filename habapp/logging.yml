@@ -1,0 +1,33 @@
+formatters:
+  json:
+    (): haus.protokoll.JsonZeilen
+  kurz:
+    format: '%(asctime)s %(levelname)-7s %(name)s | %(message)s'
+handlers:
+  konsole:
+    class: logging.StreamHandler
+    stream: ext://sys.stdout
+    formatter: json
+  datei:
+    class: HABApp.config.logging.MidnightRotatingFileHandler
+    filename: HABApp.log
+    maxBytes: 1_048_576
+    backupCount: 3
+    formatter: kurz
+loggers:             # HABApp verlangt bei jedem Logger 'handlers'
+  HABApp:
+    level: INFO
+    handlers: [konsole, datei]
+    propagate: false
+  haus:
+    level: INFO
+    handlers: [konsole, datei]
+    propagate: false
+  HABApp.EventBus:   # INFO würde jede MQTT-Nachricht protokollieren
+    level: WARNING
+    handlers: [konsole, datei]
+    propagate: false
+  HABApp.connection.openhab:   # ohne openHAB meldet HABApp hier laufend Fehler
+    level: CRITICAL
+    handlers: [konsole, datei]
+    propagate: false
