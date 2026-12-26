@@ -127,11 +127,13 @@ class Regel(HABApp.Rule):
         """Ruft funktion(wert) bei jeder Nachricht auf."""
         self.listen_event(topic, lambda e: self._rufe(funktion, topic, e.value), MqttValueUpdateEventFilter())
 
-    def bei_allen(self, filter_, funktion):
-        """Ruft funktion(topic, wert) bei jeder neuen Nachricht auf, deren Topic passt: 'tele/+/SENSOR', 'zigbee2mqtt/#'."""
+    def bei_allen(self, filter_, funktion, ablauf=True):
+        """Ruft funktion(topic, wert) bei jeder neuen Nachricht auf, deren Topic passt: 'tele/+/SENSOR', 'zigbee2mqtt/#'.
+
+        ablauf=False: Bei sehr vielen Nachrichten stehen nur Fehler im Ablaufprotokoll."""
         _muster[filter_] = _als_ausdruck(filter_)
         self.listen_event(filter_, lambda e: laeufe.rufe(
-            self, "Nachricht", funktion, e.topic, e.value, topic=e.topic, wert=e.value), EventFilter(MusterEvent))
+            self, "Nachricht", funktion, e.topic, e.value, topic=e.topic, wert=e.value, still=not ablauf), EventFilter(MusterEvent))
 
     def bei_aenderung(self, topic, funktion):
         """Ruft funktion(wert) auf, wenn sich der Wert ändert. Der erste Wert nach dem Start zählt mit."""
@@ -226,11 +228,13 @@ class Regel(HABApp.Rule):
         laeufe.schritt(self, "sendet", topic=topic, wert=wert, gesendet=os.environ.get("NUR_LESEN") != "true")
         self.mqtt.publish(topic, wert, retain=behalten)
 
-    def influx(self, messung, tags, felder):
-        """Schreibt Messwerte mit der jetzigen Uhrzeit nach InfluxDB: influx("Klima", {"raum": "bad"}, {"Temperatur": 21.5})"""
+    def influx(self, messung, tags, felder, bucket=None):
+        """Schreibt Messwerte mit der jetzigen Uhrzeit nach InfluxDB: influx("Klima", {"raum": "bad"}, {"Temperatur": 21.5})
+
+        bucket: ein anderer als der aus den Einstellungen. Zahlen werden float, für integer: haus.influx.Ganzzahl(5)"""
         laeufe.schritt(self, "influx", text=" ".join(
             [messung, *map(str, tags.values())]) + ": " + ", ".join(f"{k} {als_text(v)}" for k, v in felder.items() if v is not None))
-        influx.schreibe(messung, tags, felder)
+        influx.schreibe(messung, tags, felder, bucket)
 
     def timer(self, sekunden, funktion):
         """Timer anlegen. Er läuft erst mit starte()."""

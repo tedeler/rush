@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 EIGENE = Path(__file__).parent
+STILL = object()
 GRENZE = 500      # Zeichen je Wert
 _lauf = contextvars.ContextVar("lauf", default=None)
 _nummer = itertools.count(1)
@@ -54,6 +55,8 @@ def _beginne(regel, anlass, topic=None, wert=None):
 
 def schritt(regel, art, **daten):
     """Was ein Skript tut. Gehört zum laufenden Aufruf."""
+    if _lauf.get() is STILL:
+        return
     _melde_lauf(regel, art, _lauf.get() or _beginne(regel, "Ohne erkannten Auslöser"), **daten)
 
 
@@ -61,12 +64,14 @@ def _fehler(regel, fehler):
     schritt(regel, "fehler", text=f"{type(fehler).__name__}: {fehler}")
 
 
-def rufe(regel, anlass, funktion, *werte, topic=None, wert=None):
-    """Führt funktion(*werte) als neuen Aufruf aus."""
-    marke = _lauf.set(_beginne(regel, anlass, topic, wert))
+def rufe(regel, anlass, funktion, *werte, topic=None, wert=None, still=False):
+    """Führt funktion(*werte) als neuen Aufruf aus. still: nur Fehler melden"""
+    marke = _lauf.set(STILL if still else _beginne(regel, anlass, topic, wert))
     try:
         return funktion(*werte)
     except Exception as fehler:
+        if still:
+            _lauf.set(_beginne(regel, anlass, topic, wert))
         _fehler(regel, fehler)
         raise
     finally:

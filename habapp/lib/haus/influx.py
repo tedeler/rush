@@ -1,4 +1,4 @@
-"""Schreibt Messwerte nach InfluxDB 2. Ist sie nicht erreichbar, warten die Werte im Speicher."""
+"""Schreibt Messwerte nach InfluxDB 2. Ist sie nicht erreichbar, warten die Werte auf der Platte."""
 import atexit
 import json
 import logging
@@ -10,13 +10,18 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import deque
+from pathlib import Path
 
 from haus.laeufe import melde
 
-HOECHSTENS = 100_000      # wartende Werte, danach fallen die ältesten weg
+HOECHSTENS = 500 * 1024 ** 2      # Bytes im Puffer je Bucket, danach fallen die ältesten Werte weg
 STAPEL = 5000
 PAUSEN = [2, 5, 15, 30, 60]
 log = logging.getLogger("haus.influx")
+
+
+class Ganzzahl(int):
+    """Für Felder, die in InfluxDB schon als integer angelegt sind: Ganzzahl(5)"""
 
 
 class Abgewiesen(Exception):
@@ -41,6 +46,8 @@ def _name(text, zeichen):
 def _feld(wert):
     if isinstance(wert, bool):
         return "true" if wert else "false"
+    if isinstance(wert, Ganzzahl):
+        return f"{int(wert)}i"
     if isinstance(wert, (int, float)):       # immer als Kommazahl, sonst lehnt InfluxDB den Wechsel 230 / 230.5 ab
         return repr(float(wert)) if math.isfinite(wert) else None
     if wert is None:
@@ -99,34 +106,76 @@ def teste(ziel):
 
 
 class Schreiber:
-    def __init__(self, ziel):
-        self.ziel, self.wartend, self.neu = ziel, deque(maxlen=HOECHSTENS), threading.Event()
-        self.geschrieben, self.zuletzt, self.fehler, self._gemeldet = 0, None, None, 0
-        self._schloss = threading.Lock()
+    """Schreibt in einen Bucket. Was InfluxDB nicht annimmt, wartet in Dateien und übersteht auch einen Neustart."""
+
+    def __init__(self, ziel, ablage):
+        self.ziel, self.ablage = ziel, Path(ablage) / urllib.parse.quote(ziel["bucket"], safe="")
+        self.ablage.mkdir(parents=True, exist_ok=True)
+        self.wartend, self.unterwegs, self.neu = deque(), [], threading.Event()
+        self.geschrieben, self.zuletzt, self.fehler, self.ausgelagert = 0, None, None, 0
+        self._schloss, self._nummer = threading.Lock(), 0
+        for datei in self._dateien():
+            self.ausgelagert += datei.read_bytes().count(b"\n")
+        if self.ausgelagert:
+            self.neu.set()
         threading.Thread(target=self._laufe, name="influx", daemon=True).start()
-        atexit.register(self._letzte)
+        atexit.register(self.lagere_aus)
 
     def dazu(self, text):
         self.wartend.append(text)
         self.neu.set()
 
-    def _stapel(self, zeitlimit=10):
-        """Schickt den ältesten Stapel. Er bleibt liegen, bis InfluxDB ihn hat."""
+    def _dateien(self):
+        return sorted(self.ablage.glob("*.lp"))
+
+    def lagere_aus(self):
+        """Verschiebt alles aus dem Speicher auf die Platte. Doppelt geschickte Werte überschreiben sich nur selbst."""
         with self._schloss:
-            stapel = [self.wartend.popleft() for _ in range(min(STAPEL, len(self.wartend)))]
-            if not stapel:
-                return
-            try:
-                sende(self.ziel, "\n".join(stapel), zeitlimit)
-            except Abgewiesen as grund:
-                log.error("InfluxDB hat Werte abgewiesen: %s", grund)
-                return
-            except Exception:
-                frei = HOECHSTENS - len(self.wartend)
-                self.wartend.extendleft(reversed(stapel[-frei:] if frei else []))
-                raise
-            self.geschrieben += len(stapel)
-            self.zuletzt = time.time()
+            zeilen, self.unterwegs = self.unterwegs, []
+            while self.wartend:
+                zeilen.append(self.wartend.popleft())
+            for i in range(0, len(zeilen), STAPEL):
+                self._nummer += 1
+                datei = self.ablage / f"{time.time_ns():020}-{self._nummer:06}.lp"
+                neu = datei.with_suffix(".neu")
+                neu.write_text("\n".join(zeilen[i:i + STAPEL]) + "\n", "utf-8")
+                neu.rename(datei)
+                self.ausgelagert += len(zeilen[i:i + STAPEL])
+            self._begrenze()
+
+    def _begrenze(self):
+        dateien = self._dateien()
+        zu_viel, weg = sum(d.stat().st_size for d in dateien) - HOECHSTENS, 0
+        while zu_viel > 0:
+            datei = dateien.pop(0)
+            zu_viel -= datei.stat().st_size
+            weg += datei.read_bytes().count(b"\n")
+            datei.unlink()
+        if weg:
+            self.ausgelagert -= weg
+            log.error("Der Puffer für InfluxDB ist voll, die ältesten %s Werte sind verloren", weg)
+
+    def _sende(self, text, anzahl):
+        try:
+            sende(self.ziel, text)
+        except Abgewiesen as grund:
+            log.error("InfluxDB hat Werte für %s abgewiesen: %s", self.ziel["bucket"], grund)
+            return
+        self.geschrieben += anzahl
+        self.zuletzt = time.time()
+
+    def _leere(self):
+        """Erst das Ausgelagerte, dann das Neue"""
+        for datei in self._dateien():
+            text = datei.read_text("utf-8")
+            self._sende(text, text.count("\n"))
+            datei.unlink()
+            self.ausgelagert -= text.count("\n")
+        while self.wartend:
+            with self._schloss:
+                self.unterwegs = [self.wartend.popleft() for _ in range(min(STAPEL, len(self.wartend)))]
+            self._sende("\n".join(self.unterwegs), len(self.unterwegs))
+            self.unterwegs = []
 
     def _laufe(self):
         versuch = 0
@@ -135,48 +184,52 @@ class Schreiber:
             time.sleep(1)             # sammelt, was zusammen ankommt
             self.neu.clear()
             try:
-                while self.wartend:
-                    self._stapel()
+                self._leere()
             except Exception as fehler:      # der Faden darf nie enden
                 if str(fehler) != self.fehler:
-                    log.warning("%s. Die Werte warten, bis es wieder geht.", fehler)
+                    log.warning("%s. Die Werte für %s warten, bis es wieder geht.", fehler, self.ziel["bucket"])
                 self.fehler = str(fehler)
-                self._melde(True)
+                try:
+                    self.lagere_aus()
+                except OSError as voll:
+                    log.error("Der Puffer für InfluxDB lässt sich nicht schreiben: %s", voll)
+                _melde(True)
                 time.sleep(PAUSEN[min(versuch, len(PAUSEN) - 1)])
                 versuch += 1
                 self.neu.set()
                 continue
             if self.fehler:
-                log.info("InfluxDB nimmt wieder Werte an")
+                log.info("InfluxDB nimmt wieder Werte für %s an", self.ziel["bucket"])
             war, self.fehler, versuch = self.fehler, None, 0
-            self._melde(bool(war))
-
-    def _melde(self, sofort):
-        if sofort or time.monotonic() - self._gemeldet > 10:
-            self._gemeldet = time.monotonic()
-            melde("influx", {"geschrieben": self.geschrieben, "zuletzt": self.zuletzt,
-                             "wartend": len(self.wartend), "fehler": self.fehler})
-
-    def _letzte(self):
-        try:
-            self._stapel(2)
-        except Exception:
-            pass
+            _melde(bool(war))
 
 
-_schreiber = None
-_hinweis = False
+_schreiber = {}        # {Bucket: Schreiber}
+_anlegen = threading.Lock()
+_stand = {"gemeldet": 0, "hinweis": False}
 
 
-def schreibe(messung, tags, felder):
-    global _schreiber, _hinweis
+def _melde(sofort):
+    if sofort or time.monotonic() - _stand["gemeldet"] > 10:
+        _stand["gemeldet"] = time.monotonic()
+        alle = list(_schreiber.values())
+        melde("influx", {"geschrieben": sum(s.geschrieben for s in alle), "zuletzt": max((s.zuletzt or 0 for s in alle), default=0),
+                         "wartend": sum(s.ausgelagert + len(s.wartend) for s in alle),
+                         "fehler": next((s.fehler for s in alle if s.fehler), None)})
+
+
+def schreibe(messung, tags, felder, bucket=None):
     ziel = {k: os.environ.get("INFLUX_" + k.upper(), "") for k in ("url", "org", "bucket", "token")}
     if not ziel["url"] or os.environ.get("NUR_LESEN") == "true":
-        if not _hinweis:
-            _hinweis = True
+        if not _stand["hinweis"]:
+            _stand["hinweis"] = True
             log.warning("Werte gehen nicht nach InfluxDB: %s", "„Nur zuhören“ ist an" if ziel["url"] else
                         "In den Einstellungen ist keine InfluxDB eingetragen")
         return
     if text := zeile(messung, tags, felder, int(time.time() * 1000)):
-        _schreiber = _schreiber or Schreiber(ziel)
-        _schreiber.dazu(text)
+        name = bucket or ziel["bucket"]
+        if name not in _schreiber:
+            with _anlegen:
+                if name not in _schreiber:
+                    _schreiber[name] = Schreiber({**ziel, "bucket": name}, os.environ["INFLUX_PUFFER"])
+        _schreiber[name].dazu(text)

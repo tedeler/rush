@@ -130,6 +130,7 @@ class Motor:
                 "MQTT_PASS": mqtt["passwort"], "MQTT_TLS": str(bool(mqtt["tls"])).lower(),
                 "MQTT_UNGEPRUEFT": str(bool(mqtt["tls"] and mqtt["ungeprueft"])).lower(),
                 "RUSH_MELDUNGEN": "true", "NUR_LESEN": str(bool(mqtt["nur_lesen"])).lower(),
+                "INFLUX_PUFFER": str(DATEN / "influx"),
                 **{"INFLUX_" + k.upper(): v for k, v in self.einstellungen["influx"].items()}},
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
             limit=1 << 20)

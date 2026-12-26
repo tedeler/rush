@@ -71,6 +71,21 @@ async def test_uhr_fehler_und_nur_zuhoeren(broker, gemeldet, monkeypatch):
     assert gemeldet[-1]["text"] == "ZeroDivisionError: division by zero"
 
 
+async def test_ohne_ablauf_nur_fehler(broker, gemeldet, influx):
+    class R(Regel):
+        def start(self):
+            self.bei_allen("viel/#", self.viel, ablauf=False)
+
+        def viel(self, topic, wert):
+            self.influx("m", {}, {"a": 1 / wert}, "anderer")
+    R()
+    await broker.empfange("viel/a", "2")
+    assert [d["art"] for d in gemeldet] == ["aufruf"] and influx == [("m", {}, {"a": 0.5}, "anderer")]
+    with pytest.raises(ZeroDivisionError):
+        laeufe.rufe(R(), "Nachricht", lambda w: 1 / w, 0, topic="viel/b", wert=0, still=True)
+    assert (gemeldet[-2]["topic"], gemeldet[-1]["art"]) == ("viel/b", "fehler")
+
+
 def _aufruf(i, skript="s.py", zeit=None):
     import time
     return {"lauf": str(i), "skript": skript, "zeit": zeit or time.time(), "art": "aufruf", "anlass": "Nachricht",

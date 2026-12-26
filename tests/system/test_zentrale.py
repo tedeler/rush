@@ -124,6 +124,11 @@ def test_skripte_speichern_pruefen_und_schalten(z):
     assert z.speichere("licht.py", SKRIPT.format(titel="Licht"))["version"] == "0.02"
     skript = warte_bis(lambda: next((s for s in z.status()["skripte"] if s["zustand"] == "läuft"), None))
     assert skript["titel"] == "Licht"
+    # Nach einem Neustart läuft weiter der neueste Stand, nicht der vom letzten Start von HABApp
+    assert z.api("motor/neustart", {})["ok"]
+    seit = z.status()["motor"]["seit"]
+    warte_bis(lambda: z.status()["motor"]["zustand"] == "läuft" and z.status()["skripte"][0]["zustand"] == "läuft")
+    assert (z.daten / "lauf/regeln/licht.py").exists() and z.status()["motor"]["seit"] >= seit
 
     antwort = z.speichere("kaputt.py", "x = (\n")
     assert not antwort["ok"]

@@ -8,7 +8,8 @@ Python-Skripte für die Hausautomation über MQTT, mit Weboberfläche. Ersatz f�
 - **Live-Ansicht** aller Nachrichten. Das Kontextmenü einer Nachricht macht sie zum Auslöser, zur Bedingung oder zur Aktion,
   der Baukasten daneben setzt daraus ein Skript mit Test zusammen.
 - **Statistik** über Topics, Formate und uneinheitliche Schreibweisen, auch zum Herunterladen oder als Text für einen KI-Agenten.
-- **InfluxDB 2**: Skripte schreiben Messwerte mit `self.influx(...)`. Fällt die Datenbank aus, warten die Werte.
+- **InfluxDB 2**: Skripte schreiben Messwerte mit `self.influx(...)`. Fällt die Datenbank aus, warten die Werte auf
+  der Platte und werden nachgetragen.
 - **Überwachung** von Geräten und Diensten, Störungen erscheinen auch in Home Assistant.
 - **Versionen**: Jede Änderung ist ein Git-Commit und lässt sich wiederherstellen.
 - **Autoupdate** für RUSH und eigene Skripte aus GitHub und Gitea, nur nach bestandenen Tests und mit automatischem

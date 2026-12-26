@@ -88,6 +88,11 @@ class Zentrale:
         await self.waechter.starte()
         self._schleife = asyncio.create_task(self._pflege())
 
+    async def starte_skripte(self):
+        """HABApp neu starten, immer mit der Version, die live ist. motor.ordner kann eine ältere sein, weil neue
+        Skripte ohne Neustart dazukommen."""
+        await self.motor.starte(await self.repo.auspacken(aktiv()["aktiv"], VERSIONEN / aktiv()["aktiv"]))
+
     async def beende(self):
         if self._schleife:
             self._schleife.cancel()

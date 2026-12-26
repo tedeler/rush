@@ -222,7 +222,7 @@ async def laeufe_als_text(anfrage):
 async def motor_neustart(anfrage):
     z = anfrage.app[Z]
     z.melde("Neustart der Skripte über die Oberfläche")
-    await z.motor.starte(z.motor.ordner)
+    await z.starte_skripte()
     return web.json_response({"ok": True})
 
 
@@ -533,7 +533,7 @@ async def setze_mqtt(anfrage):
     z.einstellungen.daten["mqtt"] = neu
     z.einstellungen.sichern()
     await z.beobachter.starte()
-    await z.motor.starte(z.motor.ordner)
+    await z.starte_skripte()
     return web.json_response({"ok": True})
 
 
@@ -613,7 +613,7 @@ async def setze_influx(anfrage):
             raise Meldung(fehler, 400)
     z.einstellungen.daten["influx"] = neu
     z.einstellungen.sichern()
-    await z.motor.starte(z.motor.ordner)
+    await z.starte_skripte()
     return web.json_response({"ok": True})
 
 

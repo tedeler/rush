@@ -80,9 +80,9 @@ def test_nicht_erreichbar():
     assert "nicht erreichbar" in influx.teste({"url": "http://127.0.0.1:9", "org": "a", "bucket": "b", "token": "c"})
 
 
-def test_ausfall_verliert_nichts(datenbank, monkeypatch):
+def test_ausfall_verliert_nichts(datenbank, monkeypatch, tmp_path):
     monkeypatch.setattr(influx, "PAUSEN", [0.05])
-    s = influx.Schreiber(datenbank.ziel)
+    s = influx.Schreiber(datenbank.ziel, tmp_path)
     datenbank.status = (503, "")
     s.dazu("m a=1.0 1")
     s.dazu("m a=2.0 2")
@@ -91,6 +91,7 @@ def test_ausfall_verliert_nichts(datenbank, monkeypatch):
     datenbank.status = None
     warte_bis(lambda: len(datenbank.zeilen) == 3 and s.fehler is None)
     assert datenbank.zeilen == ["m a=1.0 1", "m a=2.0 2", "m a=3.0 3"]
+    assert s.ausgelagert == 0 and not list(tmp_path.rglob("*.lp"))
     # Werte, die InfluxDB grundsätzlich ablehnt, halten die übrigen nicht auf
     datenbank.status = (422, "field type conflict")
     bisher = len(datenbank.anfragen)
@@ -101,13 +102,49 @@ def test_ausfall_verliert_nichts(datenbank, monkeypatch):
     warte_bis(lambda: datenbank.zeilen[-1] == "m a=5.0 5")
 
 
+def test_puffer_uebersteht_neustart(datenbank, monkeypatch, tmp_path):
+    monkeypatch.setattr(influx, "PAUSEN", [60])
+    datenbank.status = (503, "")
+    alt = influx.Schreiber(datenbank.ziel, tmp_path)
+    alt.dazu("m a=1.0 1")
+    warte_bis(lambda: alt.ausgelagert == 1)
+    alt.dazu("m a=2.0 2")
+    alt.lagere_aus()                      # so endet HABApp
+    datenbank.status = None
+    neu = influx.Schreiber(datenbank.ziel, tmp_path)
+    warte_bis(lambda: neu.geschrieben == 2 and neu.ausgelagert == 0)
+    assert datenbank.zeilen == ["m a=1.0 1", "m a=2.0 2"]
+
+
+def test_voller_puffer_verliert_das_aelteste(datenbank, monkeypatch, tmp_path):
+    monkeypatch.setattr(influx, "PAUSEN", [60])
+    monkeypatch.setattr(influx, "HOECHSTENS", 25)
+    s = influx.Schreiber(datenbank.ziel, tmp_path)
+    for i in range(4):
+        s.dazu(f"m a={i}.0 {i}")
+        s.lagere_aus()
+    assert [d.read_text() for d in s._dateien()] == ["m a=2.0 2\n", "m a=3.0 3\n"] and s.ausgelagert == 2
+
+
+def test_mehrere_buckets(datenbank, monkeypatch, tmp_path):
+    for k, v in datenbank.ziel.items():
+        monkeypatch.setenv("INFLUX_" + k.upper(), v)
+    monkeypatch.setenv("INFLUX_PUFFER", str(tmp_path))
+    monkeypatch.setattr(influx, "_schreiber", {})
+    influx.schreibe("m", {}, {"a": influx.Ganzzahl(1)})
+    influx.schreibe("m", {}, {"b": 1}, "Anderer/Ort")
+    warte_bis(lambda: len(datenbank.zeilen) == 2)
+    assert {a.split("bucket=")[1].split("&")[0] for a, _ in datenbank.anfragen} == {"Roh+daten", "Anderer%2FOrt"}
+    assert any(" a=1i " in z for z in datenbank.zeilen) and any(" b=1.0 " in z for z in datenbank.zeilen)
+
+
 def test_nur_zuhoeren_schreibt_nicht(datenbank, monkeypatch):
     for k, v in datenbank.ziel.items():
         monkeypatch.setenv("INFLUX_" + k.upper(), v)
     monkeypatch.setenv("NUR_LESEN", "true")
-    monkeypatch.setattr(influx, "_schreiber", None)
+    monkeypatch.setattr(influx, "_schreiber", {})
     influx.schreibe("m", {}, {"a": 1})
-    assert influx._schreiber is None
+    assert influx._schreiber == {}
 
 
 async def test_bei_allen(broker):
