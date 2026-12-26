@@ -6,6 +6,7 @@ import re
 import secrets
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 
 from aiohttp import web
@@ -560,10 +561,17 @@ async def tabelle_aendern(anfrage):
     name = alt if eintrag is None else eintrag.get(tabellen.SCHLUESSEL[liste])
     verb = "gelöscht" if eintrag is None else "geändert" if alt else "hinzugefügt"
     antwort = await z.aendere({pfad: text}, f"{'Szene ' if liste == 'szenen' else ''}{name} {verb}")
-    if liste == "szenen" and eintrag is None and antwort["ok"] and z.beobachter.verbunden and not z.einstellungen["mqtt"]["nur_lesen"]:
-        for ende in ("", "/vorher"):       # sonst behält der Broker den Zustand einer Szene, die es nicht mehr gibt
-            await z.beobachter.sende(f"haus/szene/{alt}{ende}", "", True)
+    if liste == "szenen" and eintrag is None and antwort["ok"]:
+        await _vergiss_szenen(z, [alt])
     return web.json_response(antwort)
+
+
+async def _vergiss_szenen(z, namen):
+    """Sonst behält der Broker den Zustand einer Szene, die es nicht mehr gibt."""
+    if z.beobachter.verbunden and not z.einstellungen["mqtt"]["nur_lesen"]:
+        for name in namen:
+            for ende in ("", "/vorher"):
+                await z.beobachter.sende(f"haus/szene/{name}{ende}", "", True)
 
 
 def _pruefe_tabelle(pfad, text):
@@ -725,7 +733,7 @@ def _sha(anfrage):
 @routen.get("/api/versionen")
 async def versionen(anfrage):
     ab = max(0, int(anfrage.query.get("ab", 0)))
-    return web.json_response(await anfrage.app[Z].repo.verlauf("main", 30, ab))
+    return web.json_response(await anfrage.app[Z].repo.verlauf(anfrage.app[Z].programm, 30, ab))
 
 
 @routen.get("/api/versionen/{sha}")
@@ -737,6 +745,55 @@ async def version(anfrage):
 @routen.post("/api/versionen/{sha}/herstellen")
 async def herstellen(anfrage):
     return web.json_response(await anfrage.app[Z].stelle_her(_sha(anfrage)))
+
+
+# ---- Verlauf von Skripten und Tabellen ----
+
+def _bereiche(pfade):
+    """Wie die Oberfläche nennt, was sich geändert hat: ['Skripte', 'Szenen']"""
+    return list(dict.fromkeys(tabellen.TITEL.get(Path(p).name, Path(p).name) if p.startswith("skripte/tabellen/") else "Skripte"
+                              for p in pfade))
+
+
+@routen.get("/api/aenderungen")
+async def aenderungen(anfrage):
+    ab = max(0, int(anfrage.query.get("ab", 0)))
+    return web.json_response([{**e, "bereiche": _bereiche(e["dateien"])} for e in await anfrage.app[Z].repo.aenderungen(30, ab)])
+
+
+@routen.get("/api/aenderungen/{sha}")
+async def aenderung(anfrage):
+    text = await anfrage.app[Z].repo.unterschied(_sha(anfrage), "skripte")
+    return web.json_response({"unterschied": text[:400_000], "gekuerzt": len(text) > 400_000})
+
+
+@routen.post("/api/aenderungen/{sha}/herstellen")
+async def aenderung_herstellen(anfrage):
+    """Bringt nur die Dateien auf den damaligen Stand, die diese Änderung betraf, ein Skript immer mit seinem Test und Ordner."""
+    z, sha = anfrage.app[Z], _sha(anfrage)
+    pfade = await z.repo.geaenderte_skripte(sha) if await z.repo.ist_vorfahre(sha, await z.repo.eigenes()) else []
+    if not pfade:
+        raise Meldung("Diese Änderung gibt es nicht.", 404)
+    damals, jetzt = await z.repo.dateien(sha, "skripte"), await z.repo.dateien("main", "skripte")
+    betroffen = {p for p in pfade if p.startswith("skripte/tabellen/")}
+    for name in {Path(p).name.removeprefix("test_" if p.startswith("skripte/tests/") else "") for p in {*pfade} - betroffen}:
+        betroffen |= {p for p in (*damals, *jetzt)
+                      if p == f"skripte/tests/test_{name}" or p.startswith(ordner.WURZEL) and Path(p).name == name}
+    neu = {p: await z.repo.datei(sha, p) if p in damals else None for p in betroffen}
+    for pfad in {tabellen.TOPICS, tabellen.DIENSTE} & neu.keys():
+        if neu[pfad] is not None:
+            _pruefe_tabelle(pfad, neu[pfad])
+    weg = []
+    if geraete := {p: neu[p] or tabellen.LEER[p] for p in tabellen.LEER if p in neu}:
+        szenen = (await _punkte_und_szenen(z, geraete))[1]
+        weg = [s["name"] for s in tabellen.lies(await z.repo.datei("main", tabellen.SZENEN)).get("szenen") or [] if s["name"] not in szenen]
+    zeit = datetime.fromisoformat(await z.repo.git("log", "-1", "--format=%aI", sha)).astimezone()
+    skripte = sorted({Path(p).name for p in neu if p.startswith(ordner.WURZEL)})
+    namen = ", ".join([*skripte, *(b for b in _bereiche(pfade) if b != "Skripte" or not skripte)])
+    antwort = await z.aendere(neu, f"{namen} zurück auf den Stand vom {zeit:%d.%m.%Y, %H:%M}", {p: jetzt.get(p) for p in neu})
+    if antwort["ok"]:
+        await _vergiss_szenen(z, weg)
+    return web.json_response(antwort)
 
 
 # ---- Abgleich ----

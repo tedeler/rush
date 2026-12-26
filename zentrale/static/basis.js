@@ -145,7 +145,7 @@ export function skriptPfad(status, datei, ordner = "") {
 /** Antwort nach dem Speichern: true, wenn die Änderung live ist */
 export function fertig(antwort, was = "Gespeichert") {
   if (antwort.unveraendert) { hinweis("Keine Änderung"); return true }
-  if (antwort.ok) { hinweis(`${was}. Version ${antwort.version} ist live.`); return true }
+  if (antwort.ok) { hinweis(was.replace(/\.$/, "") + "."); return true }
   dialog("Nicht übernommen", [h("p", {}, "Die Tests sind rot. Der bisherige Stand läuft unverändert weiter."), pruefung(antwort.pruefung)], {ja: "Verstanden", nur: true, tun: () => true})
   return false
 }

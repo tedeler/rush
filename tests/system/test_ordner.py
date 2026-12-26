@@ -69,7 +69,7 @@ def test_ordner_im_ganzen_system(tmp_path):
         assert (skript("licht.py")["ordner"], skript("aus.py")["zustand"]) == ("Flur/Küche", "aus")
 
         # Ein Skript aus einem Ordner auf dem Server lädt, und die Lampe lief die ganze Zeit durch
-        warte_bis(lambda: z.server_stand() == z.status()["sha"])
+        warte_bis(z.ist_uebertragen)
         z.schiebe({R + "Bad/lüfter.py".replace("ü", "ue"): SKRIPT.format(titel="Lüfter")})
         z.api("abgleich", {})
         laeuft("luefter.py")
@@ -81,7 +81,7 @@ def test_ordner_im_ganzen_system(tmp_path):
         doppelt = z.speichere("licht.py", SKRIPT.format(titel="Zwei"))
         assert doppelt["code"] == 400 and "Flur/Küche/licht.py" in doppelt["fehler"]
         gut = z.status()["sha"]
-        warte_bis(lambda: z.server_stand() == gut)
+        warte_bis(z.ist_uebertragen)
         z.schiebe({R + "licht.py": SKRIPT.format(titel="Zwei")})
         z.api("abgleich", {})
         assert z.status()["sha"] == gut and z.status()["server"]["gitea"]["zustand"] == "abgelehnt"

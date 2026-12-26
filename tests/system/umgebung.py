@@ -42,23 +42,43 @@ class Umgebung:
         (self.image / "skripte/tabellen/topics.yml").write_text("# Kopf\nwerte: []\nbefehle: []\n")
         (self.image / "skripte/tabellen/dienste.yml").write_text("dienste: []\n")
         self.git("init", "-q", "--bare", "-b", "main", self.server, cwd=tmp)
+        self.quelle = tmp / "rush"
         if quelle:
             self.git("init", "-q", "--bare", "-b", "main", tmp / "quelle.git", cwd=tmp)
+            kopiere(self.image, self.quelle)
+            self.git("init", "-q", "-b", "main", cwd=self.quelle)
+            self.git("remote", "add", "origin", tmp / "quelle.git", cwd=self.quelle)
+            self.veroeffentliche({}, "Erste", abgleich=False)
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]
         (self.daten / "einstellungen.json").write_text(json.dumps({
             "passwort": passwort_hash("geheim123"), "update": {"an": True, "minuten": 1440},
             "git": {"gitea": {"url": str(self.server), "token": ""}}}))
+        self.umgebung = {"PATH": os.environ["PATH"], "HOME": str(tmp), "ZENTRALE_DATEN": str(self.daten),
+                         "ZENTRALE_PORT": str(self.port), "ZENTRALE_PROBEZEIT": "30", "ZENTRALE_IM_TEST": "1", "PUID": str(os.getuid()),
+                         "RUSH_QUELLE": str(tmp / "quelle.git") if quelle else "", **mehr}
         self.offen = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
         self.protokoll = open(tmp / "protokoll.txt", "w")
+        self.starte()
+
+    def starte(self):
         self.prozess = subprocess.Popen(
             [sys.executable, "start.py"], cwd=self.image, stdout=self.protokoll, stderr=subprocess.STDOUT,
-            env={"PATH": os.environ["PATH"], "HOME": str(tmp), "ZENTRALE_DATEN": str(self.daten),
-                 "ZENTRALE_PORT": str(self.port), "ZENTRALE_PROBEZEIT": "30", "ZENTRALE_IM_TEST": "1", "PUID": str(os.getuid()),
-                 "RUSH_QUELLE": str(tmp / "quelle.git") if quelle else "", **mehr})
+            env=self.umgebung)
         warte_bis(lambda: self.api("anmelden", {"passwort": "geheim123"}).get("ok"))
         warte_bis(lambda: self.status()["motor"]["zustand"] == "läuft")
+
+    def veroeffentliche(self, dateien, nachricht="Verbessert", abgleich=True):
+        """Eine neue Version von RUSH, wie sie auf GitHub erscheint"""
+        for name, inhalt in dateien.items():
+            (self.quelle / name).write_text(inhalt)
+        self.git("add", "-A", cwd=self.quelle)
+        self.git("commit", "-q", "-m", nachricht, cwd=self.quelle)
+        self.git("push", "-q", "origin", "HEAD:main", cwd=self.quelle)
+        if abgleich:
+            self.api("abgleich", {})
+        return self.git("rev-parse", "HEAD", cwd=self.quelle)
 
     def git(self, *argumente, cwd=None):
         return subprocess.run(["git", *map(str, argumente)], cwd=cwd or self.kopie, check=True, text=True,
@@ -85,12 +105,15 @@ class Umgebung:
             {"pfad": f"skripte/regeln/{name}", "inhalt": inhalt, "blob": blob}]})
 
     def schiebe(self, dateien, nachricht="Von Claude"):
-        """Änderung von außen, wie sie Claude über Gitea oder GitHub liefert."""
+        """Änderung von außen, wie sie Claude über Gitea oder GitHub liefert. Inhalt None löscht die Datei."""
         if not self.kopie.exists():
             warte_bis(lambda: self.git("for-each-ref", cwd=self.server))
             self.git("clone", "-q", self.server, self.kopie, cwd=self.server)
         self.git("pull", "-q", "--ff-only")
         for name, inhalt in dateien.items():
+            if inhalt is None:
+                (self.kopie / name).unlink()
+                continue
             (self.kopie / name).parent.mkdir(parents=True, exist_ok=True)
             (self.kopie / name).write_text(inhalt)
         self.git("add", "-A")
@@ -100,6 +123,16 @@ class Umgebung:
 
     def server_stand(self):
         return self.git("rev-parse", "main", cwd=self.server)
+
+    def eigenes(self):
+        return self.git("rev-parse", "eigenes", cwd=self.daten / "repo")
+
+    def ist_uebertragen(self):
+        return self.server_stand() == self.eigenes()
+
+    def halte_an(self):
+        self.prozess.send_signal(signal.SIGTERM)
+        self.prozess.wait(20)
 
     def ende(self):
         self.prozess.send_signal(signal.SIGTERM)

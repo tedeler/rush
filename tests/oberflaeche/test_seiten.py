@@ -10,7 +10,7 @@ import pytest
 from ruamel.yaml import YAML
 
 from ausfall import wege
-from umgebung import SKRIPT, Umgebung
+from umgebung import SKRIPT, Umgebung, warte_bis
 
 playwright = pytest.importorskip("playwright.async_api")
 pytestmark = pytest.mark.skipif(bool(os.environ.get("ZENTRALE_IM_TEST")), reason="läuft schon im Systemtest")
@@ -55,7 +55,7 @@ class KiErsatz(BaseHTTPRequestHandler):
 def rush(tmp_path_factory):
     ki = ThreadingHTTPServer(("127.0.0.1", 0), KiErsatz)
     threading.Thread(target=ki.serve_forever, daemon=True).start()
-    umgebung = Umgebung(tmp_path_factory.mktemp("rush"), RUSH_KI_URL=f"http://127.0.0.1:{ki.server_port}")
+    umgebung = Umgebung(tmp_path_factory.mktemp("rush"), quelle=True, RUSH_KI_URL=f"http://127.0.0.1:{ki.server_port}")
     yield umgebung
     umgebung.ende()
     ki.shutdown()
@@ -390,6 +390,29 @@ async def test_regel_zeigt_erst_ihre_treffer(seite, rush):
     await expect(seite.get_by_role("button", name="laeden q/([^/]+)")).to_be_visible(timeout=60000)
     d = rush.api("szenen")
     assert d["muster"][0]["setzen"] == r"q/\1/set" and d["muster"][0]["faktor"] == 100 and "bad" in [p["name"] for p in d["datenpunkte"]]
+
+
+async def test_versionen_trennen_programm_und_eigenes(seite, rush):
+    dienst = {"name": "Probedienst", "tcp": "127.0.0.1:1"}
+    warte_bis(lambda: rush.status()["version"] == "0.01")
+    assert rush.api("tabellen/dienste", {"eintrag": dienst})["ok"]
+    assert rush.api("tabellen/dienste", {"eintrag": None, "alt": "Probedienst"})["ok"]
+    await seite.get_by_role("navigation", name="Bereiche").get_by_role("link", name="Versionen").click()
+    await expect(seite.locator(".version")).to_have_count(1)
+    await expect(seite.locator(".version")).to_contain_text("0.01")
+    await expect(seite.locator(".version")).to_contain_text("Live")
+
+    await seite.get_by_role("tab", name="Skripte und Szenen").click()
+    await expect(seite.locator(".version").first).to_contain_text("Probedienst gelöscht")
+    await expect(seite.locator(".version").first).to_contain_text("Aktuell")
+    dazu = seite.locator(".version", has_text="Probedienst hinzugefügt")
+    await dazu.get_by_role("button", name="Änderungen").click()
+    await expect(dazu.locator(".plus").first).to_be_visible()
+    await dazu.get_by_role("button", name="Wiederherstellen").click()
+    await expect(seite.get_by_role("dialog")).to_contain_text("dienste.yml")
+    await seite.get_by_role("button", name="Testen und wiederherstellen").click()
+    await expect(seite.locator(".version").first).to_contain_text("Überwachung zurück auf den Stand", timeout=60000)
+    assert rush.api("tabellen")["dienste"] == [dienst] and rush.status()["version"] == "0.01"
 
 
 async def test_geraet_und_regel_aus_der_live_ansicht(seite, rush):
