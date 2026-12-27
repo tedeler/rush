@@ -14,6 +14,7 @@ from HABApp.mqtt.mqtt_payload import get_msg_payload
 
 from haus import tabellen
 from haus.wandeln import Wert
+from zentrale import zertifikate
 from zentrale.ablage import Einstellbar, Uhr
 from zentrale.grenzwerte import Grenzwert
 from zentrale.hosts import Hosts
@@ -58,10 +59,11 @@ def _lies(roh: Any) -> Wert:
 class Ueberwachung:
     def __init__(self, protokoll: Protokoll, einstellungen: Einstellbar, beobachter: Beobachter, stoerungen: Stoerungen, ordner: Path,
                  pruefer: Callable[[dict[str, Any]], Awaitable[str | None]] = pruefe, uhr: Uhr = time.time,
+                 lies_zertifikat: Callable[[str], Awaitable[zertifikate.Gueltig | None]] = zertifikate.lies,
                  hosts: Hosts | None = None) -> None:
         """ordner: die Tabellen, die gerade live sind"""
         self.protokoll, self.einstellungen, self.beobachter, self.stoerungen = protokoll, einstellungen, beobachter, stoerungen
-        self.ordner, self.uhr, self._pruefer, self.hosts = ordner, uhr, pruefer, hosts
+        self.ordner, self.uhr, self._pruefer, self._lies_zertifikat, self.hosts = ordner, uhr, pruefer, lies_zertifikat, hosts
         self.geraete: dict[str, dict[str, Any]] = {}        # {Name: Eintrag, Zustand seit zeit, Beginn der laufenden Frist}
         self.dienste: dict[str, dict[str, Any]] = {}        # {Name: Eintrag, Zustand seit zeit, letzte Prüfung}
         self.grenzwerte: dict[str, Grenzwert] = {}
@@ -108,13 +110,15 @@ class Ueberwachung:
                 aufgabe = asyncio.create_task(self._pruefe(name, d))
                 self._pruefungen.add(aufgabe)
                 aufgabe.add_done_callback(self._pruefungen.discard)
+            self._bewerte_zertifikat(name, d, jetzt)
         if self.hosts:
             self.hosts.runde(self.beobachter.verbunden_seit if self.beobachter.verbunden else None)
         await self.sensoren.zeige({
             **(self.hosts.sensoren() if self.hosts else {}),
             **{f"geraet/{n}": (n.replace("/", " "), g["zustand"]) for n, g in self.geraete.items()},
             **{f"dienst/{n}": (n, d["zustand"]) for n, d in self.dienste.items()},
-            **{f"grenzwert/{n}": (n, w.zustand) for n, w in self.grenzwerte.items()}})
+            **{f"grenzwert/{n}": (n, w.zustand) for n, w in self.grenzwerte.items()},
+            **{f"zertifikat/{n}": (f"Zertifikat {n}", d["zertifikat"]["zustand"]) for n, d in self.dienste.items() if d["zertifikat"]}})
 
     # ---- Tabellen ----
 
@@ -160,7 +164,10 @@ class Ueberwachung:
         for e in liste:
             d = alt.get(e["name"])
             if not d or any(d["eintrag"].get(k) != e.get(k) for k in ("http", "tcp")):
-                d = {"zustand": "unbekannt", "zeit": None, "fehler": 0, "grund": None, "geprueft": None, "laeuft": False}
+                d = {"zustand": "unbekannt", "zeit": None, "fehler": 0, "grund": None, "geprueft": None, "laeuft": False,
+                     "zertifikat": None, "zertifikat_naechste": 0}
+            if e.get("zertifikat") is False:
+                d.update(zertifikat=None, zertifikat_naechste=0)
             d.update(eintrag=e, naechste=min(d.get("naechste", jetzt + ERSTE_PRUEFUNG), jetzt + e.get("alle", 60)))
             self.dienste[e["name"]] = d
 
@@ -213,6 +220,8 @@ class Ueberwachung:
     async def _pruefe(self, name: str, d: dict[str, Any]) -> None:
         try:
             grund = await self._pruefer(d["eintrag"])
+            if grund is None:
+                await self._hole_zertifikat(d)
         finally:
             d["laeuft"] = False
         if self.dienste.get(name) is not d:      # inzwischen gelöscht oder geändert
@@ -220,6 +229,28 @@ class Ueberwachung:
         d.update(geprueft=self.uhr(), grund=grund, fehler=0 if grund is None else d["fehler"] + 1)
         if grund is None or d["fehler"] >= d["eintrag"].get("fehlversuche", 3):
             self._setze(f"dienst/{name}", d, grund is not None, grund or "")
+
+    async def _hole_zertifikat(self, d: dict[str, Any]) -> None:
+        e = d["eintrag"]
+        if not e.get("http", "").startswith("https://") or e.get("zertifikat") is False or self.uhr() < d["zertifikat_naechste"]:
+            return
+        try:
+            gueltig = await self._lies_zertifikat(e["http"])
+        except OSError:                          # der Dienst antwortet, also ist das vorübergehend. Der letzte Stand gilt weiter
+            d["zertifikat_naechste"] = self.uhr() + zertifikate.ABSTAND_FEHLER
+            return
+        d["zertifikat_naechste"] = self.uhr() + zertifikate.ABSTAND
+        neu = {"zustand": "unbekannt", "zeit": None, "grund": ""}
+        d["zertifikat"] = {**(d["zertifikat"] or neu), "gueltig": gueltig} if gueltig else None
+
+    def _bewerte_zertifikat(self, name: str, d: dict[str, Any], jetzt: float) -> None:
+        if not (z := d["zertifikat"]):
+            return
+        stufe, z["grund"] = zertifikate.bewerte(z["gueltig"], jetzt)
+        if stufe != z["zustand"]:
+            z.update(zustand=stufe, zeit=jetzt)
+        self.stoerungen.setze(f"zertifikat/{name}", f"Zertifikat von {name}", stufe, z["grund"],
+                              d["eintrag"].get("sofort", True), "kritisch")
 
     def _setze(self, pfad: str, s: dict[str, Any], gestoert: bool, grund: str = "") -> None:
         neu = "gestört" if gestoert else "ok"
