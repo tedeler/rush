@@ -3,6 +3,8 @@ import asyncio
 import datetime
 import zoneinfo
 from collections.abc import AsyncIterator, Callable
+from email import message_from_string
+from email.policy import default
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -20,14 +22,17 @@ from zentrale.motor import Protokoll
 class Attrappe:
     def __init__(self, name: str) -> None:
         self.name, self.nachrichten = name, []
+        self.html: list[str | None] = []
         self.fehler: str | None = None
         self.hinweis: str | None = None
 
-    async def sende(self, e: dict[str, Any], betreff: str, text: str, schritt: Callable[..., Any]) -> str | None:
+    async def sende(self, e: dict[str, Any], betreff: str, text: str, schritt: Callable[..., Any],
+                    html: str | None = None) -> str | None:
         schritt("los")
         if self.fehler:
             raise KanalFehler(self.fehler)
         self.nachrichten.append((betreff, text))
+        self.html.append(html)
         return self.hinweis
 
 
@@ -221,6 +226,36 @@ async def test_bericht_wird_nachgeholt(b: SimpleNamespace) -> None:
     assert len(b.mails) == 1 and "wichtig" in b.mails[0][1]
 
 
+async def test_bericht_ist_gestaltet(b: SimpleNamespace) -> None:
+    await b.x.runde()                      # ab hier zählt der Bericht
+    b.log("WARNING", "Zähler: <b>gestört</b> & stumm", "waechter")
+    b.stand["wache"] = [{"art": "dienst", "name": "wiki", "ziel": "http://wiki/", "alarme": [
+        {"beginn": b.jetzt, "ende": None, "grund": "HTTP 502"}], "beginne": [b.jetzt]}]
+    b.jetzt += 5
+    assert await b.x.bericht_jetzt()
+    html = b.kanaele["email"].html[0]
+    assert "1&nbsp;Problem, 1&nbsp;Warnung</h1>" in html and "0 von 1 ohne Störung" in html and "1-mal gestört" in html
+    assert 'href="https://rush.example.org/#ueberwachung"' in html and "wiki ist nicht erreichbar" in html
+    assert "&lt;b&gt;gestört&lt;/b&gt; &amp; stumm" in html and "<b>gestört" not in html      # Text aus dem Protokoll bleibt Text
+    b.stand["wache"], b.e["benachrichtigung"]["adresse"] = [], ""
+    b.jetzt += 5
+    assert await b.x.bericht_jetzt()
+    html = b.kanaele["email"].html[1]
+    assert "Alles in Ordnung</h1>" in html and "Warnungen" not in html and "href" not in html
+
+
+async def test_voller_bericht_wird_von_gmail_nicht_gekuerzt(b: SimpleNamespace) -> None:
+    offen = [{"beginn": b.jetzt, "ende": None, "grund": "x" * 300}]
+    b.stand["wache"] = [{"art": "dienst", "name": f"dienst{n}", "ziel": "", "alarme": offen, "beginne": [b.jetzt]} for n in range(60)]
+    for n in range(100):
+        b.log("WARNING", "x" * n + "ä" * 300)
+        b.log("ERROR", "x" * n + "ö" * 300)
+    b.jetzt += 5
+    assert await b.x.bericht_jetzt()
+    html = b.kanaele["email"].html[-1]
+    assert "und 75 weitere, siehe Protokoll" in html and len(html.encode()) < 102_000
+
+
 # ---- Was als Problem gilt ----
 
 def zustand(**mehr: Any) -> dict[str, Any]:
@@ -365,6 +400,14 @@ async def test_email_senden(postamt: SimpleNamespace) -> None:
     assert "Empfänger a@example.org abgewiesen: 550 unbekannt" in [s["text"] for s in r["ablauf"]]
     assert "Verschlüsselung oder Anmeldung" in (await sende(sicherheit="starttls"))["grund"]      # nie unverschlüsselt weiter
     assert "kein Postausgangsserver" in (await sende(port=1))["grund"]
+
+
+async def test_email_gestaltet_und_als_text(postamt: SimpleNamespace) -> None:
+    assert (await stelle_zu(Email, postamt.ziel, "RUSH: x", "Größe als Text", "<p>Größe gestaltet</p>"))["ging"]
+    brief = message_from_string(postamt.briefe[0], policy=default)
+    assert brief.get_content_type() == "multipart/alternative" and brief["Auto-Submitted"] == "auto-generated"
+    assert [(t.get_content_type(), t.get_content().strip()) for t in brief.iter_parts()] == [
+        ("text/plain", "Größe als Text"), ("text/html", "<p>Größe gestaltet</p>")]      # das Beste steht zuletzt
 
 
 async def test_passwort_steht_nie_im_ablauf(postamt: SimpleNamespace) -> None:
