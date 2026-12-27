@@ -354,6 +354,24 @@ async def test_wartung_und_stummschalten(seite: "Page", rush: Umgebung) -> None:
     assert rush.api("tabellen")["wartung"] == []
 
 
+async def test_abhaengigkeit_eintragen(seite: "Page", rush: Umgebung) -> None:
+    for name in ("router", "nas"):
+        assert rush.api("tabellen/dienste", {"eintrag": {"name": name, "tcp": "127.0.0.1:1"}})["ok"]
+    await seite.get_by_role("navigation", name="Bereiche").get_by_role("link", name="Überwachung").click()
+    await seite.get_by_role("button", name="nas", exact=True).click()
+    d = seite.get_by_role("dialog")
+    await d.get_by_text("Hängt ab von").click()
+    await expect(d.get_by_label("nas")).to_have_count(0)
+    await d.get_by_label("router").check()
+    await d.get_by_role("button", name="Testen und live schalten").click()
+    await expect(d).to_have_count(0, timeout=60000)
+    assert rush.api("tabellen")["dienste"][1]["haengt_ab"] == ["dienst/router"]
+    assert rush.api("tabellen/dienste", {"eintrag": {"name": "fritz", "tcp": "127.0.0.1:1"}, "alt": "router"})["ok"]
+    assert rush.api("tabellen")["dienste"][1]["haengt_ab"] == ["dienst/fritz"]
+    for name in ("fritz", "nas"):
+        assert rush.api("tabellen/dienste", {"eintrag": None, "alt": name})["ok"]
+
+
 async def test_ungespeichertes_geht_nicht_unbemerkt_verloren(seite: "Page") -> None:
     gefragt = asyncio.Event()
 

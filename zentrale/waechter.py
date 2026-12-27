@@ -69,6 +69,7 @@ class Waechter:
     async def runde(self) -> None:
         self.gruppen = tabellen.lies(await self.lies_tabelle()).get("gruppen") or []
         b, jetzt = self.beobachter, self.uhr()
+        self.stoerungen.verbinde("gruppe", {g["name"]: g for g in self.gruppen})
         b.beobachte({g["topic"] for g in self.gruppen})
         if not self.einstellungen["mqtt"]["host"]:
             self.stand, self.getrennt_seit = {}, None
@@ -94,14 +95,15 @@ class Waechter:
             if zustand != alt["zustand"]:
                 alt = {"zustand": zustand, "zeit": jetzt}
             neu[g["name"]] = alt
-            sofort, ruht = g.get("sofort", True), self.stoerungen.grund(f"gruppe/{g['name']}")
+            sofort = g.get("sofort", True)
             if zustand != "unbekannt":
                 # Hilft vielleicht ein Neustart, kommt die Nachricht erst, wenn auch der nichts gebracht hat
                 self.stoerungen.setze(f"gruppe/{g['name']}", g["name"], zustand, f"{g['stumm_nach']} s keine Nachricht",
-                                      sofort and not (g.get("neustart") and self._darf_neustarten()), "meldet sich nicht")
+                                      sofort and not (g.get("neustart") and self._darf_neustarten()), "meldet sich nicht", letzte)
             if zustand == "ok":
                 self._vergeblich.discard(g["name"])
-            elif g.get("neustart") and zustand == "gestört" and not ruht and g["name"] not in self._vergeblich and (
+            elif g.get("neustart") and zustand == "gestört" and g["name"] not in self._vergeblich and not self.stoerungen.grund(
+                    f"gruppe/{g['name']}") and (
                     self.neustart["letzter"] or jetzt) < self.beobachter.verbunden_seit <= jetzt - min(g["stumm_nach"], NACH_NEUSTART):
                 self._vergeblich.add(g["name"])
                 self.protokoll.dazu("ERROR" if sofort else "WARNING", "waechter", f"{g['name']}: auch nach dem Neustart "

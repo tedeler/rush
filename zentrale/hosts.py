@@ -121,7 +121,7 @@ class Hosts:
         for name, h in self.hosts.items():
             if h.zeit is not None and jetzt - h.zeit <= STUMM:
                 h.zustand = "ok"
-                self._setze(name, h, "", "ok")
+                self.stoerungen.setze(f"host/{name}", titel(name, ""), "ok", wort=wort(""), zeit=h.zeit)
             elif verbunden_seit is not None and jetzt - max(h.zeit or h.beginn, verbunden_seit) > STUMM:
                 h.zustand = "gestört"
                 self._setze(name, h, "", "gestört", f"seit {STUMM // 60} Minuten keine Werte vom Helfer")

@@ -18,7 +18,8 @@ def x(tmp_path: Path) -> SimpleNamespace:
     s = SimpleNamespace(jetzt=START, offen={}, meldungen=[], container={}, cpu=5.0, ram=40.0, platte=50.0, docker=True)
 
     class Stoerungen:
-        def setze(self, pfad: str, name: str, stufe: str, grund: str = "", sofort: bool = True, wort: str = "") -> None:
+        def setze(self, pfad: str, name: str, stufe: str, grund: str = "", sofort: bool = True, wort: str = "",
+                  zeit: float | None = None) -> None:
             if s.offen.get(pfad, "ok") != stufe:
                 s.meldungen.append((name, stufe, grund))
             s.offen[pfad] = stufe

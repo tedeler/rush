@@ -65,16 +65,19 @@ def ersetze_verweise(text: str | None, alt: str, neu: str | None) -> str | None:
     y = _yaml()
     daten = y.load(text or "") or {}
     treffer = False
-    for w in list(daten.get("wartung") or []):
-        if alt not in w.get("fuer", ()):
-            continue
-        treffer, stelle = True, w["fuer"].index(alt)
-        if neu:
-            w["fuer"][stelle] = neu
-        else:
-            del w["fuer"][stelle]
-            if not w["fuer"]:                    # ohne Liste gälte die Wartung plötzlich für alles
-                daten["wartung"].remove(w)
+    for liste, e in [(eintraege, e) for eintraege in daten.values() for e in eintraege or ()]:
+        for feld in ("fuer", "haengt_ab"):
+            if alt not in e.get(feld, ()):
+                continue
+            treffer, stelle = True, e[feld].index(alt)
+            if neu:
+                e[feld][stelle] = neu
+            elif len(e[feld]) > 1:
+                del e[feld][stelle]
+            elif feld == "haengt_ab":
+                del e[feld]
+            else:                                # ohne Liste gälte die Wartung plötzlich für alles
+                liste.remove(e)
     return _text(y, daten) if treffer else None
 
 

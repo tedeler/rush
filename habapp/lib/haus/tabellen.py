@@ -2,7 +2,7 @@
 import inspect
 import os
 import re
-from collections.abc import Collection
+from collections.abc import Callable, Collection, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -88,8 +88,10 @@ def topics(datei: Path = ORDNER / "topics.yml") -> tuple[list[Eintrag], list[Ein
     werte, befehle, ziele = _liste(daten, "werte"), _liste(daten, "befehle"), set()
     for e in werte:
         wo = f"werte → {e.get('nach') if isinstance(e, dict) else e}"
-        _pruefe_felder(e, {"von", "nach", "typ", "beispiele"}, {"feld", "optionen", "stumm_nach", "sofort"}, wo)
+        _pruefe_felder(e, {"von", "nach", "typ", "beispiele"}, {"feld", "optionen", "stumm_nach", "sofort", "haengt_ab"}, wo)
         _pruefe_sofort(e, wo)
+        if "haengt_ab" in e:
+            _pruefe_pfade(e["haengt_ab"], wo, "haengt_ab")
         _pruefe_topic(e["von"], wo)
         _pruefe_topic(e["nach"], wo)
         if not e["nach"].startswith(PREFIX) or e["von"].startswith(PREFIX):
@@ -136,7 +138,7 @@ def _pruefe_gruppen(liste: list[Any]) -> None:
     namen: set[str] = set()
     for g in liste:
         wo = f"gruppen → {g.get('name') if isinstance(g, dict) else g}"
-        _pruefe_felder(g, {"name", "topic", "stumm_nach"}, {"neustart", "sofort"}, wo)
+        _pruefe_felder(g, {"name", "topic", "stumm_nach"}, {"neustart", "sofort", "haengt_ab"}, wo)
         _pruefe_sofort(g, wo)
         _pruefe_name(g["name"], namen, wo)
         _pruefe_topicfilter(g["topic"], wo)
@@ -170,7 +172,7 @@ def _pruefe_grenzwerte(liste: list[Any]) -> None:
     grenzen = ("kritisch_unter", "warnung_unter", "warnung_ueber", "kritisch_ueber")
     for g in liste:
         wo = f"grenzwerte → {g.get('name') if isinstance(g, dict) else g}"
-        _pruefe_felder(g, {"name", "topic"}, {"feld", "einheit", "abstand", "dauer", "sofort", *grenzen}, wo)
+        _pruefe_felder(g, {"name", "topic"}, {"feld", "einheit", "abstand", "dauer", "sofort", "haengt_ab", *grenzen}, wo)
         _pruefe_sofort(g, wo)
         _pruefe_name(g["name"], namen, wo)
         _pruefe_topicfilter(g["topic"], wo)
@@ -199,11 +201,42 @@ def _pruefe_pfade(liste: Any, wo: str, feld: str) -> None:
         raise TabellenFehler(f"{wo}: {feld} ist eine Liste wie [dienst/gitea, geraet/bad/temperatur]. Möglich sind {', '.join(ARTEN)}")
 
 
+def _pruefe_verweise(pfade: Any, bekannt: Collection[str], wo: str, feld: str) -> None:
+    _pruefe_pfade(pfade, wo, feld)
+    # Geräte stehen in topics.yml und lassen sich hier nicht nachsehen
+    if fehlt := [p for p in pfade if p.startswith(("dienst/", "gruppe/", "grenzwert/")) and p not in bekannt]:
+        raise TabellenFehler(f"{wo}: {fehlt[0]} gibt es nicht")
+
+
+def _ueberwachtes(daten: Eintrag) -> dict[str, Eintrag]:
+    return {f"{art}/{e.get('name')}": e for art, name in (("dienst", "dienste"), ("gruppe", "gruppen"), ("grenzwert", "grenzwerte"))
+            for e in _liste(daten, name) if isinstance(e, dict)}
+
+
+def _pruefe_abhaengigkeiten(daten: Eintrag) -> None:
+    alle = _ueberwachtes(daten)
+    for pfad, e in alle.items():
+        if "haengt_ab" in e:
+            _pruefe_verweise(e["haengt_ab"], alle, pfad, "haengt_ab")
+    for pfad in alle:
+        if pfad in vorfahren(pfad, lambda p: alle.get(p, {}).get("haengt_ab", ())):
+            raise TabellenFehler(f"{pfad}: hängt über andere Einträge von sich selbst ab")
+
+
+def vorfahren(pfad: str, eltern: Callable[[str], Iterable[str]]) -> list[str]:
+    """Alles, wovon ein Eintrag direkt oder über andere abhängt. Bei einem Kreis kommt er selbst darin vor."""
+    gefunden: list[str] = []
+    offen = list(eltern(pfad))
+    while offen:
+        if (p := offen.pop(0)) not in gefunden:
+            gefunden.append(p)
+            offen += eltern(p)
+    return gefunden
+
+
 def _pruefe_wartung(daten: Eintrag) -> None:
     """Wann das gilt, rechnet zentrale/ruhe.py aus."""
-    liste = _liste(daten, "wartung")
-    bekannt = {f"{art}/{e.get('name')}" for art, name in (("dienst", "dienste"), ("gruppe", "gruppen"), ("grenzwert", "grenzwerte"))
-               for e in _liste(daten, name) if isinstance(e, dict)}
+    liste, bekannt = _liste(daten, "wartung"), _ueberwachtes(daten)
     namen: set[str] = set()
     for w in liste:
         wo = f"wartung → {w.get('name') if isinstance(w, dict) else w}"
@@ -217,10 +250,7 @@ def _pruefe_wartung(daten: Eintrag) -> None:
         if "tage" in w and (not isinstance(w["tage"], list) or not w["tage"] or any(t not in WOCHENTAGE for t in w["tage"])):
             raise TabellenFehler(f"{wo}: tage ist eine Liste aus {', '.join(WOCHENTAGE)}")
         if "fuer" in w:
-            _pruefe_pfade(w["fuer"], wo, "fuer")
-            # Geräte stehen in topics.yml und lassen sich hier nicht nachsehen
-            if fehlt := [p for p in w["fuer"] if p.startswith(("dienst/", "gruppe/", "grenzwert/")) and p not in bekannt]:
-                raise TabellenFehler(f"{wo}: {fehlt[0]} gibt es nicht")
+            _pruefe_verweise(w["fuer"], bekannt, wo, "fuer")
 
 
 def wartung(datei: Path = ORDNER / "dienste.yml") -> list[Eintrag]:
@@ -246,7 +276,7 @@ def dienste(datei: Path = ORDNER / "dienste.yml") -> list[Eintrag]:
     namen: set[str] = set()
     for d in liste:
         wo = f"dienste → {d.get('name') if isinstance(d, dict) else d}"
-        _pruefe_felder(d, {"name"}, {"http", "tcp", "alle", "fehlversuche", "sofort", "zertifikat"}, wo)
+        _pruefe_felder(d, {"name"}, {"http", "tcp", "alle", "fehlversuche", "sofort", "zertifikat", "haengt_ab"}, wo)
         _pruefe_sofort(d, wo)
         _pruefe_name(d["name"], namen, wo)
         if ("http" in d) == ("tcp" in d):
@@ -259,6 +289,7 @@ def dienste(datei: Path = ORDNER / "dienste.yml") -> list[Eintrag]:
             raise TabellenFehler(f"{wo}: zertifikat ist true oder false")
         _pruefe_dauer(d.get("alle", 60), wo)
         _pruefe_dauer(d.get("fehlversuche", 3), wo)
+    _pruefe_abhaengigkeiten(daten)
     return liste
 
 

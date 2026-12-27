@@ -154,6 +154,7 @@ class Ueberwachung:
             self.geraete[name] = g
             g["eintrag"] = e
             self._nach_topic.setdefault(e["von"], []).append(name)
+        self.stoerungen.verbinde("geraet", {n: g["eintrag"] for n, g in self.geraete.items()})
         self.stoerungen.behalte("geraet", {n for n, g in self.geraete.items() if g is alt.get(n)})
 
     def _uebernimm_dienste(self, daten: tuple[list[dict[str, Any]], ...]) -> None:
@@ -172,6 +173,7 @@ class Ueberwachung:
                 d.update(zertifikat=None, zertifikat_naechste=0)
             d.update(eintrag=e, naechste=min(d.get("naechste", jetzt + ERSTE_PRUEFUNG), jetzt + e.get("alle", 60)))
             self.dienste[e["name"]] = d
+        self.stoerungen.verbinde("dienst", {e["name"]: e for e in liste})
         self.stoerungen.behalte("dienst", {n for n, d in self.dienste.items() if d is alt.get(n)})
         self.stoerungen.behalte("zertifikat", {n for n, d in self.dienste.items() if d["zertifikat"]})
 
@@ -186,6 +188,7 @@ class Ueberwachung:
                     if w.passt(topic):
                         w.nimm(topic, _lies(t["roh"]), jetzt)
             self.grenzwerte[e["name"]] = w
+        self.stoerungen.verbinde("grenzwert", {e["name"]: e for e in liste})
         self.stoerungen.behalte("grenzwert", {n for n, w in self.grenzwerte.items() if w is alt.get(n)})
 
     # ---- Prüfen ----
@@ -259,9 +262,8 @@ class Ueberwachung:
 
     def _setze(self, pfad: str, s: dict[str, Any], gestoert: bool, grund: str = "") -> None:
         neu = "gestört" if gestoert else "ok"
-        if neu == s["zustand"]:
-            return
-        s.update(zustand=neu, zeit=self.uhr())
+        if neu != s["zustand"]:
+            s.update(zustand=neu, zeit=self.uhr())
         art, _, name = pfad.partition("/")
         self.stoerungen.setze(pfad, name, neu, grund, s["eintrag"].get("sofort", True),
                               "nicht erreichbar" if art == "dienst" else "meldet sich nicht")

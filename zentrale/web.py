@@ -596,9 +596,9 @@ async def tabelle_aendern(anfrage: web.Request) -> web.Response:
     umbenannt = None
     if liste in ARTEN and alt is not None and (eintrag is None or name != alt):
         umbenannt = _wachpfad(liste, alt), None if eintrag is None else _wachpfad(liste, name)
-        dienste = text if pfad == tabellen.DIENSTE else await z.repo.datei("main", tabellen.DIENSTE)
-        if verweise := tabellen.ersetze_verweise(dienste, *umbenannt):
-            neu[tabellen.DIENSTE] = verweise
+        for datei in (tabellen.DIENSTE, tabellen.TOPICS):
+            if verweise := tabellen.ersetze_verweise(text if datei == pfad else await z.repo.datei("main", datei), *umbenannt):
+                neu[datei] = verweise
     if pfad in tabellen.LEER:
         punkte, szenen = await _punkte_und_szenen(z, {pfad: text})
         if liste == "szenen" and eintrag and (heikel := haus.unbestaetigt(szenen[eintrag["name"]], punkte)):
