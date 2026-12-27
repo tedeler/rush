@@ -88,6 +88,16 @@ def test_benachrichtigung_einstellen(z: Umgebung) -> None:
     assert e["benachrichtigung"]["behoben"] is False and e["benachrichtigung"]["praefix"] == "[Haus]" and "passwort" not in e["email"]
 
 
+def test_bundesland_waehlen(z: Umgebung) -> None:
+    f = z.api("einstellungen")["feiertage"]
+    assert f["land"] == "" and f["laender"]["SN"] == "Sachsen" and len(f["naechste"]) == 12
+    assert z.api("einstellungen/feiertage", {"land": "XX"})["code"] == 400
+    assert z.api("einstellungen/feiertage", {"land": "SN"})["ok"]
+    f = z.api("einstellungen")["feiertage"]
+    assert f["land"] == "SN" and "Buß- und Bettag" in [x["name"] for x in f["naechste"]]
+    warte_bis(lambda: z.status()["motor"]["zustand"] == "läuft")
+
+
 def test_tabelle_behaelt_kommentare(z: Umgebung) -> None:
     eintrag = {"von": "alt/x", "nach": "haus/x", "typ": "zahl", "beispiele": [{"roh": "19,5 °C", "wert": 19.5}]}
     assert z.api("tabellen/werte", {"eintrag": eintrag})["ok"]

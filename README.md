@@ -5,6 +5,7 @@ Python-Skripte für die Hausautomation über MQTT, mit Weboberfläche. Ersatz f�
 - **Skripte** im Browser schreiben, als Zip hochladen, testen und schalten, auf Wunsch in Ordnern, auch verschachtelt. Darunter arbeitet [HABApp](https://habapp.readthedocs.io).
 - **Doku** aller Befehle für Skripte mit Beispielen, unter „Skripte“, „Doku“.
 - **Befehle mit Bestätigung**: `self.befehl(...)` prüft, ob das Gerät reagiert hat, und versucht es sonst noch einmal.
+- **Zeitpläne** nach Uhrzeit und Sonnenstand, auf Wunsch nur an Arbeitstagen, am Wochenende oder an Feiertagen des eigenen Bundeslands.
 - **Ablaufprotokoll**: Wann welches Skript mit welchem Wert ausgelöst wurde und was es wohin gesendet hat, 30 Tage zurück.
 - **Szenen** speichern, wie mehrere Geräte stehen, und stellen es auf Knopfdruck, per MQTT oder aus einem Skript wieder her.
 - **Laufzeit**: Speicher, CPU, Nachrichten und Aufrufe über den letzten Tag, dazu je Skript alle Auslöser und Timer mit Anzahl,

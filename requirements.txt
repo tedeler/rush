@@ -1,4 +1,5 @@
 HABApp==26.12.1
+holidays==0.107
 pytest==9.2.0
 pytest-asyncio==1.5.0
 time-machine==3.6.0
