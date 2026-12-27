@@ -471,10 +471,11 @@ BAU.ueberwachung = async (e, s) => {
     h("ul", {}, w.alarme.map(a => h("li", {}, h("b", {}, wann(a.beginn)), a.ende ? ` für ${spanne(a.ende - a.beginn)}` : " dauert noch an", a.grund && ", " + grundtext(a.grund)))),
     w.anzahl > w.alarme.length && h("p", {}, `Die neuesten ${w.alarme.length} aus einem Jahr.`))
   const zeile = (w, tun) => { const k = w.art + w.name, t = h("span", {title: w.stumm_nach && `Alarm nach ${dauer(w.stumm_nach)} ohne Nachricht`}); uhren.set(k, t)
-    return h("li", {}, h("div", {class: "haupt-text"}, h("button", {type: "button", class: "name", onclick: tun, title: "Bearbeiten"}, h("b", {}, w.name)), h("span", {}, w.art === "dienst" ? w.ziel : h("a", {href: "#live/" + encodeURIComponent(w.ziel), title: "In Live ansehen"}, w.ziel)), verlauf(w)), t, w.zeit && h("span", {class: "leise klein"}, "seit " + wann(w.zeit)), wacheMarke(w)) }
+    return h("li", {}, h("div", {class: "haupt-text"}, h("button", {type: "button", class: "name", onclick: tun, title: "Bearbeiten"}, h("b", {}, w.name)), h("span", {}, w.art === "dienst" ? w.ziel : h("a", {href: "#live/" + encodeURIComponent(w.ziel), title: "In Live ansehen"}, w.ziel)), zertifikat(w), verlauf(w)), t, w.zeit && h("span", {class: "leise klein"}, "seit " + wann(w.zeit)), wacheMarke(w)) }
+  const zertifikat = w => { const z = w.art === "dienst" && status.wache.find(x => x.art === "zertifikat" && x.name === w.name); return z && (z.zustand === "ok" ? h("span", {}, `Zertifikat gültig bis ${tag(z.bis)}`) : h("span", {style: `color:var(--${z.zustand === "warnung" ? "achtung" : "schlecht"});font-weight:600`}, `Zertifikat ${z.grund}`)) }
   const fest = ({alarm_um, geprueft, fehler, grund, wert, ...w}) => w
   const sortiert = art => status.wache.filter(w => w.art === art).map(fest).sort((a, b) => SCHWERE.indexOf(b.zustand) - SCHWERE.indexOf(a.zustand) || a.name.localeCompare(b.name))
-  const teil = [bereich(() => sortiert("dienst"), () => { const l = sortiert("dienst"); return l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => dienst(tab.dienste.find(d => d.name === w.name) || {}, danach, w.name)))) : h("div", {class: "leer"}, h("p", {}, "Noch kein Dienst eingetragen.")) }),
+  const teil = [bereich(() => [sortiert("dienst"), sortiert("zertifikat")], () => { const l = sortiert("dienst"); return l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => dienst(tab.dienste.find(d => d.name === w.name) || {}, danach, w.name)))) : h("div", {class: "leer"}, h("p", {}, "Noch kein Dienst eingetragen.")) }),
     bereich(() => [sortiert("gruppe"), status.neustart, status.mqtt.nur_lesen], () => { const l = sortiert("gruppe"), n = status.neustart; return [l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => gruppe(tab.gruppen.find(g => g.name === w.name) || {}, danach, w.name)))) : h("div", {class: "leer"}, h("p", {}, "Noch keine Gruppe eingetragen.")),
       l.some(w => w.neustart) && h("p", {class: "leise klein", style: "margin-top:10px"}, !n.an ? ["Der Neustart des Brokers ist noch nicht eingerichtet. ", h("a", {href: "#einstellungen/neustart"}, "Einrichten")] : status.mqtt.nur_lesen ? "Solange „Nur zuhören“ an ist, startet RUSH den Broker nicht neu." : n.fehler ? "Letzter Neustart des Brokers fehlgeschlagen: " + n.fehler : n.letzter ? "Broker zuletzt neu gestartet " + vor(n.letzter) : "RUSH startet den Broker bei Funkstille neu.")] }),
     bereich(() => sortiert("geraet"), () => { const l = sortiert("geraet"); return l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => { const x = tab.werte.find(y => y.nach === "haus/" + w.name); if (x) uebersetze(x, danach, x.nach) }))) : h("div", {class: "leer"}, h("p", {}, "Wähle unter Topics ein Topic aus, dann „⋯“ und „Topic vereinheitlichen“. Mit einer Zeit bei „Bei Funkstille“ erscheint das Gerät hier.")) })]
@@ -492,6 +493,7 @@ async function alsText(danach) {
   dialog("Dienste, Gruppen und Grenzwerte als Text", [feld("dienste.yml", text)], {ja: "Testen und live schalten",
     tun: async () => { if (!fertig(await api("speichern", {aenderungen: [{pfad, inhalt: text.value, blob: d.blob}]}))) return false; await danach() }})
 }
+const tag = t => new Date(t * 1000).toLocaleDateString("de-DE", {day: "numeric", month: "short", year: "numeric"})
 const sofortHaken = (e, text = "Ausfall sofort melden") => haken(text, e.sofort !== false, "Sonst steht es nur im Tagesbericht.")
 const sofortWert = melde => melde.eingabe.checked ? {} : {sofort: false}
 function gruppe(g, danach, alt) {
@@ -537,11 +539,11 @@ function grenzwert(g, danach, alt) {
 function dienst(d, danach, alt) {
   const name = h("input", {value: d.name || "", required: true, pattern: "[\\p{L}\\p{N}_\\-]+", title: "Buchstaben, Ziffern, - und _", placeholder: "paperless"}), art = h("select", {}, h("option", {value: "http"}, "Webseite (HTTP)"), h("option", {value: "tcp", selected: !!d.tcp}, "Anderer Dienst (TCP-Port)"))
   const ziel = h("input", {value: d.http || d.tcp || "", required: true, spellcheck: "false"}), alle = h("input", {type: "number", min: 10, max: 86400, value: d.alle ?? 60, required: true}), fehl = h("input", {type: "number", min: 1, max: 100, value: d.fehlversuche ?? 3, required: true})
-  const melde = sofortHaken(d)
-  const tipp = () => ziel.placeholder = art.value === "http" ? "https://paperless.example.org/" : "192.168.1.10:1883"; art.onchange = tipp; tipp()
-  dialog(alt ? "Dienst ändern" : "Dienst hinzufügen", [feld("Name", name), h("div", {class: "zwei"}, feld("Art", art), feld("Adresse", ziel)), h("div", {class: "zwei"}, feld("Prüfen alle … Sekunden", alle), feld("Alarm nach … Fehlversuchen", fehl)), melde], {ja: "Testen und live schalten",
+  const melde = sofortHaken(d), zert = haken("Vor Ablauf des Zertifikats warnen", d.zertifikat !== false, "14 Tage vorher als Warnung, 3 Tage vorher kritisch. Selbst erstellte Zertifikate zählen nicht.")
+  const tipp = () => { ziel.placeholder = art.value === "http" ? "https://paperless.example.org/" : "192.168.1.10:1883"; zert.hidden = art.value !== "http" || /^http:/.test(ziel.value) }; art.onchange = ziel.oninput = tipp; tipp()
+  dialog(alt ? "Dienst ändern" : "Dienst hinzufügen", [feld("Name", name), h("div", {class: "zwei"}, feld("Art", art), feld("Adresse", ziel)), h("div", {class: "zwei"}, feld("Prüfen alle … Sekunden", alle), feld("Alarm nach … Fehlversuchen", fehl)), melde, zert], {ja: "Testen und live schalten",
     links: alt && (zu => knopf("Löschen", ev => mache(ev, async () => { if (fertig(await api("tabellen/dienste", {eintrag: null, alt}), "Gelöscht")) { zu(); await danach() } }), {art: "blass gefahr"})),
-    tun: async () => { if (!fertig(await api("tabellen/dienste", {eintrag: {name: name.value.trim(), [art.value]: ziel.value.trim(), ...(alle.value !== "60" ? {alle: Number(alle.value)} : {}), ...(fehl.value !== "3" ? {fehlversuche: Number(fehl.value)} : {}), ...sofortWert(melde)}, alt}))) return false; await danach() }})
+    tun: async () => { if (!fertig(await api("tabellen/dienste", {eintrag: {name: name.value.trim(), [art.value]: ziel.value.trim(), ...(alle.value !== "60" ? {alle: Number(alle.value)} : {}), ...(fehl.value !== "3" ? {fehlversuche: Number(fehl.value)} : {}), ...sofortWert(melde), ...(!zert.hidden && !zert.eingabe.checked ? {zertifikat: false} : {})}, alt}))) return false; await danach() }})
 }
 
 // ---------- Laufzeit ----------

@@ -207,7 +207,7 @@ def dienste(datei: Path = ORDNER / "dienste.yml") -> list[Eintrag]:
     namen: set[str] = set()
     for d in liste:
         wo = f"dienste → {d.get('name') if isinstance(d, dict) else d}"
-        _pruefe_felder(d, {"name"}, {"http", "tcp", "alle", "fehlversuche", "sofort"}, wo)
+        _pruefe_felder(d, {"name"}, {"http", "tcp", "alle", "fehlversuche", "sofort", "zertifikat"}, wo)
         _pruefe_sofort(d, wo)
         _pruefe_name(d["name"], namen, wo)
         if ("http" in d) == ("tcp" in d):
@@ -216,6 +216,8 @@ def dienste(datei: Path = ORDNER / "dienste.yml") -> list[Eintrag]:
             raise TabellenFehler(f"{wo}: tcp hat die Form host:port")
         if "http" in d and not str(d["http"]).startswith(("http://", "https://")):
             raise TabellenFehler(f"{wo}: http beginnt mit http:// oder https://")
+        if not isinstance(d.get("zertifikat", True), bool):
+            raise TabellenFehler(f"{wo}: zertifikat ist true oder false")
         _pruefe_dauer(d.get("alle", 60), wo)
         _pruefe_dauer(d.get("fehlversuche", 3), wo)
     return liste

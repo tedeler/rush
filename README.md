@@ -134,6 +134,12 @@ Container neu starten. Den fertigen Stack mit Schlüssel zeigen die Einstellunge
 „Alarme zurücksetzen“ blendet auf der Seite „Überwachung“ vergangene Alarme aus. Was gerade gestört ist, bleibt stehen, und
 Mails, Tagesbericht und Home Assistant ändern sich dadurch nicht.
 
+### Zertifikate
+
+Bei Diensten mit `https://` sieht RUSH alle sechs Stunden nach, wann das Zertifikat abläuft. 14 Tage vorher gibt es eine
+Warnung, ab 3 Tagen vorher ist es kritisch, bei Zertifikaten mit kurzer Laufzeit entsprechend später. Selbst erstellte Zertifikate
+und solche einer eigenen Stelle, etwa von Proxmox, bleiben außen vor. Je Dienst lässt es sich abschalten.
+
 ### Grenzwerte
 
 Ein Grenzwert meldet, wenn ein Messwert zu hoch oder zu niedrig ist, zum Beispiel eine leere Batterie, eine volle Festplatte

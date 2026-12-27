@@ -73,6 +73,9 @@ async def stand(z: "Zentrale") -> dict[str, Any]:
             wache[-1].update(geprueft=p["geprueft"], fehler=p["fehler"], fehlversuche=versuche, grund=p["grund"],
                              alarm_um=p["geprueft"] + (versuche - p["fehler"]) * d.get("alle", 60)
                              if p["fehler"] and m["zustand"] != "gestört" else None)
+        if p and (c := p["zertifikat"]):
+            wache.append({"art": "zertifikat", "name": d["name"], "ziel": wache[-1]["ziel"], "bis": c["gueltig"].bis or None,
+                          "zustand": c["zustand"], "zeit": c["zeit"], "grund": c["grund"]})
     for g in dienste.get("gruppen") or []:
         wache.append({"art": "gruppe", "name": g["name"], "ziel": g["topic"], "stumm_nach": g["stumm_nach"],
                       "neustart": g.get("neustart", False),
@@ -148,15 +151,16 @@ def lage(s: dict[str, Any]) -> dict[str, Any]:
     for w in s["wache"]:
         # Die Liste der Alarme stimmt auch ohne Broker und bei „Nur zuhören“, die Meldungen per MQTT nicht
         alarm = next((a for a in w["alarme"][:1] if a["ende"] is None), None)
-        dienst, grenze = w["art"] == "dienst", w["art"] == "grenzwert"
+        art, grund = w["art"], alarm and alarm["grund"]
+        titel, text = {
+            "dienst": (f"{w['name']} ist nicht erreichbar", [w["ziel"], grund]),
+            "zertifikat": (f"Zertifikat von {w['name']} {w.get('grund') or grund}", [w["ziel"]]),
+            "grenzwert": (f"{w['name']}: {'Warnung' if w.get('zustand') == 'warnung' else 'kritisch'}", [w.get("grund") or grund]),
+        }.get(art, (f"{w['name']} meldet sich nicht mehr", [w["ziel"], grund]))
         # Ohne Broker ist jedes Gerät stumm, das ist dann nicht sein Fehler
-        zustand = "unklar" if not dienst and not (grenze and alarm) and not b["verbunden"] else "schlecht" if alarm else "gut"
-        punkt(f"{w['art']}/{w['name']}", zustand,
-              f"{w['name']}: {'Warnung' if w['zustand'] == 'warnung' else 'kritisch'}" if grenze else
-              f"{w['name']} ist nicht erreichbar" if dienst else f"{w['name']} meldet sich nicht mehr",
-              ", ".join(filter(None, (None if grenze else w["ziel"], grenze and w["grund"] or alarm and alarm["grund"]))),
-              "ueberwachung",
-              zeit=alarm and alarm["beginn"])
+        unklar = art in ("geraet", "gruppe", "host") and not b["verbunden"]
+        punkt(f"{art}/{w['name']}", "unklar" if unklar else "schlecht" if alarm else "gut", titel,
+              ", ".join(filter(None, text)), "ueberwachung", zeit=alarm and alarm["beginn"])
     for h in s["hosts"]:
         for x in h["stoerungen"]:
             punkt(f"host/{h['name']}/{x['teil']}", "schlecht" if b["verbunden"] and h["zustand"] == "ok" else "unklar",

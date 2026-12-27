@@ -128,6 +128,10 @@ def verfasse_fehler(neu: list[dict[str, Any]], behoben: list[dict[str, Any]], ad
     return betreff, "\n\n".join(teile) + "\n"
 
 
+def wachname(w: dict[str, Any]) -> str:
+    return f"Zertifikat von {w['name']}" if w["art"] == "zertifikat" else str(w["name"])
+
+
 def verfasse_bericht(s: dict[str, Any], punkte: dict[str, Any], tagebuch: list[dict[str, Any]],
                      seit: float, jetzt: float, adresse: str) -> tuple[str, str, str]:
     """(Betreff, Text, HTML). s: stand() und punkte: lage() aus lage.py"""
@@ -171,7 +175,7 @@ def verfasse_bericht(s: dict[str, Any], punkte: dict[str, Any], tagebuch: list[d
             (f", seit {dauer(jetzt - p['zeit'])}" if p.get("zeit") else "") for p in schlecht))
     teile.append("Zustand\n" + "\n".join(f"- {p.name}: {p.text}" for p in zustand))
     if alarme:
-        teile.append("Ausfälle\n" + "\n".join(f"- {w['name']}: {n}-mal gestört" for w, n in alarme))
+        teile.append("Ausfälle\n" + "\n".join(f"- {wachname(w)}: {n}-mal gestört" for w, n in alarme))
     if fehler:
         teile.append("Fehler\n" + als_liste(fehler))
     teile.append("Warnungen\n" + als_liste(warnungen) if warnungen else "Keine Warnungen")
@@ -182,7 +186,7 @@ def verfasse_bericht(s: dict[str, Any], punkte: dict[str, Any], tagebuch: list[d
         [Zeile(p["titel"], " ".join(p["text"].split())[:300], f"seit {dauer(jetzt - p['zeit'])}" if p.get("zeit") else "",
                f"{adresse}/#{p['seite']}" if adresse else "") for p in schlecht],
         zustand,
-        [("Ausfälle", [Zeile(w["name"], rechts=f"{n}-mal gestört") for w, n in alarme]),
+        [("Ausfälle", [Zeile(wachname(w), rechts=f"{n}-mal gestört") for w, n in alarme]),
          ("Fehler", als_zeilen(fehler)), ("Warnungen", als_zeilen(warnungen))], adresse)
     return "Tagesbericht: " + (", ".join(kurz) or "alles in Ordnung"), "\n\n".join(teile) + "\n", html
 

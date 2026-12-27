@@ -6,7 +6,7 @@ from zentrale.ablage import Einstellbar
 from zentrale.mqtt import BASIS, Beobachter
 
 # Diese kennen neben ok und gestört auch „warnung“. Ein Problem-Sensor kann nur an oder aus sein
-MIT_WARNUNG = ("grenzwert/", "host/")
+MIT_WARNUNG = ("grenzwert/", "zertifikat/", "host/")
 
 
 class Sensoren:

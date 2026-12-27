@@ -1,6 +1,8 @@
 """Geräte und Dienste überwacht die Zentrale, unabhängig von den Skripten."""
 import asyncio
 import json
+import ssl
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -14,6 +16,7 @@ from zentrale.alarme import Alarme
 from zentrale.grenzwerte import Grenzwert
 from zentrale.stoerungen import Stoerungen
 from zentrale.ueberwachung import Ueberwachung, pruefe
+from zentrale.zertifikate import TAG, Gueltig, bewerte, lies
 
 WERTE = """werte:
   - {von: tele/bad/SENSOR, feld: AM2301.Temperature, nach: haus/bad/temperatur, typ: zahl, stumm_nach: 3600,
@@ -24,7 +27,7 @@ GUT, STATUS = '{"AM2301":{"Temperature":21.5}}', "haus/ueberwachung/geraet/bad/t
 
 @pytest.fixture
 def u(tmp_path: Path) -> SimpleNamespace:
-    s = SimpleNamespace(jetzt=1e9, grund=None, gesendet=[], zeilen=[], geprueft=0)
+    s = SimpleNamespace(jetzt=1e9, grund=None, gesendet=[], zeilen=[], geprueft=0, gueltig=None, gelesen=0)
 
     async def sende(topic: str, text: str, behalten: bool = False) -> None:
         assert behalten
@@ -33,11 +36,14 @@ def u(tmp_path: Path) -> SimpleNamespace:
     async def pruefer(_dienst: dict[str, str]) -> str | None:
         s.geprueft += 1
         return s.grund
+    async def zertifikat(_url: str) -> Gueltig | None:
+        s.gelesen += 1
+        return s.gueltig
     s.b = SimpleNamespace(verbunden=True, verbunden_seit=1e9, topics={}, sende=sende)
     s.e = {"mqtt": {"nur_lesen": False}}
     s.alarme = Alarme(tmp_path / "alarme.json", lambda *a: pytest.fail(str(a)), lambda: s.jetzt)
     protokoll = SimpleNamespace(dazu=lambda *a, **k: s.zeilen.append(a))
-    s.neu = lambda: Ueberwachung(protokoll, s.e, s.b, Stoerungen(protokoll, s.alarme), tmp_path, pruefer, lambda: s.jetzt)
+    s.neu = lambda: Ueberwachung(protokoll, s.e, s.b, Stoerungen(protokoll, s.alarme), tmp_path, pruefer, lambda: s.jetzt, zertifikat)
     s.x = s.neu()
 
     def tabelle(name: str, text: str) -> None:
@@ -149,6 +155,63 @@ async def test_neue_tabelle_behaelt_den_stand(u: SimpleNamespace) -> None:
     await u.x.runde()
     u.empfange("tele/bad/SENSOR", GUT)
     assert u.x.geraete == {}
+
+
+async def test_zertifikat_laeuft_ab(u: SimpleNamespace) -> None:
+    u.tabelle("topics.yml", "werte: []\n")
+    u.tabelle("dienste.yml", "dienste: [{name: gitea, http: 'https://x', alle: 3600}, {name: b, http: 'http://x', alle: 3600}]\n")
+    u.gueltig = Gueltig(1e9 - 70 * TAG, 1e9 + 20 * TAG)
+    await u.warte(20 * TAG + 7200, 3600)
+    assert u.zeilen == [("WARNING", "ueberwachung", "Zertifikat von gitea: Warnung (läuft in 13 Tagen ab)"),
+                        ("ERROR", "ueberwachung", "Zertifikat von gitea: kritisch (läuft in 2 Tagen ab)")]
+    assert u.werte("haus/ueberwachung/zertifikat/gitea") == ["ok", "warnung", "gestört"] and 75 < u.gelesen < 90
+    u.gueltig = Gueltig(u.jetzt, u.jetzt + 90 * TAG)
+    await u.warte(7 * 3600, 3600)
+    assert u.zeilen[-1][0] == "INFO"
+    u.tabelle("dienste.yml", "dienste: [{name: gitea, http: 'https://x', zertifikat: false}]\n")
+    await u.warte(60, 10)
+    assert u.x.dienste["gitea"]["zertifikat"] is None
+
+
+@pytest.mark.parametrize("laufzeit,rest,stufe", [
+    (90, 30, "ok"), (90, 13, "warnung"), (90, 2, "gestört"), (45, 13, "ok"), (45, 7, "warnung"), (6, 2, "ok"), (6, 0.9, "warnung"),
+    (365, 13, "warnung"), (90, -1, "gestört")])
+def test_kurze_laufzeit_warnt_spaeter(laufzeit: float, rest: float, stufe: str) -> None:
+    assert bewerte(Gueltig(1e9 + (rest - laufzeit) * TAG, 1e9 + rest * TAG), 1e9)[0] == stufe
+
+
+async def test_zertifikat_lesen(tmp_path: Path) -> None:
+    """Mit einem echten Server. Als bekannte Stelle gilt nur, wem der Kontext vertraut."""
+    def erstelle(name: str) -> Path:
+        datei = tmp_path / name
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", datei, "-out", f"{datei}.crt", "-subj",
+                        "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1", "-days", "30"], check=True, capture_output=True)
+        datei.write_text(datei.read_text() + Path(f"{datei}.crt").read_text())
+        return datei
+
+    async def frage(datei: Path, vertraut: bool) -> Gueltig | None:
+        server_kontext = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        server_kontext.load_cert_chain(datei)
+        async with await asyncio.start_server(lambda r, w: None, "127.0.0.1", 0, ssl=server_kontext) as server:
+            port = server.sockets[0].getsockname()[1]
+            kontext = ssl.create_default_context(cafile=str(datei) if vertraut else None)
+            return await lies(f"https://127.0.0.1:{port}/pfad", kontext)
+    datei = erstelle("gut")
+    gueltig = await frage(datei, True)
+    assert gueltig and round((gueltig.bis - gueltig.von) / TAG) == 30
+    assert await frage(datei, False) is None
+    with pytest.raises(OSError):
+        await lies("https://127.0.0.1:1/")
+
+
+async def test_abgelaufenes_zertifikat(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def verbinde(*_: object, **__: object) -> None:
+        fehler = ssl.SSLCertVerificationError("certificate has expired")
+        fehler.verify_code = 10
+        raise fehler
+    monkeypatch.setattr(asyncio, "open_connection", verbinde)
+    gueltig = await lies("https://x/")
+    assert gueltig and bewerte(gueltig, 1e9) == ("gestört", "ist abgelaufen")
 
 
 async def test_pruefe_tcp() -> None:
