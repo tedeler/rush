@@ -1,5 +1,6 @@
 /** Einstellungen: eine Übersicht mit dem Zustand jeder Einstellung und je Einstellung eine eigene Seite. */
-import {h, setze, bild, marke, knopf, api, Fehler, hinweis, mache, frage, feld, haken, vor} from "./basis.js"
+import {h, setze, bild, marke, knopf, api, Fehler, hinweis, mache, frage, feld, haken, vor, mehrzahl} from "./basis.js"
+import {hostHelfer} from "./hosts.js"
 
 // ---------- Zustände, auch für die Leiste oben: [Art, Text] ----------
 export const mqttZustand = m => !m.eingerichtet ? ["ruhig", "nicht eingerichtet"] : m.verbunden ? m.nur_lesen ? ["achtung", "hört nur zu"] : ["gut", "verbunden"] : m.fehler ? ["schlecht", "getrennt"] : ["ruhig", "verbindet"]
@@ -31,6 +32,7 @@ function gruppen(d, s) {
       {pfad: "ausfall", titel: "Wenn RUSH ausfällt", text: "Ein kleiner Wächter außerhalb von RUSH meldet sich dann"}]},
     {titel: "Betrieb", punkte: [
       {pfad: "neustart", titel: "Neustart des Brokers", text: n.an ? `Container ${n.container}` : "Den Broker bei einer Störung von selbst neu starten", zustand: !n.an ? ["ruhig", "Aus"] : s.neustart.fehler ? ["schlecht", "Fehlgeschlagen"] : ["gut", "An"], fehler: n.an && s.neustart.fehler},
+      {pfad: "hosts", titel: "Hosts und Container", text: s.hosts.length ? s.hosts.map(x => x.name).join(", ") : "Festplatte, Arbeitsspeicher und Docker-Container überwachen", zustand: s.hosts.length ? ["gut", mehrzahl(s.hosts.length, "Host", "Hosts")] : ["ruhig", "Aus"]},
       {pfad: "update", titel: "Autoupdate", text: d.update.an ? `${takt(d.update.minuten)} nach Neuem sehen` : "Neue Versionen von Hand übernehmen", zustand: d.update.an ? ["gut", "An"] : ["ruhig", "Aus"]},
       {pfad: "passwort", titel: "Passwort", text: "Anmeldung an RUSH"}]}]
 }
@@ -211,6 +213,7 @@ ${wege.flatMap(k => FELDER[k].map(f => `      ${k.toUpperCase()}_${f.toUpperCase
     signal: [signal, ["Braucht einen eigenen Container mit ", h("a", {href: "https://github.com/bbernhard/signal-cli-rest-api", target: "_blank", rel: "noreferrer"}, "signal-cli-rest-api"), " im selben Docker-Netz. Gespeichert wird erst, wenn eine Testnachricht hinausging."]],
     ausfall: [ausfall, "Steht RUSH selbst still, kann es nichts mehr melden. Das übernimmt ein kleiner Container, der alle 30 Sekunden nachsieht und sich nach fünf Minuten ohne Antwort meldet."],
     neustart: [neustart, "RUSH kann den Container des Brokers über einen kleinen Helfer neu starten."],
+    hosts: [() => hostHelfer(d.mqtt, status().hosts, kopiere), "Ein kleiner Helfer je Docker-Host schickt Prozessor, Arbeitsspeicher, Festplatten und den Zustand der Container an RUSH."],
     update: [update, "Woher neue Versionen kommen und was zuletzt lief, steht unter Versionen."],
     passwort: [passwort, "Nach dem Ändern sind alle anderen Geräte abgemeldet."]}
 

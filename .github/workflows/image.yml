@@ -112,6 +112,17 @@ jobs:
           vorher=$(docker inspect -f '{{.State.StartedAt}}' broker)
           curl -sf -X POST -H 'X-Schluessel: nur-fuer-diesen-test' http://localhost:5001/
           test "$vorher" != "$(docker inspect -f '{{.State.StartedAt}}' broker)"
+      - name: Helfer meldet Host und Container
+        run: |
+          docker network create helfer
+          docker run -d --name mqtt --network helfer eclipse-mosquitto:2 mosquitto -c /mosquitto-no-auth.conf
+          docker run -d --name host --network helfer --init --read-only --cap-drop ALL \
+            -v /var/run/docker.sock:/var/run/docker.sock -v /proc/stat:/host/stat:ro -v /proc/meminfo:/host/meminfo:ro \
+            -v /etc/hostname:/platten/System:ro -e HOST=ci -e MQTT_HOST=mqtt \
+            ghcr.io/${{ github.repository }}:latest python /app/host.py
+          docker exec mqtt mosquitto_sub -t haus/host/ci -C 1 -W 60 | tee host.json || { docker logs host; exit 1; }
+          jq -e '.cpu >= 0 and .ram.prozent > 0 and .platten.System.prozent > 0 and .container.host.zustand == "running"' host.json
+          docker rm -f host mqtt
       - name: Veröffentlichen
         if: github.ref == 'refs/heads/main'
         env:

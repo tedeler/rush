@@ -8,6 +8,7 @@ import {szenen} from "./szenen.js"
 import {ordnerDialog, ordnerWahl, skriptBaum} from "./ordner.js"
 import {frageKi} from "./ki.js"
 import {verlauf} from "./verlauf.js"
+import {hostListe} from "./hosts.js"
 
 const app = document.getElementById("app")
 let status = null, getrennt = false, seite = null, verlassen = null
@@ -474,11 +475,12 @@ BAU.ueberwachung = async (e, s) => {
     bereich(() => [sortiert("gruppe"), status.neustart, status.mqtt.nur_lesen], () => { const l = sortiert("gruppe"), n = status.neustart; return [l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => gruppe(tab.gruppen.find(g => g.name === w.name) || {}, danach, w.name)))) : h("div", {class: "leer"}, h("p", {}, "Noch keine Gruppe eingetragen.")),
       l.some(w => w.neustart) && h("p", {class: "leise klein", style: "margin-top:10px"}, !n.an ? ["Der Neustart des Brokers ist noch nicht eingerichtet. ", h("a", {href: "#einstellungen/neustart"}, "Einrichten")] : status.mqtt.nur_lesen ? "Solange „Nur zuhören“ an ist, startet RUSH den Broker nicht neu." : n.fehler ? "Letzter Neustart des Brokers fehlgeschlagen: " + n.fehler : n.letzter ? "Broker zuletzt neu gestartet " + vor(n.letzter) : "RUSH startet den Broker bei Funkstille neu.")] }),
     bereich(() => sortiert("geraet"), () => { const l = sortiert("geraet"); return l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => { const x = tab.werte.find(y => y.nach === "haus/" + w.name); if (x) uebersetze(x, danach, x.nach) }))) : h("div", {class: "leer"}, h("p", {}, "Wähle unter Topics ein Topic aus, dann „⋯“ und „Topic vereinheitlichen“. Mit einer Zeit bei „Bei Funkstille“ erscheint das Gerät hier.")) })]
+  const offeneHosts = new Set(), hosts = bereich(() => status.hosts.map(({zeit, ...x}) => x.zustand === "ok" ? x : {...x, zeit}), () => hostListe(status.hosts, offeneHosts, danach))
   teil.push(bereich(() => status.alarme_zurueckgesetzt, () => h("p", {class: "leise klein", style: "margin-bottom:24px"}, status.alarme_zurueckgesetzt ? `Alarme zuletzt zurückgesetzt: ${datum(status.alarme_zurueckgesetzt * 1000)}` : "Alarme noch nie zurückgesetzt")))
   const zurueck = () => frage("Alarme zurücksetzen?", "Vergangene Alarme verschwinden aus der Liste. Was gerade gestört ist, bleibt stehen.", "Zurücksetzen", async () => { await api("alarme/zuruecksetzen", {}); await danach(); hinweis("Alarme zurückgesetzt") })
   setze(e, kopf("Überwachung", "Störungen erscheinen hier und in Home Assistant als Problem-Sensor.", h("div", {class: "reihe"}, knopf("Als Text", ev => mache(ev, () => alsText(danach)), {art: "blass", titel: "Alle Dienste und Gruppen auf einmal bearbeiten"}), knopf("Alarme zurücksetzen", zurueck), knopf("Gruppe hinzufügen", () => gruppe({}, danach)), knopf("Dienst hinzufügen", () => dienst({}, danach), {art: "haupt"}))),
-    teil[3], h("section", {}, h("h2", {style: "margin-bottom:10px"}, "Dienste"), teil[0]), h("section", {class: "abschnitt"}, h("h2", {}, "Topic-Gruppen"), teil[1]), h("section", {class: "abschnitt"}, h("h2", {}, "Geräte"), teil[2]))
-  ticke(); const uhrwerk = setInterval(ticke, 1000); s.ende = () => clearInterval(uhrwerk)
+    teil[3], h("section", {}, h("h2", {style: "margin-bottom:10px"}, "Dienste"), teil[0]), h("section", {class: "abschnitt"}, h("h2", {}, "Hosts und Container"), hosts), h("section", {class: "abschnitt"}, h("h2", {}, "Topic-Gruppen"), teil[1]), h("section", {class: "abschnitt"}, h("h2", {}, "Geräte"), teil[2]))
+  teil.push(hosts); ticke(); const uhrwerk = setInterval(ticke, 1000); s.ende = () => clearInterval(uhrwerk)
   s.neu = () => { teil.forEach(t => t.neu()); ticke() }
 }
 async function alsText(danach) {

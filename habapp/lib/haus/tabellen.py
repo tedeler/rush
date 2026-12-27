@@ -138,9 +138,23 @@ def _pruefe_gruppen(liste: list[Any]) -> None:
             raise TabellenFehler(f"{wo}: neustart ist true oder false")
 
 
+def hosts(datei: Path = ORDNER / "dienste.yml") -> dict[str, list[str]]:
+    """{Host: Container, die keinen Alarm geben}. Die Hosts selbst meldet ihr Helfer, siehe host.py."""
+    ohne: dict[str, list[str]] = {}
+    for e in _liste(_lesen(datei), "hosts"):
+        wo = f"hosts → {e.get('name') if isinstance(e, dict) else e}"
+        _pruefe_felder(e, {"name", "ohne"}, set(), wo)
+        _pruefe_name(e["name"], set(ohne), wo)
+        if not isinstance(e["ohne"], list) or not all(isinstance(c, str) and c for c in e["ohne"]):
+            raise TabellenFehler(f"{wo}: ohne ist eine Liste von Containern")
+        ohne[e["name"]] = e["ohne"]
+    return ohne
+
+
 def dienste(datei: Path = ORDNER / "dienste.yml") -> list[Eintrag]:
     daten = _lesen(datei)
-    _pruefe_felder(daten, set(), {"dienste", "gruppen"}, "dienste.yml")
+    _pruefe_felder(daten, set(), {"dienste", "gruppen", "hosts"}, "dienste.yml")
+    hosts(datei)
     _pruefe_gruppen(_liste(daten, "gruppen"))
     liste = _liste(daten, "dienste")
     namen: set[str] = set()

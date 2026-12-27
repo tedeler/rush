@@ -226,6 +226,19 @@ async def motor_neustart(anfrage: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
 
+@routen.post("/api/hosts/entfernen")
+async def host_entfernen(anfrage: web.Request) -> web.Response:
+    """Löscht den gespeicherten Stand am Broker, sonst käme der Host nach einem Neustart wieder."""
+    z, name = anfrage.app[Z], (await _daten(anfrage, "host"))["host"]
+    if name not in z.hosts.hosts:
+        raise Meldung("Diesen Host gibt es nicht mehr.", 404)
+    if z.einstellungen["mqtt"]["nur_lesen"] or not z.beobachter.verbunden:
+        raise Meldung("Dafür muss RUSH am Broker senden dürfen.")
+    await z.beobachter.sende(TOPIC + name, "", True)
+    z.hosts.entferne(name)
+    return web.json_response({"ok": True})
+
+
 @routen.post("/api/alarme/zuruecksetzen")
 async def alarme_zuruecksetzen(anfrage: web.Request) -> web.Response:
     anfrage.app[Z].alarme.setze_zurueck()
