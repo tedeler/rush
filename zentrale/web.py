@@ -7,7 +7,7 @@ import secrets
 import tempfile
 import time
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +16,7 @@ from aiohttp.typedefs import Handler
 from yarl import URL
 
 from haus import datenpunkte as dp
-from haus import influx
+from haus import influx, kalender
 from haus import tabellen as haus
 from haus.tabellen import TabellenFehler
 from zentrale import baukasten, doku, hochladen, kanaele, ki, laeufe, lage, laufzeit, mqtt, ordner, tabellen, vorschlaege
@@ -852,6 +852,11 @@ def _influx_ohne_schluessel(i: dict[str, Any]) -> dict[str, Any]:
     return {**{k: v for k, v in i.items() if k != "token"}, "hat_token": bool(i["token"])}
 
 
+def _feiertage(land: str) -> dict[str, Any]:
+    return {"land": land, "laender": kalender.LAENDER,
+            "naechste": [{"tag": t.isoformat(), "name": n} for t, n in kalender.naechste(land, date.today(), 12)]}
+
+
 @routen.get("/api/einstellungen")
 async def einstellungen(anfrage: web.Request) -> web.Response:
     e = anfrage.app[Z].einstellungen
@@ -860,6 +865,7 @@ async def einstellungen(anfrage: web.Request) -> web.Response:
         "git": {k: {"url": g["url"], "hat_token": bool(g["token"])} for k, g in e["git"].items()},
         "influx": _influx_ohne_schluessel(e["influx"]),
         "influx_weitere": {n: _influx_ohne_schluessel(i) for n, i in e["influx_weitere"].items()},
+        "feiertage": _feiertage(e["feiertage"]["land"]),
         "ki": {"modell": e["ki"]["modell"], "hat_token": bool(e["ki"]["token"]), "modelle": ki.MODELLE},
         "neustart": e["neustart"], "update": e["update"], "benachrichtigung": e["benachrichtigung"],
         "email": {**{k: v for k, v in e["email"].items() if k != "passwort"}, "hat_passwort": bool(e["email"]["passwort"])},
@@ -976,6 +982,18 @@ async def setze_neustart(anfrage: web.Request) -> web.Response:
     z.einstellungen.daten["neustart"] = neu
     z.einstellungen.sichern()
     return web.json_response({"ok": True, "test": test})
+
+
+@routen.post("/api/einstellungen/feiertage")
+async def setze_feiertage(anfrage: web.Request) -> web.Response:
+    z, d = anfrage.app[Z], await _daten(anfrage, "land")
+    if d["land"] not in ("", *kalender.LAENDER):
+        raise Meldung("Dieses Bundesland gibt es nicht.", 400)
+    if d["land"] != z.einstellungen["feiertage"]["land"]:
+        z.einstellungen.daten["feiertage"] = {"land": d["land"]}
+        z.einstellungen.sichern()
+        await z.starte_skripte()          # die Zeitpläne sind schon berechnet
+    return web.json_response({"ok": True})
 
 
 @routen.post("/api/einstellungen/influx")

@@ -34,6 +34,7 @@ function gruppen(d, s) {
       {pfad: "neustart", titel: "Neustart des Brokers", text: n.an ? `Container ${n.container}` : "Den Broker bei einer Störung von selbst neu starten", zustand: !n.an ? ["ruhig", "Aus"] : s.neustart.fehler ? ["schlecht", "Fehlgeschlagen"] : ["gut", "An"], fehler: n.an && s.neustart.fehler},
       {pfad: "hosts", titel: "Hosts und Container", text: s.hosts.length ? s.hosts.map(x => x.name).join(", ") : "Festplatte, Arbeitsspeicher und Docker-Container überwachen", zustand: s.hosts.length ? ["gut", mehrzahl(s.hosts.length, "Host", "Hosts")] : ["ruhig", "Aus"]},
       {pfad: "update", titel: "Autoupdate", text: d.update.an ? `${takt(d.update.minuten)} nach Neuem sehen` : "Neue Versionen von Hand übernehmen", zustand: d.update.an ? ["gut", "An"] : ["ruhig", "Aus"]},
+      {pfad: "feiertage", titel: "Feiertage", text: d.feiertage.laender[d.feiertage.land] || "Bundesland für Zeitpläne an Arbeitstagen und freien Tagen", zustand: d.feiertage.land ? ["gut", "Gewählt"] : ["ruhig", "Nur bundesweite"]},
       {pfad: "passwort", titel: "Passwort", text: "Anmeldung an RUSH"}]}]
 }
 
@@ -196,6 +197,12 @@ ${wege.flatMap(k => FELDER[k].map(f => `      ${k.toUpperCase()}_${f.toUpperCase
     const minuten = h("select", {}, [1, 5, 15, 60, 360, 1440].map(n => h("option", {value: n, selected: n === d.update.minuten}, takt(n))))
     return formular("update", [an, feld("Nach Neuem sehen", minuten)], () => ({an: an.eingabe.checked, minuten: Number(minuten.value)}), "Speichern", "Gespeichert")
   }
+  const feiertage = () => {
+    const f = d.feiertage, land = h("select", {}, [["", "Nur bundesweite Feiertage"], ...Object.entries(f.laender)].map(([k, t]) => h("option", {value: k, selected: k === f.land}, t)))
+    const tag = new Intl.DateTimeFormat("de-DE", {weekday: "short", day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC"})
+    return [formular("feiertage", [feld("Bundesland", land, "In Bayern, Sachsen und Thüringen haben manche Gemeinden einen Feiertag mehr. Wähle dort, was für deinen Ort gilt.")], () => ({land: land.value}), "Speichern", "Gespeichert"),
+      h("div", {class: "einst-mehr"}, h("h2", {}, "Die nächsten Feiertage"), h("ul", {class: "liste"}, f.naechste.map(x => h("li", {}, h("span", {class: "haupt-text"}, h("b", {}, x.name), h("span", {}, tag.format(new Date(x.tag))))))))]
+  }
   const passwort = () => {
     const alt = h("input", {type: "password", autocomplete: "current-password", required: true}), neu = h("input", {type: "password", autocomplete: "new-password", required: true, minlength: 8})
     return formular("passwort", [feld("Bisheriges Passwort", alt), feld("Neues Passwort", neu, "Mindestens 8 Zeichen")], () => ({alt: alt.value, neu: neu.value}), "Passwort ändern", "Passwort geändert, andere Geräte sind abgemeldet")
@@ -215,6 +222,7 @@ ${wege.flatMap(k => FELDER[k].map(f => `      ${k.toUpperCase()}_${f.toUpperCase
     neustart: [neustart, "RUSH kann den Container des Brokers über einen kleinen Helfer neu starten."],
     hosts: [() => hostHelfer(d.mqtt, status().hosts, kopiere), "Ein kleiner Helfer je Docker-Host schickt Prozessor, Arbeitsspeicher, Festplatten und den Zustand der Container an RUSH."],
     update: [update, "Woher neue Versionen kommen und was zuletzt lief, steht unter Versionen."],
+    feiertage: [feiertage, "Danach richten sich Zeitpläne wie self.taeglich(\"06:30\", …, nur=\"arbeitstag\") und die Bedingung „Tag“ im Baukasten. Beim Speichern starten die Skripte neu, wenn sich das Bundesland ändert."],
     passwort: [passwort, "Nach dem Ändern sind alle anderen Geräte abgemeldet."]}
 
   const [baue, erklaerung] = SEITEN[wahl]

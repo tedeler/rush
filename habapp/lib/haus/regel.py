@@ -19,14 +19,15 @@ from HABApp.mqtt.events import MqttValueUpdateEventFilter
 from HABApp.mqtt.items import MqttItem
 from HABApp.rule.scheduler.job_ctrl import OneTimeJobControl
 
-from haus import datenpunkte, influx, laeufe, laufzeit, tabellen
+from haus import datenpunkte, influx, kalender, laeufe, laufzeit, tabellen
 from haus.datenpunkte import Eintrag
+from haus.kalender import Tag
 from haus.laeufe import als_text
 from haus.tabellen import Geraet
 from haus.wandeln import FeldFehlt, Wert, Zahl, feld_lesen, schalter, zahl
 
 # Was Skripte von hier importieren
-__all__ = ["Aktion", "Geraet", "Reaktion", "Regel", "TopicReaktion", "Wert", "Zahl", "als_text", "einsetzen"]
+__all__ = ["Aktion", "Geraet", "Reaktion", "Regel", "Tag", "TopicReaktion", "Wert", "Zahl", "als_text", "einsetzen"]
 
 # Funktionen eines Skripts, die RUSH später aufruft
 Aktion = Callable[[], object]                    # ohne Werte
@@ -465,6 +466,21 @@ class Regel(HABApp.Rule):
             laeufe.schritt(self, "bedingung", text=f"Bedingung trifft nicht zu: Es ist nicht zwischen {von} und {bis} Uhr")
         return drin
 
+    def tag_ist(self, art: Tag, in_tagen: int = 0) -> bool:
+        """Ist heute so ein Tag? art: "arbeitstag", "frei", "wochenende" oder "feiertag".
+
+        "arbeitstag" ist Montag bis Freitag ohne Feiertage, "frei" ist jeder andere Tag. Das Bundesland steht in den Einstellungen
+        unter „Feiertage“, ohne zählen nur die bundesweiten.
+        in_tagen: 1 fragt nach morgen, -1 nach gestern."""
+        kalender.pruefe(art)
+        tag = datetime.date.today() + datetime.timedelta(days=in_tagen)
+        if kalender.ist(art, tag):
+            return True
+        name = kalender.feiertag(tag)
+        laeufe.schritt(self, "bedingung", text=f"Bedingung trifft nicht zu: Der {tag:%d.%m.%Y}{f' ({name})' if name else ''} ist "
+                                               f"{kalender.KEIN[art]}")
+        return False
+
     def nacheinander(self, *schritte: Aktion | float) -> None:
         """Führt Funktionen der Reihe nach aus, Zahlen sind Pausen in Sekunden. Ein neuer Aufruf beginnt von vorn."""
         if self._pause:
@@ -635,7 +651,9 @@ class Regel(HABApp.Rule):
         starte() beginnt jedes Mal von vorn, starte(60) stellt ihn vorher auf 60 Sekunden um, stoppe() hält ihn an."""
         return Timer(self, sekunden, funktion)
 
-    def _nach_plan(self, trigger: Any, name: str, funktion: Aktion) -> None:
+    def _nach_plan(self, trigger: Any, name: str, funktion: Aktion, nur: Tag | None = None) -> None:
+        if nur is not None:
+            trigger, name = trigger.only_on(kalender.nur_an(nur)), f"{name} {kalender.WANN[nur]}"
         ausloeser = laufzeit.ausloeser(self, "Zeitplan", name, funktion)
         ausloeser.uhren.append(self.run.at(trigger, laeufe.als_aufruf(self, name, funktion, ausloeser)))
 
@@ -643,14 +661,21 @@ class Regel(HABApp.Rule):
         """Ruft funktion() immer wieder in diesem Abstand auf."""
         self._nach_plan(self.run.trigger.interval(sekunden, sekunden), f"Alle {sekunden} Sekunden", funktion)
 
-    def taeglich(self, uhrzeit: str, funktion: Aktion) -> None:
-        """Ruft funktion() jeden Tag auf, uhrzeit als '07:30'."""
-        self._nach_plan(self.run.trigger.time(uhrzeit + ":00" if uhrzeit.count(":") == 1 else uhrzeit), f"Täglich {uhrzeit}", funktion)
+    def taeglich(self, uhrzeit: str, funktion: Aktion, nur: Tag | None = None) -> None:
+        """Ruft funktion() jeden Tag auf, uhrzeit als '07:30'.
 
-    def bei_sonnenaufgang(self, funktion: Aktion, versatz: float = 0) -> None:
-        """Ruft funktion() bei Sonnenaufgang auf. versatz in Sekunden, negativ heißt vorher."""
-        self._nach_plan(self.run.trigger.sunrise().offset(versatz), "Sonnenaufgang", funktion)
+        nur: "arbeitstag", "frei", "wochenende" oder "feiertag". Was sie bedeuten, steht bei tag_ist."""
+        self._nach_plan(self.run.trigger.time(uhrzeit + ":00" if uhrzeit.count(":") == 1 else uhrzeit),
+                        f"{'Um' if nur else 'Täglich'} {uhrzeit}", funktion, nur)
 
-    def bei_sonnenuntergang(self, funktion: Aktion, versatz: float = 0) -> None:
-        """Ruft funktion() bei Sonnenuntergang auf. versatz in Sekunden, negativ heißt vorher."""
-        self._nach_plan(self.run.trigger.sunset().offset(versatz), "Sonnenuntergang", funktion)
+    def bei_sonnenaufgang(self, funktion: Aktion, versatz: float = 0, nur: Tag | None = None) -> None:
+        """Ruft funktion() bei Sonnenaufgang auf. versatz in Sekunden, negativ heißt vorher.
+
+        nur: "arbeitstag", "frei", "wochenende" oder "feiertag". Was sie bedeuten, steht bei tag_ist."""
+        self._nach_plan(self.run.trigger.sunrise().offset(versatz), "Sonnenaufgang", funktion, nur)
+
+    def bei_sonnenuntergang(self, funktion: Aktion, versatz: float = 0, nur: Tag | None = None) -> None:
+        """Ruft funktion() bei Sonnenuntergang auf. versatz in Sekunden, negativ heißt vorher.
+
+        nur: "arbeitstag", "frei", "wochenende" oder "feiertag". Was sie bedeuten, steht bei tag_ist."""
+        self._nach_plan(self.run.trigger.sunset().offset(versatz), "Sonnenuntergang", funktion, nur)

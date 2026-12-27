@@ -66,6 +66,7 @@ class Einstellungen:
             "neustart": {"an": False, "url": "", "container": "mosquitto", "schluessel": secrets.token_hex(16)},
             "influx": {"url": "", "org": "", "bucket": "", "token": ""},
             "influx_weitere": {},        # {Name: wie influx}
+            "feiertage": {"land": ""},   # Schlüssel aus haus.kalender.LAENDER, leer sind es nur die bundesweiten
             "benachrichtigung": {"behoben": True, "praefix": "RUSH:", "bericht": True, "bericht_um": "08:00",
                                  "adresse": ""},             # der Oberfläche, für Links
             "email": {"an": False, "host": "", "port": 587, "sicherheit": "starttls", "nutzer": "", "passwort": "",

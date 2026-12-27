@@ -33,10 +33,11 @@ Commits auf `main` gehen über das Autoupdate nach bestandenen Tests von selbst 
 - Typen gehören dazu: `def start(self) -> None:`, `def neu(self, wert: float) -> None:`. Kann alles kommen, heißt der Typ `Wert`
   (`from haus.regel import Regel, Wert`).
 - Dazu gehört immer ein Test `skripte/tests/test_<name>.py` mit den Fixtures `broker` und `skript`. Die Zeit ist
-  simuliert: `await broker.warte(300)`, nie `sleep`.
+  simuliert: `await broker.warte(300)`, nie `sleep`. Für Arbeitstage und Feiertage legt `@pytest.mark.beginn("2026-05-14 05:00")`
+  den Beginn fest.
 - Skripte mit der letzten Zeile `# Baukasten: {...}` stammen aus der Oberfläche. Wer sie von Hand ändert, entfernt diese
   Zeile, denn der Baukasten würde die Änderung sonst überschreiben.
-- Muster stehen in `zentrale/vorlagen/`, die Befehle (`bei`, `bei_allen`, `wenn`, `gilt`, `nacheinander`, `sende`, `befehl`, `gebuendelt`, `seit`, `influx`, `timer`, `taeglich` ...) in
+- Muster stehen in `zentrale/vorlagen/`, die Befehle (`bei`, `bei_allen`, `wenn`, `gilt`, `nacheinander`, `sende`, `befehl`, `gebuendelt`, `seit`, `tag_ist`, `influx`, `timer`, `taeglich` ...) in
   `habapp/lib/haus/regel.py`. Ein neuer Befehl braucht dort einen Docstring und in `zentrale/doku.py` ein Beispiel.
 - Geräte mit einem Datenpunkt in `skripte/tabellen/datenpunkte.yml` liest und setzt ein Skript mit `self.lies(name)` und
   `self.setze(name, wert)`. Neue Datenpunkte und Szenen (`szenen.yml`) bestätigt der Mensch, sie werden nicht geraten.

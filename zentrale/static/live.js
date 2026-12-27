@@ -146,6 +146,7 @@ export async function live(e, s, {filter, kopf, status, hole, uebersetze, sende,
   const mitEinheit = x => { if (x.menge == null) { x.einheit = String([3600, 60, 1].find(n => x.sekunden % n === 0)); x.menge = x.sekunden / x.einheit } return x }
   const ARTEN = {
     nachricht: nachrichtKarte, zeitfenster: (n, x, i) => karte(n, x, i, "Uhrzeit", h("div", {class: "zwei"}, feld("Von", text(x, "von", {type: "time"})), feld("Bis", text(x, "bis", {type: "time"})))),
+    tag: (n, x, i) => karte(n, x, i, "Tag", feld("Heute ist", wahl(x, "tag", [["arbeitstag", "Arbeitstag"], ["frei", "freier Tag"], ["wochenende", "Wochenende"], ["feiertag", "Feiertag"]]), "Arbeitstag ist Montag bis Freitag ohne Feiertage, frei ist jeder andere. Das Bundesland steht in den Einstellungen.")),
     uhrzeit: (n, x, i) => karte(n, x, i, "Täglich", feld("Uhrzeit", text(x, "uhrzeit", {type: "time"}))),
     sonne: (n, x, i) => karte(n, x, i, "Sonne", h("div", {class: "zwei"}, feld("Ereignis", wahl(x, "ereignis", [["aufgang", "Sonnenaufgang"], ["untergang", "Sonnenuntergang"]])), feld("Versatz in Minuten", text(x, "versatz", {type: "number", min: -720, max: 720}), "Negativ heißt vorher"))),
     alle: (n, x, i) => karte(n, mitEinheit(x), i, "Regelmäßig", zeitwahl(x, "Alle")),
@@ -153,7 +154,7 @@ export async function live(e, s, {filter, kopf, status, hole, uebersetze, sende,
     senden: (n, x, i) => { const w = h("textarea", {rows: 2, spellcheck: "false", oninput: () => { x.wert = w.value; geaendert() }}); w.value = x.wert; return karte(n, x, i, "Nachricht senden", feld("Topic", text(x, "topic")), feld("Inhalt", w, plan.ausloeser.length && plan.ausloeser.every(a => a.art === "nachricht") ? "{wert} setzt den Wert des Auslösers ein." : null), an(x, "behalten", "Am Broker speichern", "Neue Empfänger bekommen den Wert dann sofort.")) }}
   const leereNachricht = {art: "nachricht", topic: "", feld: "", beispiel: "", vergleich: "gleich", wert: "", einmal: false}
   const DAZU = {ausloeser: [["Nachricht", leereNachricht], ["Uhrzeit", {art: "uhrzeit", uhrzeit: "07:30"}], ["Sonne", {art: "sonne", ereignis: "untergang", versatz: "0"}], ["Regelmäßig", {art: "alle", sekunden: 900}]],
-    bedingungen: [["Nachricht", leereNachricht], ["Uhrzeit", {art: "zeitfenster", von: "22:00", bis: "06:00"}]], aktionen: [["Nachricht", {art: "senden", topic: "", wert: "ON", behalten: false}], ["Warten", {art: "warten", sekunden: 300}]]}
+    bedingungen: [["Nachricht", leereNachricht], ["Uhrzeit", {art: "zeitfenster", von: "22:00", bis: "06:00"}], ["Tag", {art: "tag", tag: "arbeitstag"}]], aktionen: [["Nachricht", {art: "senden", topic: "", wert: "ON", behalten: false}], ["Warten", {art: "warten", sekunden: 300}]]}
   const block = (name, titel, hilfe) => h("section", {}, h("h3", {}, titel), !plan[name].length && h("p", {class: "hilfe"}, hilfe),
     plan[name].length > 0 && h("ol", {class: "karten"}, plan[name].map((x, i) => (ARTEN[x.art] || nachrichtKarte)(name, x, i))),
     h("div", {class: "reihe dazu"}, DAZU[name].map(([t, x]) => knopf("+ " + t, () => { plan[name].push({...x}); geaendert(true) }, {art: "blass"}))))

@@ -8,6 +8,7 @@ import re
 from collections.abc import Callable, Iterator
 from typing import Any
 
+from haus.kalender import TAGE
 from haus.regel import als_text, einsetzen, passt
 from haus.wandeln import FeldFehlt, Wert, feld_lesen, zahl
 from zentrale.meldung import Meldung
@@ -15,6 +16,7 @@ from zentrale.statistik import schwaerze
 
 MARKE = "# Baukasten: "
 VERGLEICHE = {"gleich": "ist", "ungleich": "ist nicht", "groesser": "ist größer als", "kleiner": "ist kleiner als"}
+TAG = {"arbeitstag": "Arbeitstag", "frei": "ein freier Tag", "wochenende": "Wochenende", "feiertag": "Feiertag"}
 UHRZEIT = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
 
@@ -133,6 +135,10 @@ def pruefe(plan: dict[str, Any]) -> dict[str, Any]:
         wo = f"Bedingung {i}"
         if b.get("art") == "zeitfenster":
             bedingungen.append({"art": "zeitfenster", "von": _uhrzeit(b, "von", wo), "bis": _uhrzeit(b, "bis", wo)})
+        elif b.get("art") == "tag":
+            if b.get("tag") not in TAGE:
+                raise Meldung(f"{wo}: Bitte eine Art von Tag auswählen.", 400)
+            bedingungen.append({"art": "tag", "tag": b["tag"]})
         else:
             bedingungen.append({"art": "nachricht", **_vergleich(b, wo, True)})
     for i, a in enumerate(listen["aktionen"], 1):
@@ -181,6 +187,12 @@ def _vergleichstext(x: dict[str, Any]) -> str:
     return f"{ort} sich ändert" if x.get("einmal") else f"{ort} etwas sendet"
 
 
+def _bedingungstext(b: dict[str, Any]) -> str:
+    if b["art"] == "zeitfenster":
+        return f"es zwischen {b['von']} und {b['bis']} Uhr ist"
+    return f"heute {TAG[b['tag']]} ist" if b["art"] == "tag" else _vergleichstext(b)
+
+
 def beschreibung(plan: dict[str, Any]) -> str:
     wann: dict[str, Callable[[dict[str, Any]], str]] = {
             "nachricht": _vergleichstext, "uhrzeit": lambda a: f"es {a['uhrzeit']} Uhr ist",
@@ -189,9 +201,7 @@ def beschreibung(plan: dict[str, Any]) -> str:
                 f" ({abs(a['versatz'])} Minuten {'davor' if a['versatz'] < 0 else 'danach'})" if a["versatz"] else "")}
     teile = ["Wenn " + " oder ".join(wann[a["art"]](a) for a in plan["ausloeser"])]
     if plan["bedingungen"]:
-        teile.append("und nur, solange " + " und ".join(
-            f"es zwischen {b['von']} und {b['bis']} Uhr ist" if b["art"] == "zeitfenster" else _vergleichstext(b)
-            for b in plan["bedingungen"]))
+        teile.append("und nur, solange " + " und ".join(map(_bedingungstext, plan["bedingungen"])))
     teile.append("dann " + ", ".join(
         f"{dauertext(a['sekunden'])} warten" if a["art"] == "warten" else f"{a['wert'] or 'leer'} an {a['topic']}"
         for a in plan["aktionen"]))
@@ -245,6 +255,7 @@ def skript(plan: dict[str, Any], datei: str, typen: bool = True) -> str:
     z += ["", f"    def ausfuehren(self, {'wert: Wert = None) -> None' if typen else 'wert=None)'}:"]
     for b in plan["bedingungen"]:
         ruf = f"self.uhrzeit_zwischen({s(b['von'])}, {s(b['bis'])})" if b["art"] == "zeitfenster" else \
+            f"self.tag_ist({s(b['tag'])})" if b["art"] == "tag" else \
             f"self.gilt({s(b['topic'])}{_argumente(b)})"
         z += [f"        if not {ruf}:", "            return"]
     if any(a["art"] == "warten" for a in plan["aktionen"]):
@@ -346,6 +357,8 @@ def test(plan: dict[str, Any], datei: str) -> str:
         ohne = sorted(aus & benutzt)
         if any(b["art"] == "zeitfenster" for b in plan["bedingungen"]):
             ohne.append("uhrzeit_zwischen")
+        if any(b["art"] == "tag" for b in plan["bedingungen"]):
+            ohne.append("tag_ist")
         z += ["", "", f"async def test_ausloeser_{i}(broker, skript{', ohne' if ohne else ''}):"]
         if ohne:
             z.append(f"    ohne({', '.join(map(s, ohne))})   # sonst hinge der Test von der Uhrzeit ab")

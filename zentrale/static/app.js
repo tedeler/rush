@@ -611,6 +611,7 @@ const CREDITS = [
     "Von dort stammen die Ideen für Befehle mit Bestätigung, gebündelte Meldungen, das Alter eines Werts, Senden nur bei Änderung, Zeitfenster mit Sonnenstand, Ordner für Skripte, die Seite Laufzeit und Szenen, die sich als Topic speichern, prüfen und wiederherstellen lassen. In RUSH sind sie neu geschrieben, Code aus she ist nicht enthalten."]]],
   ["Darauf baut RUSH auf", [
     ["HABApp", "https://github.com/spacemanspiff2007/HABApp", "spacemanspiff2007", "EUPL-1.2", "Führt die Skripte aus."],
+    ["holidays", "https://github.com/vacanza/holidays", "Vacanza und Mitwirkende", "MIT", "Kennt die Feiertage der Bundesländer."],
     ["CodeMirror", "https://codemirror.net", "Marijn Haverbeke und Mitwirkende", "MIT", "Der Editor für Skripte und Tests."],
     ["Jedi", "https://github.com/davidhalter/jedi", "David Halter und Mitwirkende", "MIT", "Vorschläge und Beschreibungen im Editor."],
     ["Pyflakes", "https://github.com/PyCQA/pyflakes", "Python Code Quality Authority", "MIT", "Fehler im Quelltext, noch während du schreibst."],

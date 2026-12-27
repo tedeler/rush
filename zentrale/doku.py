@@ -135,6 +135,14 @@ def start(self) -> None:
 def licht_an(self, wert: Wert) -> None:
     if self.uhrzeit_zwischen("sonnenuntergang-30", "06:00"):
         self.sende("haus/flur/licht/set", "ON")
+''',
+        "tag_ist": '''
+def start(self) -> None:
+    self.taeglich("21:00", self.erinnere)
+
+def erinnere(self) -> None:
+    if self.tag_ist("arbeitstag", in_tagen=1):      # ist morgen Arbeitstag?
+        self.sende("haus/flur/anzeige/set", "Wecker stellen")
 '''}),
     ("Senden", "Werte liegen unter `haus/raum/größe` und werden behalten. "
      "Befehle gehen an dasselbe Topic mit `/set` und werden nie behalten.",
@@ -194,7 +202,8 @@ def melde(self) -> None:
 ''',
         "taeglich": '''
 def start(self) -> None:
-    self.taeglich("07:30", self.hoch)
+    self.taeglich("06:30", self.hoch, nur="arbeitstag")
+    self.taeglich("08:30", self.hoch, nur="frei")      # Wochenende und Feiertage, das Bundesland steht in den Einstellungen
 
 def hoch(self) -> None:
     self.sende("haus/wohnzimmer/rollladen/set", 100)
@@ -265,6 +274,8 @@ TESTEN = [
     ["influx", "Was das Skript nach InfluxDB schreibt, als Liste von (Messung, Tags, Felder)."],
     ["geraete()", "Was `erkenne` gefunden hat, nach Titel."],
     ['ohne("taeglich")', "Schaltet Befehle ab, damit der Test nicht von der Uhrzeit abhängt."],
+    ['@pytest.mark.beginn("2026-05-14 05:00")', "Über dem Test: Er beginnt zu dieser Zeit statt jetzt, für Arbeitstage und Feiertage. "
+     "Dazu oben `import pytest`. In Tests zählen nur die bundesweiten Feiertage."],
 ]
 
 

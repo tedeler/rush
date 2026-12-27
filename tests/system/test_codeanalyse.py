@@ -81,7 +81,7 @@ def _mit_pfad(zeile: str) -> tuple[str, str, int]:
 def test_doku_beim_zeigen() -> None:
     assert codeanalyse.doku(*_mit_pfad("self.se|it('haus/a')"))["titel"] == "seit(topic: str, meldung: bool = False) -> float | None"
     d = codeanalyse.doku(*_mit_pfad("self.ta|eglich('07:30', self.ohne)"))
-    assert d["titel"] == "taeglich(uhrzeit: str, funktion: Aktion)" and "07:30" in d["doku"]
+    assert d["titel"] == "taeglich(uhrzeit: str, funktion: Aktion, nur: Tag | None = None)" and "07:30" in d["doku"]
 
 
 def test_vorlagen_und_baukasten_sind_sauber() -> None:

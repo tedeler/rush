@@ -10,10 +10,11 @@ import re
 import tokenize
 from token import tok_name
 
+from haus.kalender import TAGE
 from zentrale.codeanalyse import befehle
 
 ALLGEMEIN = {"ON", "OFF", "on", "off", "true", "false", "set", "get", "state", "haus", "tele", "stat", "cmnd", "+", "#", "",
-             "utf-8", "sonnenaufgang", "sonnenuntergang", "__main__"}
+             "utf-8", "sonnenaufgang", "sonnenuntergang", "__main__", *TAGE}
 FEST = {"self", "wert", "topic", "start", "broker", "skript", "influx", "ohne", "caplog", "log", "run", "Regel", "Wert"}
 TEXT = re.compile(r"([a-zA-Z]*)(\"\"\"|'''|\"|')(.*)\2", re.S)
 PLATZHALTER = re.compile(r"(?<![^\W_])(?:(?:teil|text|name|funktion|test_funktion|Klasse|Kommentar)\d+|900\d{4})(?!\w)")
