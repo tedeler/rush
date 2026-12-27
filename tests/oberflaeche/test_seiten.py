@@ -262,12 +262,13 @@ async def test_grenzwert_anlegen_aendern_loeschen(seite: "Page", rush: Umgebung)
     await expect(d.get_by_role("alert")).to_contain_text("ist keine Zahl")
     await d.get_by_label("Warnung über").fill("-15,5")
     await d.get_by_label("Einheit").fill("°C")
+    await d.get_by_label("Kritisches sofort melden").uncheck()
     await d.get_by_role("button", name="Testen und live schalten").click()
     await expect(d).to_have_count(0, timeout=60000)
     zeile = seite.locator("li", has_text="haus/keller/truhe")
     await expect(zeile).to_contain_text("Noch keine Meldung")
     assert rush.api("tabellen")["grenzwerte"] == [
-        {"name": "truhe", "topic": "haus/keller/truhe", "warnung_ueber": -15.5, "einheit": "°C"}]
+        {"name": "truhe", "topic": "haus/keller/truhe", "warnung_ueber": -15.5, "einheit": "°C", "sofort": False}]
     await zeile.get_by_role("button", name="truhe").click()
     await seite.get_by_role("dialog").get_by_role("button", name="Löschen").click()
     await expect(zeile).to_have_count(0, timeout=60000)

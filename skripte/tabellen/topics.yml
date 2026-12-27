@@ -7,6 +7,7 @@
 #     typ: zahl                       # zahl | schalter (ON/OFF) | text
 #     optionen: {min: -30, max: 60}   # zahl: faktor, versatz, min, max, stellen | schalter: an, aus
 #     stumm_nach: 3600                # Alarm, wenn so viele Sekunden nichts Brauchbares kommt
+#     sofort: false                   # Ausfall nur im Tagesbericht melden
 #     beispiele:                      # echte Nachrichten, laufen als Test mit
 #       - {roh: '{"AM2301":{"Temperature":21.5}}', wert: 21.5}
 #

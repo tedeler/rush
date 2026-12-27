@@ -146,13 +146,13 @@ Per E-Mail oder Signal meldet RUSH sofort
 
 - jeden Fehler (`ERROR`) aus dem Protokoll. Mehrere kurz nacheinander kommen in einer Nachricht, derselbe Fehler
   höchstens alle sechs Stunden.
-- jeden Grenzwert, der kritisch ist.
-- ein Topic mit „Dann den Broker neu starten“, unter dem auch nach dem Neustart nichts ankommt.
+- jeden Ausfall eines Geräts, eines Dienstes oder einer Topic-Gruppe und jeden Grenzwert, der kritisch ist. Für jeden Eintrag
+  lässt sich das abschalten. Bei einer Gruppe mit „Dann den Broker neu starten“ kommt die Nachricht erst, wenn auch nach dem
+  Neustart nichts ankommt. Fällt etwas immer wieder aus, kommt die nächste Nachricht frühestens nach einer halben Stunde.
 
 Einmal am Tag, von Haus aus um 8:00 Uhr, kommt ein Bericht mit dem Zustand von RUSH, seinen Skripten, Diensten und Geräten,
 dazu alle Fehler und Warnungen seit dem letzten Bericht. Als E-Mail ist er gestaltet, auch für dunkle Darstellung und
-schmale Bildschirme, der reine Text liegt immer bei. Ein nicht erreichbarer Dienst ist eine Warnung und steht nur dort.
-Geht gerade kein Weg, versucht RUSH es weiter. Das Präfix am Anfang
+schmale Bildschirme, der reine Text liegt immer bei. Geht gerade kein Weg, versucht RUSH es weiter. Das Präfix am Anfang
 jeder Nachricht ist frei wählbar.
 
 Jeder Versand steht mit allen Schritten und den Antworten des Servers in den Einstellungen unter „Letzte Nachrichten“ und im

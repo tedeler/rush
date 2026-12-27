@@ -69,6 +69,11 @@ def _pruefe_dauer(wert: Any, wo: str) -> None:
         raise TabellenFehler(f"{wo}: '{wert}' ist keine positive Anzahl Sekunden")
 
 
+def _pruefe_sofort(eintrag: Eintrag, wo: str) -> None:
+    if not isinstance(eintrag.get("sofort", True), bool):
+        raise TabellenFehler(f"{wo}: sofort ist true oder false")
+
+
 def wandle(eintrag: Eintrag, roh: Wert) -> Zahl | str:
     if "feld" in eintrag:
         roh = feld_lesen(roh, eintrag["feld"])
@@ -81,7 +86,8 @@ def topics(datei: Path = ORDNER / "topics.yml") -> tuple[list[Eintrag], list[Ein
     werte, befehle, ziele = _liste(daten, "werte"), _liste(daten, "befehle"), set()
     for e in werte:
         wo = f"werte → {e.get('nach') if isinstance(e, dict) else e}"
-        _pruefe_felder(e, {"von", "nach", "typ", "beispiele"}, {"feld", "optionen", "stumm_nach"}, wo)
+        _pruefe_felder(e, {"von", "nach", "typ", "beispiele"}, {"feld", "optionen", "stumm_nach", "sofort"}, wo)
+        _pruefe_sofort(e, wo)
         _pruefe_topic(e["von"], wo)
         _pruefe_topic(e["nach"], wo)
         if not e["nach"].startswith(PREFIX) or e["von"].startswith(PREFIX):
@@ -128,7 +134,8 @@ def _pruefe_gruppen(liste: list[Any]) -> None:
     namen: set[str] = set()
     for g in liste:
         wo = f"gruppen → {g.get('name') if isinstance(g, dict) else g}"
-        _pruefe_felder(g, {"name", "topic", "stumm_nach"}, {"neustart"}, wo)
+        _pruefe_felder(g, {"name", "topic", "stumm_nach"}, {"neustart", "sofort"}, wo)
+        _pruefe_sofort(g, wo)
         _pruefe_name(g["name"], namen, wo)
         _pruefe_topicfilter(g["topic"], wo)
         _pruefe_dauer(g["stumm_nach"], wo)
@@ -148,7 +155,8 @@ def _pruefe_grenzwerte(liste: list[Any]) -> None:
     grenzen = ("kritisch_unter", "warnung_unter", "warnung_ueber", "kritisch_ueber")
     for g in liste:
         wo = f"grenzwerte → {g.get('name') if isinstance(g, dict) else g}"
-        _pruefe_felder(g, {"name", "topic"}, {"feld", "einheit", "abstand", "dauer", *grenzen}, wo)
+        _pruefe_felder(g, {"name", "topic"}, {"feld", "einheit", "abstand", "dauer", "sofort", *grenzen}, wo)
+        _pruefe_sofort(g, wo)
         _pruefe_name(g["name"], namen, wo)
         _pruefe_topicfilter(g["topic"], wo)
         for feld in (*grenzen, "abstand"):
@@ -185,7 +193,8 @@ def dienste(datei: Path = ORDNER / "dienste.yml") -> list[Eintrag]:
     namen: set[str] = set()
     for d in liste:
         wo = f"dienste → {d.get('name') if isinstance(d, dict) else d}"
-        _pruefe_felder(d, {"name"}, {"http", "tcp", "alle", "fehlversuche"}, wo)
+        _pruefe_felder(d, {"name"}, {"http", "tcp", "alle", "fehlversuche", "sofort"}, wo)
+        _pruefe_sofort(d, wo)
         _pruefe_name(d["name"], namen, wo)
         if ("http" in d) == ("tcp" in d):
             raise TabellenFehler(f"{wo}: entweder http oder tcp angeben")
