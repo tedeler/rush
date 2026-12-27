@@ -89,8 +89,12 @@ def test_schritte_ergeben_die_ganze_vorlage() -> None:
     assert code == ohne_leere(vorlage[vorlage.index("from haus.regel"):])
 
 
-def test_testhilfen_gibt_es() -> None:
+def test_testhilfen_gibt_es(pytestconfig: pytest.Config) -> None:
+    marken = [m.split("(")[0] for m in pytestconfig.getini("markers")]
     for aufruf, _ in doku.TESTEN:
+        if marke := re.match(r"@pytest\.mark\.(\w+)", aufruf):
+            assert marke[1] in marken, aufruf
+            continue
         name = re.match(r"(?:await )?(\w+)(?:\.(\w+))?", aufruf)
         assert hasattr(conftest, name[1]), aufruf
         if name[2] and name[2] != "gesendet":

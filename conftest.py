@@ -1,3 +1,4 @@
+import datetime
 import runpy
 from collections.abc import Callable
 from pathlib import Path
@@ -8,6 +9,8 @@ import pytest
 from aiomqtt import Message
 from HABApp.mqtt.mqtt_payload import get_msg_payload
 from HABApp.testing.conftest import *  # noqa: F403  (Fixtures von HABApp: simulierte Zeit und MQTT)
+from HABApp.testing.time import UserStartTimeOptions
+from whenever import Instant
 
 from haus import regel
 from haus.datenpunkte import Eintrag
@@ -25,6 +28,14 @@ def wie_vom_broker(payload: object) -> Any:
 def ort(set_scheduler_config: None) -> None:
     """Für Sonnenauf- und -untergang, wie in habapp/config.yml"""
     eascheduler.set_location(51.0, 10.0, 200.0)
+
+
+@pytest.fixture      # type: ignore[no-redef]  # ersetzt die gleichnamige von HABApp
+def user_start_time(request: pytest.FixtureRequest) -> UserStartTimeOptions:
+    """Beginn der simulierten Zeit: die letzte volle Stunde oder @pytest.mark.beginn("2026-05-14 05:00")"""
+    marke = request.node.get_closest_marker("beginn")
+    start = Instant(datetime.datetime.fromisoformat(marke.args[0]).astimezone()) if marke else Instant.now().round("hour", mode="floor")
+    return UserStartTimeOptions(start=start, keep_ticking=False)
 
 
 class Broker:

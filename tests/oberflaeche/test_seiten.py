@@ -188,7 +188,7 @@ async def oeffne_einstellung(seite: "Page", name: str) -> None:
 
 async def test_jede_einstellung_hat_eine_seite(seite: "Page") -> None:
     for name in ("MQTT-Broker", "InfluxDB", "GitHub", "Gitea", "KI-Hilfe", "Was gemeldet wird", "E-Mail", "Signal", "Neustart des Brokers",
-                 "Autoupdate", "Passwort"):
+                 "Autoupdate", "Feiertage", "Passwort"):
         await oeffne_einstellung(seite, name)
         await expect(seite.locator("main form").get_by_role("button").first).to_be_visible()
 
@@ -200,6 +200,27 @@ async def test_tagesbericht_einstellen(seite: "Page", rush: Umgebung) -> None:
     await expect(seite.get_by_text("Gespeichert", exact=True)).to_be_visible()
     gespeichert = rush.api("einstellungen")["benachrichtigung"]
     assert gespeichert["bericht"] and gespeichert["bericht_um"] == "07:30"
+
+
+async def test_bundesland_waehlen(seite: "Page", rush: Umgebung) -> None:
+    await oeffne_einstellung(seite, "Feiertage")
+    await expect(seite.locator("main")).not_to_contain_text("Reformationstag")
+    await seite.get_by_label("Bundesland").select_option(label="Sachsen")
+    await seite.get_by_role("button", name="Speichern").click()
+    await expect(seite.locator("main")).to_contain_text("Reformationstag")
+    assert rush.api("einstellungen")["feiertage"]["land"] == "SN"
+    warte_bis(lambda: rush.status()["motor"]["zustand"] == "läuft")
+
+
+async def test_baukasten_kennt_arbeitstage(seite: "Page") -> None:
+    await seite.goto(seite.url.split("#")[0] + "#live")
+    kasten = seite.get_by_label("Baukasten")
+    await kasten.get_by_role("button", name="+ Uhrzeit").first.click()
+    await kasten.get_by_role("button", name="+ Tag").click()
+    await kasten.get_by_label("Heute ist").select_option(label="freier Tag")
+    await kasten.locator("section").last.get_by_role("button", name="+ Nachricht").click()
+    await kasten.get_by_label("Topic").fill("haus/probe/set")
+    await expect(kasten).to_contain_text("Wenn es 07:30 Uhr ist, und nur, solange heute ein freier Tag ist, dann ON an haus/probe/set.")
 
 
 async def test_stack_fuer_den_ausfallwaechter(seite: "Page", rush: Umgebung) -> None:
