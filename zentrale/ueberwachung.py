@@ -101,7 +101,7 @@ class Ueberwachung:
         for name, w in self.grenzwerte.items():
             w.pruefe(jetzt)
             if w.zustand != "unbekannt":
-                self.stoerungen.setze(f"grenzwert/{name}", name, w.zustand, w.grund, wort="kritisch")
+                self.stoerungen.setze(f"grenzwert/{name}", name, w.zustand, w.grund, w.eintrag.get("sofort", True), "kritisch")
         for name, d in self.dienste.items():
             if not d["laeuft"] and jetzt >= d["naechste"]:
                 d.update(laeuft=True, naechste=jetzt + d["eintrag"].get("alle", 60))
@@ -226,4 +226,6 @@ class Ueberwachung:
         if neu == s["zustand"]:
             return
         s.update(zustand=neu, zeit=self.uhr())
-        self.stoerungen.setze(pfad, pfad.partition("/")[2], neu, grund, sofort=False)
+        art, _, name = pfad.partition("/")
+        self.stoerungen.setze(pfad, name, neu, grund, s["eintrag"].get("sofort", True),
+                              "nicht erreichbar" if art == "dienst" else "meldet sich nicht")

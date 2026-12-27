@@ -1,4 +1,5 @@
 # Dienste, deren Erreichbarkeit geprüft wird. alle: Sekunden (60), fehlversuche bis zum Alarm (3).
+# sofort: false meldet einen Ausfall nur im Tagesbericht. Das gilt auch für gruppen und grenzwerte.
 #   - {name: gitea, http: 'https://gitea.example.org/'}
 #   - {name: mosquitto, tcp: '192.168.1.10:1883'}
 dienste: []

@@ -69,7 +69,7 @@ class Zentrale:
         self.ki = Ki(self.einstellungen)
         self.stoerungen = Stoerungen(self.protokoll, self.alarme)
         self.waechter = Waechter(self.protokoll, self.einstellungen, self.beobachter,
-                                 lambda: self.repo.datei("main", DIENSTE), alarme=self.alarme)
+                                 lambda: self.repo.datei("main", DIENSTE), self.stoerungen)
         self.hosts = Hosts(DATEN / "hosts.json", self.stoerungen, self.melde)
         self.ueberwachung = Ueberwachung(self.protokoll, self.einstellungen, self.beobachter, self.stoerungen, LAUF / "tabellen",
                                          hosts=self.hosts)

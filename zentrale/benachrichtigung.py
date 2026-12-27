@@ -21,6 +21,7 @@ TAKT = 5
 SAMMELN, SAMMELN_VIEL = 10, 600          # ein Fehler zieht oft weitere nach sich, die kommen in eine Nachricht
 VIELE = 6                                # so viele Nachrichten in einer Stunde, dann wird länger gesammelt
 PAUSE = 6 * 3600                         # derselbe Fehler frühestens danach wieder sofort, sonst nur im Bericht
+PAUSE_AUSFALL = 1800                     # was zwischendurch wieder in Ordnung war, frühestens danach noch einmal
 VERSUCH, VERSUCH_MAX = 60, 1800          # Abstand der Versuche, wenn kein Kanal geht
 JE_KANAL = 10                            # so viele Zustellungen bleiben zum Nachsehen
 HOECHSTENS = 200                         # verschiedene Meldungen zwischen zwei Berichten
@@ -197,6 +198,7 @@ class Benachrichtiger:
                       "tagebuch": {},            # {Kennung: alles seit dem letzten Bericht}
                       "gemeldet": {},            # {Kennung: {"zeit", "seither"}}, wann ein Fehler sofort hinausging
                       "offen": {},               # {Problem: Titel}, gemeldet und noch nicht wieder in Ordnung
+                      "spaeter": {},             # {Problem: Meldung}, noch in der Pause und seitdem nicht behoben
                       "wartend": [], "behoben": []}
         try:
             alt = lies_json(datei)
@@ -251,7 +253,7 @@ class Benachrichtiger:
     async def runde(self) -> None:
         async with self._schloss:
             jetzt = self.uhr()
-            if self._ordne_ein(jetzt):
+            if self._ordne_ein(jetzt) | self._hole_nach(jetzt):
                 self._sichere()
             await self._sofort(jetzt)
             if self._bericht_faellig(jetzt):
@@ -280,26 +282,43 @@ class Benachrichtiger:
             if problem:
                 d["behoben"] = [x for x in d["behoben"] if x["problem"] != problem]
             alt = d["gemeldet"].get(k)
-            if alt and jetzt - alt["zeit"] < PAUSE:
+            meldung = {"quelle": b["quelle"], "zeit": b["zeit"], "text": kuerze(b["text"]), "titel": kern(b), "problem": problem,
+                       "vorher": alt["seither"] if alt else 0}
+            erneut = problem and problem not in d["offen"] and not any(x["problem"] == problem for x in d["wartend"])
+            if alt and jetzt - alt["zeit"] < (PAUSE_AUSFALL if erneut else PAUSE):
                 alt["seither"] += 1
+                if erneut:
+                    d["spaeter"][problem] = {**meldung, "kennung": k, "ab": alt["zeit"] + PAUSE_AUSFALL}
                 continue
-            d["wartend"] = [*d["wartend"], {
-                "quelle": b["quelle"], "zeit": b["zeit"], "text": kuerze(b["text"]), "titel": kern(b), "problem": problem,
-                "vorher": alt["seither"] if alt else 0}][-HOECHSTENS:]
-            d["gemeldet"][k] = {"zeit": jetzt, "seither": 0}
+            self._reihe_ein(k, meldung, jetzt)
         d["gemeldet"] = {k: g for k, g in d["gemeldet"].items() if jetzt - g["zeit"] < 7 * 86400}
         return True
 
+    def _reihe_ein(self, k: str, meldung: dict[str, Any], jetzt: float) -> None:
+        self.daten["wartend"] = [*self.daten["wartend"], meldung][-HOECHSTENS:]
+        self.daten["gemeldet"][k] = {"zeit": jetzt, "seither": 0}
+
+    def _hole_nach(self, jetzt: float) -> bool:
+        """Was nach der Pause immer noch gestört ist, geht jetzt hinaus."""
+        faellig = [p for p, m in self.daten["spaeter"].items() if jetzt >= m["ab"]]
+        for p in faellig:
+            m = self.daten["spaeter"].pop(p)
+            self._reihe_ein(m["kennung"], {k: w for k, w in m.items() if k not in ("kennung", "ab")}, jetzt)
+        return bool(faellig)
+
     def _behoben(self, problem: str, b: dict[str, Any]) -> None:
-        titel = self.daten["offen"].pop(problem, None)
+        self.daten["spaeter"].pop(problem, None)
+        # Auch was noch gar nicht verschickt ist, dann steht beides in derselben Nachricht
+        wartet = next((m["titel"][:150] for m in self.daten["wartend"] if problem and m["problem"] == problem), None)
+        titel = self.daten["offen"].pop(problem, None) or wartet
         if titel and self.einstellungen["benachrichtigung"]["behoben"]:
             self.daten["behoben"].append({"problem": problem, "titel": titel, "text": b["text"], "zeit": b["zeit"]})
 
     async def _sofort(self, jetzt: float) -> None:
         d = self.daten
         if not self.aktive():
-            if d["wartend"] or d["behoben"] or d["offen"]:
-                d.update(wartend=[], behoben=[], offen={})
+            if d["wartend"] or d["behoben"] or d["offen"] or d["spaeter"]:
+                d.update(wartend=[], behoben=[], offen={}, spaeter={})
                 self._sichere()
             self.fehler = {}
             return
@@ -313,8 +332,9 @@ class Benachrichtiger:
         if not await self._sende(betreff, text, jetzt):
             return
         self._verschickt.append(jetzt)
+        schon = {b["problem"] for b in behoben}
         for b in neu:
-            if b["problem"]:
+            if b["problem"] and b["problem"] not in schon:
                 d["offen"][b["problem"]] = b["titel"][:150]
         d.update(wartend=[], behoben=[])
         self._sichere()

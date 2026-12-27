@@ -136,6 +136,36 @@ async def test_wieder_in_ordnung(b: SimpleNamespace) -> None:
     assert len(b.mails) == 3
 
 
+async def test_erneuter_ausfall_kommt_nach_kurzer_pause(b: SimpleNamespace) -> None:
+    def wechsel(gestoert: bool) -> None:
+        b.log("ERROR" if gestoert else "INFO", f"gitea: {'nicht erreichbar' if gestoert else 'ok'}", problem="dienst/gitea")
+    for _ in range(4):                     # flattert zehn Minuten lang
+        wechsel(True)
+        await b.warte(75)
+        wechsel(False)
+        await b.warte(75)
+    assert len(b.mails) == 2               # der erste Ausfall und sein Ende
+    wechsel(True)                          # und bleibt dann weg
+    await b.warte(900)
+    assert len(b.mails) == 2
+    b.neu()                                # auch über einen Neustart hinweg
+    await b.warte(600)
+    assert len(b.mails) == 3 and "nicht erreichbar" in b.mails[2][0]
+    wechsel(False)
+    await b.warte(20)
+    assert b.mails[3][0].startswith("RUSH: Wieder in Ordnung")
+
+
+async def test_behoben_bevor_die_nachricht_hinausging(b: SimpleNamespace) -> None:
+    b.kanaele["email"].fehler = "kaputt"
+    b.log("ERROR", "gitea: nicht erreichbar", problem="dienst/gitea")
+    await b.warte(120)
+    b.log("INFO", "gitea: ok", problem="dienst/gitea")
+    b.kanaele["email"].fehler = None
+    await b.warte(300)
+    assert len(b.mails) == 1 and "Wieder in Ordnung:" in b.mails[0][1] and b.x.daten["offen"] == {}
+
+
 async def test_versand_meldet_sich_nie_selbst(b: SimpleNamespace) -> None:
     b.kanaele["email"].fehler = "Der Postausgangsserver antwortet nicht"
     b.log("ERROR", "Erster Fehler")

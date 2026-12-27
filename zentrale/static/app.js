@@ -404,13 +404,14 @@ function uebersetze(w, danach, alt) {
   const stumm = h("select", {}, [["", "Nicht überwachen"], [300, "Alarm nach 5 Minuten"], [900, "Alarm nach 15 Minuten"], [3600, "Alarm nach 1 Stunde"], [21600, "Alarm nach 6 Stunden"], [86400, "Alarm nach 1 Tag"]].map(([k, t]) => h("option", {value: k, selected: String(k) === String(w.stumm_nach ?? "")}, t)))
   if (w.stumm_nach && !stumm.querySelector(":checked")?.value) stumm.append(h("option", {value: w.stumm_nach, selected: true}, "Alarm nach " + dauer(w.stumm_nach)))
   const zahlen = h("div", {class: "zwei"}, feld("Faktor", faktor, "0,1 macht aus 215 die 21,5"), feld("Versatz", versatz), feld("Kleinster gültiger Wert", min), feld("Größter gültiger Wert", max)), schalt = h("div", {class: "zwei"}, feld("Heißt ON", an, "Mit Komma getrennt"), feld("Heißt OFF", aus, "Mit Komma getrennt"))
+  const melde = sofortHaken(w), meldeZeile = () => melde.hidden = !stumm.value; stumm.addEventListener("change", meldeZeile); meldeZeile()
   const zeigt = h("div", {class: "kasten", "aria-live": "polite"}); let ergebnis = null, lauf = 0
   const num = e => { const t = e.value.trim().replace(",", "."); if (!t) return undefined; if (isNaN(t)) throw new Error(`„${e.value}“ ist keine Zahl`); return Number(t) }
   const worte = e => { const l = e.value.split(",").map(x => x.trim()).filter(Boolean); return l.length ? l : undefined }
   const eintrag = () => {
     const opt = typ.value === "zahl" ? {faktor: num(faktor), versatz: num(versatz), min: num(min), max: num(max), stellen: o.stellen} : typ.value === "schalter" ? {an: worte(an), aus: worte(aus)} : {}
     const p = Object.fromEntries(Object.entries(opt).filter(([, v]) => v !== undefined))
-    return {von: von.value.trim(), ...(feldwahl.value && !feldzeile.hidden ? {feld: feldwahl.value} : {}), nach: nach.value.trim(), typ: typ.value, ...(Object.keys(p).length ? {optionen: p} : {}), ...(stumm.value ? {stumm_nach: Number(stumm.value)} : {})}
+    return {von: von.value.trim(), ...(feldwahl.value && !feldzeile.hidden ? {feld: feldwahl.value} : {}), nach: nach.value.trim(), typ: typ.value, ...(Object.keys(p).length ? {optionen: p} : {}), ...(stumm.value ? {stumm_nach: Number(stumm.value), ...sofortWert(melde)} : {})}
   }
   const rate = v => typeof v === "number" || /^-?[\d.,]+\s*\S{0,5}$/.test(v) ? "zahl" : typeof v === "boolean" || SCHALT.test(v) ? "schalter" : "text"
   const felderNeu = wahl => { const f = flach(roh.value); feldzeile.hidden = !f.length; setze(feldwahl, f.map(x => h("option", {value: x.feld, selected: x.feld === wahl}, `${x.feld} = ${x.wert}`))); if (!wahl && f.length) { const erste = f.find(x => rate(x.wert) !== "text" && !/time|id$/i.test(x.feld)); if (erste) feldwahl.value = erste.feld } }
@@ -425,7 +426,7 @@ function uebersetze(w, danach, alt) {
   }
   felderNeu(w.feld)
   if (!w.typ && roh.value) typ.value = rate(wert())
-  const inhalt = h("div", {style: "display:grid;gap:16px"}, feld("Altes Topic", von), feld("Beispielnachricht", roh, "Wird als Test gespeichert"), feldzeile, h("div", {class: "zwei"}, feld("Art", typ), feld("Bei Funkstille", stumm)), feld("Neues Topic", nach, "Nach dem Muster haus/raum/größe, zum Beispiel haus/bad/temperatur"), h("details", {open: !!w.optionen}, h("summary", {}, "Umrechnen und prüfen"), h("div", {style: "margin-top:12px"}, zahlen, schalt)), zeigt)
+  const inhalt = h("div", {style: "display:grid;gap:16px"}, feld("Altes Topic", von), feld("Beispielnachricht", roh, "Wird als Test gespeichert"), feldzeile, h("div", {class: "zwei"}, feld("Art", typ), feld("Bei Funkstille", stumm)), melde, feld("Neues Topic", nach, "Nach dem Muster haus/raum/größe, zum Beispiel haus/bad/temperatur"), h("details", {open: !!w.optionen}, h("summary", {}, "Umrechnen und prüfen"), h("div", {style: "margin-top:12px"}, zahlen, schalt)), zeigt)
   roh.addEventListener("input", () => { felderNeu(feldwahl.value); if (!w.typ) typ.value = rate(wert()) }); feldwahl.addEventListener("change", () => { if (!w.typ) typ.value = rate(wert()) })
   inhalt.addEventListener("input", rechne); inhalt.addEventListener("change", rechne); rechne()
   dialog(alt ? "Übersetzung ändern" : "Topic vereinheitlichen", inhalt, {ja: "Testen und live schalten",
@@ -491,12 +492,14 @@ async function alsText(danach) {
   dialog("Dienste, Gruppen und Grenzwerte als Text", [feld("dienste.yml", text)], {ja: "Testen und live schalten",
     tun: async () => { if (!fertig(await api("speichern", {aenderungen: [{pfad, inhalt: text.value, blob: d.blob}]}))) return false; await danach() }})
 }
+const sofortHaken = (e, text = "Ausfall sofort melden") => haken(text, e.sofort !== false, "Sonst steht es nur im Tagesbericht.")
+const sofortWert = melde => melde.eingabe.checked ? {} : {sofort: false}
 function gruppe(g, danach, alt) {
   const name = h("input", {value: g.name || "", required: true, pattern: "[\\p{L}\\p{N}_\\-]+", title: "Buchstaben, Ziffern, - und _", placeholder: "hauptzaehler"}), topic = h("input", {value: g.topic || "", required: true, spellcheck: "false", placeholder: "shelly/status/#"})
-  const zeit = h("input", {type: "number", min: 10, max: 604800, value: g.stumm_nach ?? 600, required: true}), neu = haken("Dann den Broker neu starten", !!g.neustart, "Hilft, wenn der Broker hängt. Trennt kurz alle Geräte.")
-  dialog(alt ? "Gruppe ändern" : "Topic-Gruppe überwachen", [feld("Name", name), feld("Topics", topic, "Mit # am Ende zählt alles darunter. Es genügt, wenn eines davon sendet."), feld("Alarm nach … Sekunden ohne Nachricht", zeit), neu], {ja: "Testen und live schalten",
+  const zeit = h("input", {type: "number", min: 10, max: 604800, value: g.stumm_nach ?? 600, required: true}), neu = haken("Dann den Broker neu starten", !!g.neustart, "Hilft, wenn der Broker hängt. Trennt kurz alle Geräte. Eine Nachricht kommt dann nur, wenn der Neustart nicht hilft."), melde = sofortHaken(g)
+  dialog(alt ? "Gruppe ändern" : "Topic-Gruppe überwachen", [feld("Name", name), feld("Topics", topic, "Mit # am Ende zählt alles darunter. Es genügt, wenn eines davon sendet."), feld("Alarm nach … Sekunden ohne Nachricht", zeit), neu, melde], {ja: "Testen und live schalten",
     links: alt && (zu => knopf("Löschen", ev => mache(ev, async () => { if (fertig(await api("tabellen/gruppen", {eintrag: null, alt}), "Gelöscht")) { zu(); await danach() } }), {art: "blass gefahr"})),
-    tun: async () => { if (!fertig(await api("tabellen/gruppen", {eintrag: {name: name.value.trim(), topic: topic.value.trim(), stumm_nach: Number(zeit.value), ...(neu.eingabe.checked ? {neustart: true} : {})}, alt}))) return false; await danach() }})
+    tun: async () => { if (!fertig(await api("tabellen/gruppen", {eintrag: {name: name.value.trim(), topic: topic.value.trim(), stumm_nach: Number(zeit.value), ...(neu.eingabe.checked ? {neustart: true} : {}), ...sofortWert(melde)}, alt}))) return false; await danach() }})
 }
 function grenzwert(g, danach, alt) {
   const name = h("input", {value: g.name || "", required: true, pattern: "[\\p{L}\\p{N}_\\-]+", title: "Buchstaben, Ziffern, - und _", placeholder: "gefriertruhe"})
@@ -504,7 +507,7 @@ function grenzwert(g, danach, alt) {
   const topic = h("input", {value: g.topic || "", list: "grenzwert-topics", required: true, spellcheck: "false", autocomplete: "off", placeholder: "haus/keller/gefriertruhe"}), stelle = h("input", {value: g.feld || "", list: "grenzwert-felder", spellcheck: "false", autocomplete: "off"})
   const z = (v, p = "") => h("input", {inputmode: "decimal", value: v ?? "", placeholder: p})
   const num = e => { const t = e.value.trim().replace(",", "."); if (!t) return undefined; if (isNaN(t)) throw new Fehler(`„${e.value}“ ist keine Zahl`); return Number(t) }
-  const grenzen = Object.fromEntries(["warnung_ueber", "kritisch_ueber", "warnung_unter", "kritisch_unter"].map(k => [k, z(g[k], "keine")])), abstand = z(g.abstand, "0"), dauerFeld = h("input", {type: "number", min: 0, max: 604800, value: g.dauer ?? 0}), einheit = h("input", {value: g.einheit || "", placeholder: "°C"})
+  const grenzen = Object.fromEntries(["warnung_ueber", "kritisch_ueber", "warnung_unter", "kritisch_unter"].map(k => [k, z(g[k], "keine")])), abstand = z(g.abstand, "0"), dauerFeld = h("input", {type: "number", min: 0, max: 604800, value: g.dauer ?? 0}), einheit = h("input", {value: g.einheit || "", placeholder: "°C"}), melde = sofortHaken(g, "Kritisches sofort melden")
   const stellenzeile = feld("Feld in der Nachricht", stelle, "Nur bei JSON, zum Beispiel AM2301.Temperature")
   let lauf = 0, frist
   const sieh = async () => {
@@ -523,22 +526,22 @@ function grenzwert(g, danach, alt) {
   topic.addEventListener("input", bald); stelle.addEventListener("input", bald); sieh()
   dialog(alt ? "Grenzwert ändern" : "Grenzwert überwachen", [feld("Name", name), feld("Topic", topic, "Mit + oder # gilt die Grenze für viele Topics, zum Beispiel haus/+/batterie"), topics, stellenzeile, felder, zeigt,
     h("div", {class: "zwei"}, feld("Warnung über", grenzen.warnung_ueber), feld("Kritisch über", grenzen.kritisch_ueber), feld("Warnung unter", grenzen.warnung_unter), feld("Kritisch unter", grenzen.kritisch_unter)),
-    h("p", {class: "hilfe"}, "Kritisches kommt sofort als Nachricht, eine Warnung steht im Tagesbericht."),
-    h("div", {class: "zwei"}, feld("Einheit", einheit), feld("Alarm erst nach … Sekunden", dauerFeld, "Kurze Ausreißer zählen dann nicht")), feld("Abstand für den Rückweg", abstand, "So weit muss der Wert zurückgehen, bis es wieder OK ist")], {ja: "Testen und live schalten",
+    h("div", {class: "zwei"}, feld("Einheit", einheit), feld("Alarm erst nach … Sekunden", dauerFeld, "Kurze Ausreißer zählen dann nicht")), feld("Abstand für den Rückweg", abstand, "So weit muss der Wert zurückgehen, bis es wieder OK ist"), melde], {ja: "Testen und live schalten",
     links: alt && (zu => knopf("Löschen", ev => mache(ev, async () => { if (fertig(await api("tabellen/grenzwerte", {eintrag: null, alt}), "Gelöscht")) { zu(); await danach() } }), {art: "blass gefahr"})),
     tun: async () => {
       const werte = Object.fromEntries(Object.entries({...grenzen, abstand}).map(([k, e]) => [k, num(e)]).filter(([k, v]) => v !== undefined && (k !== "abstand" || v)))
-      if (!fertig(await api("tabellen/grenzwerte", {eintrag: {name: name.value.trim(), topic: topic.value.trim(), ...(stelle.value.trim() ? {feld: stelle.value.trim()} : {}), ...werte, ...(Number(dauerFeld.value) ? {dauer: Number(dauerFeld.value)} : {}), ...(einheit.value.trim() ? {einheit: einheit.value.trim()} : {})}, alt}))) return false
+      if (!fertig(await api("tabellen/grenzwerte", {eintrag: {name: name.value.trim(), topic: topic.value.trim(), ...(stelle.value.trim() ? {feld: stelle.value.trim()} : {}), ...werte, ...(Number(dauerFeld.value) ? {dauer: Number(dauerFeld.value)} : {}), ...(einheit.value.trim() ? {einheit: einheit.value.trim()} : {}), ...sofortWert(melde)}, alt}))) return false
       await danach()
     }})
 }
 function dienst(d, danach, alt) {
   const name = h("input", {value: d.name || "", required: true, pattern: "[\\p{L}\\p{N}_\\-]+", title: "Buchstaben, Ziffern, - und _", placeholder: "paperless"}), art = h("select", {}, h("option", {value: "http"}, "Webseite (HTTP)"), h("option", {value: "tcp", selected: !!d.tcp}, "Anderer Dienst (TCP-Port)"))
   const ziel = h("input", {value: d.http || d.tcp || "", required: true, spellcheck: "false"}), alle = h("input", {type: "number", min: 10, max: 86400, value: d.alle ?? 60, required: true}), fehl = h("input", {type: "number", min: 1, max: 100, value: d.fehlversuche ?? 3, required: true})
+  const melde = sofortHaken(d)
   const tipp = () => ziel.placeholder = art.value === "http" ? "https://paperless.example.org/" : "192.168.1.10:1883"; art.onchange = tipp; tipp()
-  dialog(alt ? "Dienst ändern" : "Dienst hinzufügen", [feld("Name", name), h("div", {class: "zwei"}, feld("Art", art), feld("Adresse", ziel)), h("div", {class: "zwei"}, feld("Prüfen alle … Sekunden", alle), feld("Alarm nach … Fehlversuchen", fehl))], {ja: "Testen und live schalten",
+  dialog(alt ? "Dienst ändern" : "Dienst hinzufügen", [feld("Name", name), h("div", {class: "zwei"}, feld("Art", art), feld("Adresse", ziel)), h("div", {class: "zwei"}, feld("Prüfen alle … Sekunden", alle), feld("Alarm nach … Fehlversuchen", fehl)), melde], {ja: "Testen und live schalten",
     links: alt && (zu => knopf("Löschen", ev => mache(ev, async () => { if (fertig(await api("tabellen/dienste", {eintrag: null, alt}), "Gelöscht")) { zu(); await danach() } }), {art: "blass gefahr"})),
-    tun: async () => { if (!fertig(await api("tabellen/dienste", {eintrag: {name: name.value.trim(), [art.value]: ziel.value.trim(), ...(alle.value !== "60" ? {alle: Number(alle.value)} : {}), ...(fehl.value !== "3" ? {fehlversuche: Number(fehl.value)} : {})}, alt}))) return false; await danach() }})
+    tun: async () => { if (!fertig(await api("tabellen/dienste", {eintrag: {name: name.value.trim(), [art.value]: ziel.value.trim(), ...(alle.value !== "60" ? {alle: Number(alle.value)} : {}), ...(fehl.value !== "3" ? {fehlversuche: Number(fehl.value)} : {}), ...sofortWert(melde)}, alt}))) return false; await danach() }})
 }
 
 // ---------- Laufzeit ----------
