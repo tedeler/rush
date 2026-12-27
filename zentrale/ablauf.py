@@ -66,9 +66,9 @@ class Zentrale:
         self.beobachter = Beobachter(self.protokoll, self.einstellungen)
         self.codehilfe = Codehilfe(self.melde)
         self.ki = Ki(self.einstellungen)
-        self.waechter = Waechter(self.protokoll, self.einstellungen, self.beobachter,
-                                 lambda: self.repo.datei("main", DIENSTE), alarme=self.alarme)
         self.stoerungen = Stoerungen(self.protokoll, self.alarme)
+        self.waechter = Waechter(self.protokoll, self.einstellungen, self.beobachter,
+                                 lambda: self.repo.datei("main", DIENSTE), self.stoerungen)
         self.ueberwachung = Ueberwachung(self.protokoll, self.einstellungen, self.beobachter, self.stoerungen, LAUF / "tabellen")
         self.benachrichtiger = Benachrichtiger(DATEN / "benachrichtigt.json", self.einstellungen, self._stand,
                                               lambda text, stufe="INFO": self.protokoll.dazu(stufe, "benachrichtigung", text))

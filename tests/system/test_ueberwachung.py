@@ -66,7 +66,7 @@ async def test_stummes_geraet(u: SimpleNamespace) -> None:
     u.empfange("tele/bad/SENSOR", '{"Time":"12:00"}')   # ohne Messwert zählt nicht
     await u.warte(2)
     assert u.werte(STATUS) == ["ok", "gestört"]
-    assert u.zeilen == [("WARNING", "ueberwachung", "bad/temperatur: gestört (seit 3600 s kein Wert)")]
+    assert u.zeilen == [("ERROR", "ueberwachung", "bad/temperatur: meldet sich nicht (seit 3600 s kein Wert)")]
     u.empfange("tele/bad/SENSOR", GUT)
     await u.warte(1)
     assert u.werte(STATUS) == ["ok", "gestört", "ok"]
@@ -118,6 +118,17 @@ async def test_dienst_erst_nach_drei_fehlern(u: SimpleNamespace) -> None:
     u.grund = None
     await u.warte(60)
     assert u.werte(status) == ["ok", "gestört", "ok"]
+
+
+@pytest.mark.parametrize("mehr,stufe", [("", "ERROR"), (", sofort: false", "WARNING")])
+async def test_ausfall_kommt_sofort_ausser_abgeschaltet(u: SimpleNamespace, mehr: str, stufe: str) -> None:
+    u.tabelle("dienste.yml", f"dienste: [{{name: gitea, http: 'https://x', fehlversuche: 1{mehr}}}]\n")
+    u.grund = "HTTP 502"
+    await u.warte(7)
+    assert u.zeilen == [(stufe, "ueberwachung", "gitea: nicht erreichbar (HTTP 502)")]
+    u.x = u.neu()                               # derselbe Ausfall nach einem Neustart von RUSH
+    await u.warte(7)
+    assert len(u.zeilen) == 1
 
 
 async def test_neue_tabelle_behaelt_den_stand(u: SimpleNamespace) -> None:

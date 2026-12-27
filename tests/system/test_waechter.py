@@ -16,6 +16,7 @@ from haus import tabellen
 from zentrale import waechter
 from zentrale.alarme import JE_EINTRAG, Alarme
 from zentrale.mqtt import Beobachter
+from zentrale.stoerungen import Stoerungen
 from zentrale.waechter import PAUSE, Waechter, rufe
 
 WURZEL = Path(__file__).parents[2]
@@ -26,7 +27,7 @@ TABELLE = """gruppen:
 
 
 @pytest.fixture
-def w(monkeypatch: pytest.MonkeyPatch) -> Any:       # Waechter mit Zusätzen: warte, zeilen, gesendet ...
+def w(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:       # Waechter mit Zusätzen: warte, zeilen, gesendet ...
     w: Any
     zeit = SimpleNamespace(jetzt=1000.0)
     gesendet, rufe_ = [], []
@@ -43,7 +44,9 @@ def w(monkeypatch: pytest.MonkeyPatch) -> Any:       # Waechter mit Zusätzen: w
     monkeypatch.setattr(waechter, "rufe", ruf)
     b = SimpleNamespace(gruppen={}, verbunden=True, verbunden_seit=1000.0, sende=sende, beobachte=lambda f: None)
     e = {"mqtt": {"host": "x", "nur_lesen": False}, "neustart": {"an": True}}
-    w = Waechter(SimpleNamespace(dazu=lambda *a, **k: w.zeilen.append((*a, k.get("problem")))), e, b, lies, lambda: zeit.jetzt)
+    protokoll: Any = SimpleNamespace(dazu=lambda *a, **k: w.zeilen.append((*a, k.get("problem"))))
+    alarme = Alarme(tmp_path / "alarme.json", lambda *a: pytest.fail(str(a)), lambda: zeit.jetzt)
+    w = Waechter(protokoll, e, b, lies, Stoerungen(protokoll, alarme), lambda: zeit.jetzt)
     w.zeilen = []
     w.gesendet, w.rufe, w.antwort, w.b, w.e = gesendet, rufe_, None, b, e
 
@@ -78,6 +81,13 @@ async def test_funkstille_startet_den_broker_neu(w: Any) -> None:
 async def test_gruppe_ohne_neustart_meldet_nur(w: Any) -> None:
     await w.warte(3700, ["shelly/#"])
     assert werte(w, "zaehler") == ["gestört"] and w.rufe == []
+    assert w.zeilen == [("ERROR", "ueberwachung", "zaehler: meldet sich nicht (3600 s keine Nachricht)", "gruppe/zaehler")]
+
+
+async def test_ohne_eingerichteten_neustart_kommt_der_ausfall_sofort(w: Any) -> None:
+    w.e["neustart"]["an"] = False
+    await w.warte(70, ["zaehler/#"])
+    assert [z[0] for z in w.zeilen] == ["ERROR"]
 
 
 async def test_broker_weg(w: Any) -> None:
@@ -244,11 +254,10 @@ def test_alarme_zuruecksetzen(tmp_path: Path) -> None:
     assert a.stand("dienst/dauert")["anzahl"] == 1 and a.stand("dienst/vorbei")["anzahl"] == 1
 
 
-async def test_gruppen_melden_alarme(w: Any, tmp_path: Path) -> None:
-    w.alarme = Alarme(tmp_path / "alarme.json", lambda *a: None)
+async def test_gruppen_melden_alarme(w: Any) -> None:
     await w.warte(70)
     await w.warte(10, ["shelly/#"])
     await w.warte(70)
-    alarme = w.alarme.stand("gruppe/shelly")["alarme"]
+    alarme = w.stoerungen.alarme.stand("gruppe/shelly")["alarme"]
     assert [bool(a["ende"]) for a in alarme] == [False, True] and "60 s" in alarme[0]["grund"]
-    assert w.alarme.stand("gruppe/zaehler")["anzahl"] == 0
+    assert w.stoerungen.alarme.stand("gruppe/zaehler")["anzahl"] == 0

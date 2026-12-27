@@ -11,10 +11,10 @@ import aiohttp
 
 from zentrale import tabellen
 from zentrale.ablage import Einstellbar, Uhr
-from zentrale.alarme import Alarme
 from zentrale.motor import Protokoll
 from zentrale.mqtt import Beobachter
 from zentrale.sensoren import Sensoren
+from zentrale.stoerungen import Stoerungen
 
 TAKT = 5
 OHNE_BROKER = 60                      # so lange darf die Verbindung fehlen
@@ -39,9 +39,9 @@ async def rufe(n: dict[str, Any], methode: str = "GET") -> str | None:
 
 class Waechter:
     def __init__(self, protokoll: Protokoll, einstellungen: Einstellbar, beobachter: Beobachter,
-                 lies_tabelle: Callable[[], Awaitable[str | None]], uhr: Uhr = time.time, alarme: Alarme | None = None) -> None:
+                 lies_tabelle: Callable[[], Awaitable[str | None]], stoerungen: Stoerungen, uhr: Uhr = time.time) -> None:
         self.protokoll, self.einstellungen, self.beobachter = protokoll, einstellungen, beobachter
-        self.lies_tabelle, self.uhr, self.alarme = lies_tabelle, uhr, alarme
+        self.lies_tabelle, self.uhr, self.stoerungen = lies_tabelle, uhr, stoerungen
         self.gruppen: list[dict[str, Any]] = []
         self.stand: dict[str, dict[str, Any]] = {}
         self.getrennt_seit: float | None = None
@@ -92,24 +92,26 @@ class Waechter:
             seit_verbindung = letzte and letzte >= self.beobachter.verbunden_seit
             zustand = "gestört" if stumm else "ok" if seit_verbindung else alt["zustand"]
             if zustand != alt["zustand"]:
-                if zustand == "gestört" or alt["zustand"] == "gestört":
-                    self.protokoll.dazu("WARNING" if stumm else "INFO", "waechter", f"{g['name']}: {zustand}" + (
-                        f" (seit {g['stumm_nach']} s keine Nachricht unter {g['topic']})" if stumm else ""),
-                        problem=None if stumm else f"gruppe/{g['name']}")
                 alt = {"zustand": zustand, "zeit": jetzt}
             neu[g["name"]] = alt
-            if self.alarme and zustand != "unbekannt":
-                self.alarme.setze(f"gruppe/{g['name']}", stumm, f"{g['stumm_nach']} s keine Nachricht")
+            sofort = g.get("sofort", True)
+            if zustand != "unbekannt":
+                # Hilft vielleicht ein Neustart, kommt die Nachricht erst, wenn auch der nichts gebracht hat
+                self.stoerungen.setze(f"gruppe/{g['name']}", g["name"], zustand, f"{g['stumm_nach']} s keine Nachricht",
+                                      sofort and not (g.get("neustart") and self._darf_neustarten()), "meldet sich nicht")
             if zustand == "ok":
                 self._vergeblich.discard(g["name"])
             elif g.get("neustart") and zustand == "gestört" and g["name"] not in self._vergeblich and (
                     self.neustart["letzter"] or jetzt) < self.beobachter.verbunden_seit <= jetzt - min(g["stumm_nach"], NACH_NEUSTART):
                 self._vergeblich.add(g["name"])
-                self.protokoll.dazu("ERROR", "waechter", f"{g['name']}: auch nach dem Neustart des Brokers kommt nichts unter "
-                                    f"{g['topic']}", problem=f"gruppe/{g['name']}")
+                self.protokoll.dazu("ERROR" if sofort else "WARNING", "waechter", f"{g['name']}: auch nach dem Neustart "
+                                    f"des Brokers kommt nichts unter {g['topic']}", problem=f"gruppe/{g['name']}" if sofort else None)
         self.stand = neu
 
     # ---- Broker neu starten ----
+
+    def _darf_neustarten(self) -> bool:
+        return bool(self.einstellungen["neustart"]["an"]) and not self.einstellungen["mqtt"]["nur_lesen"]
 
     def grund(self, jetzt: float) -> str | None:
         if self.getrennt_seit is not None:
@@ -132,7 +134,7 @@ class Waechter:
         elif n["letzter"] and jetzt - max(n["letzter"], self.getrennt_seit) >= 2 * OHNE_BROKER and "" not in self._vergeblich:
             self._vergeblich.add("")
             self.protokoll.dazu("ERROR", "waechter", "Auch nach dem Neustart keine Verbindung zum Broker", problem="broker")
-        if not e["an"] or self.einstellungen["mqtt"]["nur_lesen"] or jetzt < n["naechster"]:
+        if not self._darf_neustarten() or jetzt < n["naechster"]:
             return
         self.protokoll.dazu("WARNING", "waechter", f"Starte den Broker neu: {grund}")
         self.beobachter.neustart_bis = time.time() + 2 * OHNE_BROKER
