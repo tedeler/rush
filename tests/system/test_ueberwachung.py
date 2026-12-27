@@ -14,6 +14,7 @@ from haus import tabellen
 from haus.tabellen import TabellenFehler
 from zentrale.alarme import Alarme
 from zentrale.grenzwerte import Grenzwert
+from zentrale.ruhe import Ruhe
 from zentrale.stoerungen import Stoerungen
 from zentrale.ueberwachung import Ueberwachung, pruefe
 from zentrale.zertifikate import TAG, Gueltig, bewerte, lies
@@ -42,8 +43,10 @@ def u(tmp_path: Path) -> SimpleNamespace:
     s.b = SimpleNamespace(verbunden=True, verbunden_seit=1e9, topics={}, sende=sende)
     s.e = {"mqtt": {"nur_lesen": False}}
     s.alarme = Alarme(tmp_path / "alarme.json", lambda *a: pytest.fail(str(a)), lambda: s.jetzt)
+    s.ruhe = Ruhe(tmp_path / "stumm.json", lambda *a: None, lambda: s.jetzt)
     protokoll = SimpleNamespace(dazu=lambda *a, **k: s.zeilen.append(a))
-    s.neu = lambda: Ueberwachung(protokoll, s.e, s.b, Stoerungen(protokoll, s.alarme), tmp_path, pruefer, lambda: s.jetzt, zertifikat)
+    s.neu = lambda: Ueberwachung(protokoll, s.e, s.b, Stoerungen(protokoll, s.alarme, s.ruhe), tmp_path, pruefer, lambda: s.jetzt,
+                                 zertifikat)
     s.x = s.neu()
 
     def tabelle(name: str, text: str) -> None:

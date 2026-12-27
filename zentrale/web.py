@@ -27,6 +27,7 @@ from zentrale.hosts import TOPIC
 from zentrale.meldung import Meldung
 from zentrale.platzhalter import NichtLesbar
 from zentrale.repo import GitFehler
+from zentrale.ruhe import ALLES
 from zentrale.verbindung import Schritt, loese_auf
 from zentrale.waechter import rufe
 
@@ -35,6 +36,7 @@ VORLAGEN = Path(__file__).with_name("vorlagen")
 COOKIE, DAUER = "zentrale", 60 * 86400
 ERLAUBT = re.compile(rf"skripte/(regeln/(?:{ordner.NAME}/){{0,{ordner.TIEFE}}}[a-z][a-z0-9_]{{0,60}}\.py|tests/test_[a-z0-9_]{{1,60}}\.py|"
                      r"tabellen/(topics|dienste|datenpunkte|szenen)\.yml)")
+ARTEN = {"dienste": "dienst", "gruppen": "gruppe", "grenzwerte": "grenzwert", "werte": "geraet"}      # {Liste: Art in der Überwachung}
 OFFEN = {"/api/gesund", "/api/sitzung", "/api/einrichten", "/api/anmelden"}
 Z = web.AppKey("zentrale", Zentrale)
 CODE = web.AppKey("code", str)
@@ -243,6 +245,19 @@ async def host_entfernen(anfrage: web.Request) -> web.Response:
 @routen.post("/api/alarme/zuruecksetzen")
 async def alarme_zuruecksetzen(anfrage: web.Request) -> web.Response:
     anfrage.app[Z].alarme.setze_zurueck()
+    return web.json_response({"ok": True})
+
+
+@routen.post("/api/stumm")
+async def stummschalten(anfrage: web.Request) -> web.Response:
+    """{'pfad': 'dienst/gitea' oder '*', 'minuten': 0 hebt es auf}"""
+    z, d = anfrage.app[Z], await _daten(anfrage, "pfad", "minuten")
+    pfad, minuten = d["pfad"], d["minuten"]
+    if not isinstance(pfad, str) or not (pfad == ALLES or re.fullmatch(rf"({'|'.join(haus.ARTEN)})/.{{1,200}}", pfad)):
+        raise Meldung("Diesen Eintrag gibt es nicht.", 400)
+    if isinstance(minuten, bool) or not isinstance(minuten, (int, float)) or not 0 <= minuten <= 366 * 1440:
+        raise Meldung("Bitte eine Dauer bis zu einem Jahr angeben.", 400)
+    z.ruhe.stelle(pfad, time.time() + minuten * 60 if minuten else None)
     return web.json_response({"ok": True})
 
 
@@ -547,7 +562,7 @@ async def alle_tabellen(anfrage: web.Request) -> web.Response:
     d = tabellen.lies(await z.repo.datei("main", tabellen.DIENSTE))
     return web.json_response({"werte": t.get("werte") or [], "befehle": t.get("befehle") or [],
                               "dienste": d.get("dienste") or [], "gruppen": d.get("gruppen") or [],
-                              "grenzwerte": d.get("grenzwerte") or []})
+                              "grenzwerte": d.get("grenzwerte") or [], "wartung": d.get("wartung") or []})
 
 
 @routen.post("/api/vorschau")
@@ -576,18 +591,27 @@ async def tabelle_aendern(anfrage: web.Request) -> web.Response:
         text = tabellen.setze(await z.repo.datei("main", pfad) or tabellen.LEER.get(pfad), liste, eintrag, alt)
     except KeyError:
         raise Meldung("Diesen Eintrag gibt es nicht mehr.") from None
+    neu: dict[str, str | None] = {pfad: text}
+    name = alt if eintrag is None else eintrag.get(tabellen.SCHLUESSEL[liste])
+    umbenannt = None
+    if liste in ARTEN and alt is not None and (eintrag is None or name != alt):
+        umbenannt = _wachpfad(liste, alt), None if eintrag is None else _wachpfad(liste, name)
+        dienste = text if pfad == tabellen.DIENSTE else await z.repo.datei("main", tabellen.DIENSTE)
+        if verweise := tabellen.ersetze_verweise(dienste, *umbenannt):
+            neu[tabellen.DIENSTE] = verweise
     if pfad in tabellen.LEER:
         punkte, szenen = await _punkte_und_szenen(z, {pfad: text})
         if liste == "szenen" and eintrag and (heikel := haus.unbestaetigt(szenen[eintrag["name"]], punkte)):
             titel = ", ".join(punkte[n].get("titel") or n for n in heikel)
             raise Meldung(f"Bitte ausdrücklich bestätigen, dass die Szene auch das schaltet: {titel}", 400, heikel=heikel)
     else:
-        _pruefe_tabelle(pfad, text)
-    name = alt if eintrag is None else eintrag.get(tabellen.SCHLUESSEL[liste])
+        _pruefe_tabelle(pfad, neu[pfad] or "")
     verb = "gelöscht" if eintrag is None else "geändert" if alt else "hinzugefügt"
-    antwort = await z.aendere({pfad: text}, f"{'Szene ' if liste == 'szenen' else ''}{name} {verb}")
+    antwort = await z.aendere(neu, f"{'Szene ' if liste == 'szenen' else ''}{name} {verb}")
     if liste == "szenen" and eintrag is None and antwort["ok"]:
         await _vergiss_szenen(z, [str(alt)])
+    if umbenannt and antwort["ok"]:
+        z.ruhe.benenne_um(*umbenannt)
     return web.json_response(antwort)
 
 
@@ -597,6 +621,10 @@ async def _vergiss_szenen(z: Zentrale, namen: Iterable[str]) -> None:
         for name in namen:
             for ende in ("", "/vorher"):
                 await z.beobachter.sende(f"haus/szene/{name}{ende}", "", True)
+
+
+def _wachpfad(liste: str, name: Any) -> str:
+    return f"{ARTEN[liste]}/{str(name).removeprefix(haus.PREFIX)}"
 
 
 def _pruefe_tabelle(pfad: str, text: str) -> None:

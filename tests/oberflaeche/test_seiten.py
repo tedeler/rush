@@ -262,6 +262,9 @@ async def test_hosts_und_container(seite: "Page", rush: Umgebung) -> None:
     await karte.get_by_text("1 von 2 Containern laufen, gestört: <b>db").click()
     zeilen = karte.get_by_role("listitem")
     await expect(zeilen.first).to_contain_text("beendet mit Code 1")
+    await karte.get_by_role("button", name="Mehr zu docker1").click()
+    await seite.get_by_role("menuitem", name="Stumm für 1 Tag").click()
+    await expect(seite.get_by_text("Stummgeschaltet")).to_be_visible()
     await zeilen.last.get_by_role("button", name="Kein Alarm").click()
     await expect(seite.get_by_text("web gibt keinen Alarm mehr")).to_be_visible(timeout=60000)
     assert "web" in rush.api("datei?pfad=skripte/tabellen/dienste.yml")["inhalt"]
@@ -313,9 +316,42 @@ async def test_grenzwert_anlegen_aendern_loeschen(seite: "Page", rush: Umgebung)
     await expect(zeile).to_contain_text("Noch keine Meldung")
     assert rush.api("tabellen")["grenzwerte"] == [
         {"name": "truhe", "topic": "haus/keller/truhe", "warnung_ueber": -15.5, "einheit": "°C", "sofort": False}]
-    await zeile.get_by_role("button", name="truhe").click()
+    await zeile.get_by_role("button", name="truhe", exact=True).click()
     await seite.get_by_role("dialog").get_by_role("button", name="Löschen").click()
     await expect(zeile).to_have_count(0, timeout=60000)
+
+
+async def test_wartung_und_stummschalten(seite: "Page", rush: Umgebung) -> None:
+    assert rush.api("tabellen/dienste", {"eintrag": {"name": "nas", "tcp": "127.0.0.1:1"}})["ok"]
+    await seite.get_by_role("navigation", name="Bereiche").get_by_role("link", name="Überwachung").click()
+    await seite.get_by_role("button", name="Mehr zu nas").click()
+    await seite.get_by_role("menuitem", name="Stumm für 8 Stunden").click()
+    zeile = seite.locator("li", has_text="127.0.0.1:1")
+    await expect(zeile).to_contain_text("Stumm bis")
+    await seite.get_by_role("button", name="Mehr zu nas").click()
+    await seite.get_by_role("menuitem", name="Nicht mehr stummschalten").click()
+    await expect(zeile).not_to_contain_text("Stumm bis")
+    await seite.get_by_role("button", name="Alles stummschalten").click()
+    await seite.get_by_role("menuitem", name="Stumm für 1 Stunde").click()
+    await seite.get_by_role("button", name="Nicht mehr stummschalten").click()
+    await expect(seite.get_by_text("Die ganze Überwachung ist stumm")).to_have_count(0)
+
+    await seite.get_by_role("button", name="Wartung hinzufügen").click()
+    d = seite.get_by_role("dialog")
+    await d.get_by_label("Name").fill("nacht")
+    await d.get_by_label("Von").fill("22:00")
+    await d.get_by_label("Mo", exact=True).uncheck()
+    await d.get_by_label("Gilt für").select_option("Ausgewählte Einträge")
+    await d.get_by_role("button", name="Testen und live schalten").click()
+    await expect(d.get_by_role("alert")).to_contain_text("mindestens einen Eintrag")
+    await d.get_by_label("nas").check()
+    await d.get_by_role("button", name="Testen und live schalten").click()
+    await expect(d).to_have_count(0, timeout=60000)
+    assert rush.api("tabellen")["wartung"] == [
+        {"name": "nacht", "von": "22:00", "bis": "04:00", "tage": ["di", "mi", "do", "fr", "sa", "so"], "fuer": ["dienst/nas"]}]
+    # Mit dem Dienst verschwindet auch die Wartung, die nur für ihn galt
+    assert rush.api("tabellen/dienste", {"eintrag": None, "alt": "nas"})["ok"]
+    assert rush.api("tabellen")["wartung"] == []
 
 
 async def test_ungespeichertes_geht_nicht_unbemerkt_verloren(seite: "Page") -> None:

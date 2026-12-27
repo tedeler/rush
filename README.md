@@ -167,6 +167,14 @@ ein gelöschter Container. „Kein Alarm“ nimmt einzelne Container aus. In Hom
 Der Helfer fragt Docker nur ab, öffnet keinen Port und nimmt keine Befehle an. Der Zugang zum Docker-Socket selbst erlaubt
 trotzdem mehr, auch wenn er nur zum Lesen eingehängt wäre.
 
+### Stummschalten und Wartung
+
+Über „⋯“ neben einem Eintrag bleibt er für eine Stunde bis zu einer Woche stumm, „Alles stummschalten“ gilt für die ganze
+Überwachung. Was regelmäßig ausfällt, etwa während der nächtlichen Sicherung, bekommt unten auf der Seite eine Wartung mit
+Uhrzeit und Wochentagen. In dieser Zeit kommt keine Nachricht, und RUSH startet wegen einer stummen Gruppe auch nicht den
+Broker neu. Ist danach immer noch etwas gestört, kommt die Meldung dann. Die Seite „Überwachung“ und Home Assistant zeigen
+weiterhin den wahren Zustand. Fehler in Skripten und eine getrennte Verbindung zum Broker meldet RUSH trotzdem.
+
 ## Benachrichtigung
 
 Per E-Mail oder Signal meldet RUSH sofort

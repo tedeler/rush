@@ -23,8 +23,8 @@ function messwert(x, teil, name, prozent, mehr) {
   return prozent != null && h("div", {class: "messwert " + (s ? s.stufe === "warnung" ? "knapp" : "voll" : "")}, h("span", {}, name), h("progress", {max: 100, value: prozent, "aria-label": name}), h("span", {}, `${zahl(prozent)} %`), h("small", {}, mehr))
 }
 
-/** offen: Namen der Hosts, deren Container aufgeklappt sind */
-export function hostListe(hosts, offen, danach) {
+/** offen: Namen der Hosts, deren Container aufgeklappt sind, zusatz: was in der Kopfzeile eines Hosts noch steht */
+export function hostListe(hosts, offen, danach, zusatz) {
   if (!hosts.length) return h("div", {class: "leer"}, h("p", {}, "Festplatte, Arbeitsspeicher, Prozessor und Container eines Docker-Hosts schickt ein kleiner Helfer."), h("a", {class: "knopf", href: "#einstellungen/hosts"}, "Helfer einrichten"))
   return h("div", {class: "hosts"}, hosts.map(x => {
     const container = Object.entries(x.container || {}), schlecht = n => x.stoerungen.some(s => s.teil === "container/" + n), laufen = container.filter(([, c]) => c.zustand === "running").length
@@ -33,7 +33,7 @@ export function hostListe(hosts, offen, danach) {
     return h("article", {class: "host"},
       h("div", {class: "reihe"}, h("h3", {}, x.name), marke(...MARKE[hostStufe(x)]),
         x.zustand === "gestört" && h("span", {class: "leise klein"}, x.zeit ? `Letzte Werte ${vor(x.zeit)}` : "Der Helfer meldet sich nicht"),
-        x.zustand === "gestört" && knopf("Entfernen", () => frage(`${x.name} entfernen?`, "RUSH vergisst den Host. Läuft der Helfer dort noch, erscheint er von selbst wieder.", "Entfernen", async () => { await api("hosts/entfernen", {host: x.name}); hinweis("Entfernt"); await danach() }), {art: "blass gefahr"})),
+        x.zustand === "gestört" && knopf("Entfernen", () => frage(`${x.name} entfernen?`, "RUSH vergisst den Host. Läuft der Helfer dort noch, erscheint er von selbst wieder.", "Entfernen", async () => { await api("hosts/entfernen", {host: x.name}); hinweis("Entfernt"); await danach() }), {art: "blass gefahr"}), zusatz(x)),
       h("div", {class: "messwerte"}, messwert(x, "cpu", "Prozessor", x.cpu), x.ram && messwert(x, "ram", "Arbeitsspeicher", x.ram.prozent, `von ${groesse(x.ram.gb)}`),
         Object.entries(x.platten || {}).map(([n, p]) => messwert(x, "platte/" + n, `Festplatte ${n}`, p.prozent, `${groesse(p.frei_gb)} frei`))),
       docker && h("p", {class: "klein", style: "color:var(--schlecht)"}, docker.grund || "Docker antwortet nicht"),

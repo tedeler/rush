@@ -14,6 +14,7 @@ TOPICS, DIENSTE = "skripte/tabellen/topics.yml", "skripte/tabellen/dienste.yml"
 DATENPUNKTE, SZENEN = "skripte/tabellen/datenpunkte.yml", "skripte/tabellen/szenen.yml"
 AUS = "skripte/tabellen/ausgeschaltet.yml"
 SCHLUESSEL = {"werte": "nach", "befehle": "von", "dienste": "name", "gruppen": "name", "grenzwerte": "name", "hosts": "name",
+              "wartung": "name",
               "datenpunkte": "name", "szenen": "name", "muster": "name"}
 TITEL = {"topics.yml": "Topics", "dienste.yml": "Überwachung", "datenpunkte.yml": "Datenpunkte", "szenen.yml": "Szenen",
          "ausgeschaltet.yml": "Skripte ein und aus"}
@@ -56,6 +57,25 @@ def setze(text: str | None, liste: str, eintrag: dict[str, Any] | None, alt: Any
             del vorhanden[name]
         vorhanden.update(eintrag)
     return _text(y, daten)
+
+
+def ersetze_verweise(text: str | None, alt: str, neu: str | None) -> str | None:
+    """Was für dienst/gitea galt, gilt nach dem Umbenennen für den neuen Namen. neu: None, wenn es gelöscht wurde.
+    Gibt None zurück, wenn es keinen Verweis gibt."""
+    y = _yaml()
+    daten = y.load(text or "") or {}
+    treffer = False
+    for w in list(daten.get("wartung") or []):
+        if alt not in w.get("fuer", ()):
+            continue
+        treffer, stelle = True, w["fuer"].index(alt)
+        if neu:
+            w["fuer"][stelle] = neu
+        else:
+            del w["fuer"][stelle]
+            if not w["fuer"]:                    # ohne Liste gälte die Wartung plötzlich für alles
+                daten["wartung"].remove(w)
+    return _text(y, daten) if treffer else None
 
 
 def _text(y: YAML, daten: Any) -> str:

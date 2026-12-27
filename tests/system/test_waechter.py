@@ -16,6 +16,7 @@ from haus import tabellen
 from zentrale import waechter
 from zentrale.alarme import JE_EINTRAG, Alarme
 from zentrale.mqtt import Beobachter
+from zentrale.ruhe import Ruhe
 from zentrale.stoerungen import Stoerungen
 from zentrale.waechter import PAUSE, Waechter, rufe
 
@@ -46,8 +47,9 @@ def w(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:       # Waechter 
     e = {"mqtt": {"host": "x", "nur_lesen": False}, "neustart": {"an": True}}
     protokoll: Any = SimpleNamespace(dazu=lambda *a, **k: w.zeilen.append((*a, k.get("problem"))))
     alarme = Alarme(tmp_path / "alarme.json", lambda *a: pytest.fail(str(a)), lambda: zeit.jetzt)
-    w = Waechter(protokoll, e, b, lies, Stoerungen(protokoll, alarme), lambda: zeit.jetzt)
-    w.zeilen = []
+    ruhe = Ruhe(tmp_path / "stumm.json", lambda *a: None, lambda: zeit.jetzt)
+    w = Waechter(protokoll, e, b, lies, Stoerungen(protokoll, alarme, ruhe), lambda: zeit.jetzt)
+    w.zeilen, w.ruhe = [], ruhe
     w.gesendet, w.rufe, w.antwort, w.b, w.e = gesendet, rufe_, None, b, e
 
     async def warte(sekunden: int, lebt: Sequence[str] = ()) -> None:

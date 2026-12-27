@@ -17,6 +17,8 @@ PREFIX = "haus/"
 SCHACHTEL = re.compile(r"\((?:[^()\\]|\\.)*(?<!\\)[+*](?:[^()\\]|\\.)*\)[+*{]")      # (a+)+ rechnet an manchen Topics ewig
 VERWEIS = re.compile(r"\\(?:(\d+)|g<(\w+)>)")
 KENNUNG = re.compile(r"[a-z][a-z0-9_]{0,60}")
+WOCHENTAGE = ("mo", "di", "mi", "do", "fr", "sa", "so")
+ARTEN = ("dienst", "gruppe", "geraet", "grenzwert", "host")       # was sich überwachen lässt, als Anfang von dienst/gitea
 NUR_LESEN = ("victron/",)       # Bridges, über die RUSH nie etwas setzt
 MUSTERFELDER = {"titel", "feld", "vorlage", "an", "aus", "meldet_an", "meldet_aus", "einheit", "min", "max", "toleranz", "heikel",
                 "geraeteart", "faktor", "versatz"}
@@ -191,6 +193,42 @@ def _pruefe_grenzwerte(liste: list[Any]) -> None:
             _pruefe_dauer(g["dauer"], wo)
 
 
+def _pruefe_pfade(liste: Any, wo: str, feld: str) -> None:
+    if not isinstance(liste, list) or not liste or not all(
+            isinstance(p, str) and p.partition("/")[0] in ARTEN and p.partition("/")[2] for p in liste):
+        raise TabellenFehler(f"{wo}: {feld} ist eine Liste wie [dienst/gitea, geraet/bad/temperatur]. Möglich sind {', '.join(ARTEN)}")
+
+
+def _pruefe_wartung(daten: Eintrag) -> None:
+    """Wann das gilt, rechnet zentrale/ruhe.py aus."""
+    liste = _liste(daten, "wartung")
+    bekannt = {f"{art}/{e.get('name')}" for art, name in (("dienst", "dienste"), ("gruppe", "gruppen"), ("grenzwert", "grenzwerte"))
+               for e in _liste(daten, name) if isinstance(e, dict)}
+    namen: set[str] = set()
+    for w in liste:
+        wo = f"wartung → {w.get('name') if isinstance(w, dict) else w}"
+        _pruefe_felder(w, {"name", "von", "bis"}, {"tage", "fuer"}, wo)
+        _pruefe_name(w["name"], namen, wo)
+        for feld in ("von", "bis"):
+            if not isinstance(w[feld], str) or not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", w[feld]):
+                raise TabellenFehler(f"{wo}: {feld} ist eine Uhrzeit wie 02:30", feld)
+        if w["von"] == w["bis"]:
+            raise TabellenFehler(f"{wo}: von und bis sind gleich")
+        if "tage" in w and (not isinstance(w["tage"], list) or not w["tage"] or any(t not in WOCHENTAGE for t in w["tage"])):
+            raise TabellenFehler(f"{wo}: tage ist eine Liste aus {', '.join(WOCHENTAGE)}")
+        if "fuer" in w:
+            _pruefe_pfade(w["fuer"], wo, "fuer")
+            # Geräte stehen in topics.yml und lassen sich hier nicht nachsehen
+            if fehlt := [p for p in w["fuer"] if p.startswith(("dienst/", "gruppe/", "grenzwert/")) and p not in bekannt]:
+                raise TabellenFehler(f"{wo}: {fehlt[0]} gibt es nicht")
+
+
+def wartung(datei: Path = ORDNER / "dienste.yml") -> list[Eintrag]:
+    daten = _lesen(datei)
+    _pruefe_wartung(daten)
+    return _liste(daten, "wartung")
+
+
 def grenzwerte(datei: Path = ORDNER / "dienste.yml") -> list[Eintrag]:
     liste = _liste(_lesen(datei), "grenzwerte")
     _pruefe_grenzwerte(liste)
@@ -199,7 +237,8 @@ def grenzwerte(datei: Path = ORDNER / "dienste.yml") -> list[Eintrag]:
 
 def dienste(datei: Path = ORDNER / "dienste.yml") -> list[Eintrag]:
     daten = _lesen(datei)
-    _pruefe_felder(daten, set(), {"dienste", "gruppen", "grenzwerte", "hosts"}, "dienste.yml")
+    _pruefe_felder(daten, set(), {"dienste", "gruppen", "grenzwerte", "hosts", "wartung"}, "dienste.yml")
+    _pruefe_wartung(daten)
     _pruefe_grenzwerte(_liste(daten, "grenzwerte"))
     hosts(datei)
     _pruefe_gruppen(_liste(daten, "gruppen"))

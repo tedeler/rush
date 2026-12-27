@@ -25,6 +25,7 @@ from zentrale.motor import Motor, Protokoll
 from zentrale.mqtt import Beobachter
 from zentrale.pruefung import pruefe
 from zentrale.repo import EIGENES, HINWEIS, PROGRAMM, GitFehler, Repo
+from zentrale.ruhe import Ruhe
 from zentrale.stoerungen import Stoerungen
 from zentrale.tabellen import DATENPUNKTE, DIENSTE
 from zentrale.ueberwachung import Ueberwachung
@@ -67,7 +68,8 @@ class Zentrale:
         self.beobachter = Beobachter(self.protokoll, self.einstellungen)
         self.codehilfe = Codehilfe(self.melde)
         self.ki = Ki(self.einstellungen)
-        self.stoerungen = Stoerungen(self.protokoll, self.alarme)
+        self.ruhe = Ruhe(DATEN / "stumm.json", self.melde)
+        self.stoerungen = Stoerungen(self.protokoll, self.alarme, self.ruhe)
         self.waechter = Waechter(self.protokoll, self.einstellungen, self.beobachter,
                                  lambda: self.repo.datei("main", DIENSTE), self.stoerungen)
         self.hosts = Hosts(DATEN / "hosts.json", self.stoerungen, self.melde)
