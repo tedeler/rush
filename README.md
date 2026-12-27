@@ -141,7 +141,8 @@ Per E-Mail oder Signal meldet RUSH sofort
 - ein Topic mit „Dann den Broker neu starten“, unter dem auch nach dem Neustart nichts ankommt.
 
 Einmal am Tag, von Haus aus um 8:00 Uhr, kommt ein Bericht mit dem Zustand von RUSH, seinen Skripten, Diensten und Geräten,
-dazu alle Fehler und Warnungen seit dem letzten Bericht. Ein nicht erreichbarer Dienst ist eine Warnung und steht nur dort.
+dazu alle Fehler und Warnungen seit dem letzten Bericht. Als E-Mail ist er gestaltet, auch für dunkle Darstellung und
+schmale Bildschirme, der reine Text liegt immer bei. Ein nicht erreichbarer Dienst ist eine Warnung und steht nur dort.
 Geht gerade kein Weg, versucht RUSH es weiter. Das Präfix am Anfang
 jeder Nachricht ist frei wählbar.
 

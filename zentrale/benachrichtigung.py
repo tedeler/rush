@@ -15,6 +15,7 @@ from typing import Any
 
 from zentrale.ablage import Einstellbar, Melder, Uhr, lies_json, schreibe_json
 from zentrale.kanaele import KANAELE, Kanal, stelle_zu
+from zentrale.tagesmail import Punkt, Zeile, gestalte
 
 TAKT = 5
 SAMMELN, SAMMELN_VIEL = 10, 600          # ein Fehler zieht oft weitere nach sich, die kommen in eine Nachricht
@@ -97,6 +98,12 @@ def als_liste(tagebuch: list[dict[str, Any]]) -> str:
     return "\n".join(zeilen)
 
 
+def als_zeilen(tagebuch: list[dict[str, Any]]) -> list[Zeile]:
+    """Dasselbe wie als_liste für die gestaltete Mail"""
+    return [Zeile(t["text"], t["quelle"], ("" if t["anzahl"] == 1 else f"{t['anzahl']}-mal, zuletzt ") + f"{ortszeit(t['letzte']):%H:%M}")
+            for t in sorted(tagebuch, key=lambda t: -t["letzte"])]
+
+
 def verfasse_fehler(neu: list[dict[str, Any]], behoben: list[dict[str, Any]], adresse: str) -> tuple[str, str]:
     """(Betreff, Text) der Sofortmeldung"""
     if len(neu) == 1:
@@ -121,8 +128,8 @@ def verfasse_fehler(neu: list[dict[str, Any]], behoben: list[dict[str, Any]], ad
 
 
 def verfasse_bericht(s: dict[str, Any], punkte: dict[str, Any], tagebuch: list[dict[str, Any]],
-                     seit: float, jetzt: float, adresse: str) -> tuple[str, str]:
-    """(Betreff, Text). s: stand() und punkte: lage() aus lage.py"""
+                     seit: float, jetzt: float, adresse: str) -> tuple[str, str, str]:
+    """(Betreff, Text, HTML). s: stand() und punkte: lage() aus lage.py"""
     schlecht = [p for p in punkte.values() if p["zustand"] == "schlecht"]
     fehler = [t for t in tagebuch if t["stufe"] != "WARNING"]
     warnungen = [t for t in tagebuch if t["stufe"] == "WARNING"]
@@ -136,24 +143,31 @@ def verfasse_bericht(s: dict[str, Any], punkte: dict[str, Any], tagebuch: list[d
     je = {z: sum(k["zustand"] == z for k in skripte) for z in ("läuft", "fehler", "aus")}
     offen = {p for p, x in punkte.items() if x["zustand"] == "schlecht"}
     gestoert = sum(f"{w['art']}/{w['name']}" in offen for w in wache)
+
+    def wie(schluessel: str) -> str:
+        return str(punkte.get(schluessel, {}).get("zustand", "unklar"))
     zustand = [
-        f"RUSH {s['version']}, Skripte: HABApp {s['motor']['zustand']} seit {dauer(jetzt - s['motor']['seit'])}",
-        "Broker: " + ("nicht eingerichtet" if not m["eingerichtet"] else f"verbunden, {zahl(m['topics'], 'Topic', 'Topics')}"
-                      if m["verbunden"] else "nicht verbunden"),
-        f"Eigene Skripte: {je['läuft']} aktiv, {je['fehler']} mit Fehler, {je['aus']} aus",
-        f"Überwachung: {len(wache) - gestoert} von {len(wache)} ohne Störung"]
+        Punkt(f"RUSH {s['version']}", f"HABApp {s['motor']['zustand']} seit {dauer(jetzt - s['motor']['seit'])}", wie("motor")),
+        Punkt("Broker", "nicht eingerichtet" if not m["eingerichtet"] else f"verbunden, {zahl(m['topics'], 'Topic', 'Topics')}"
+              if m["verbunden"] else "nicht verbunden", wie("broker")),
+        Punkt("Eigene Skripte", f"{je['läuft']} aktiv, {je['fehler']} mit Fehler, {je['aus']} aus",
+              "schlecht" if je["fehler"] else "gut" if je["läuft"] else "unklar"),
+        Punkt("Überwachung", f"{len(wache) - gestoert} von {len(wache)} ohne Störung",
+              "schlecht" if gestoert else "gut" if wache else "unklar")]
     ziele = [("InfluxDB", s["influx"])] if s["influx"]["eingerichtet"] else []
     for name, i in ziele + [(f"InfluxDB {i['name']}", i) for i in s["influx"]["weitere"]]:
-        zustand.append(f"{name}: " + (i["fehler"] if i.get("fehler") else
-                                      f"{zahl(i['geschrieben'], 'Wert', 'Werte')} seit dem Start der Skripte" if i.get("geschrieben") else
-                                      "noch keine Werte"))
-    zustand += [f"{v['name']}: {v.get('text') or 'Abgleich steht aus'}" for v in s["server"].values() if v["eingerichtet"]]
-    teile = [f"Vom {ortszeit(seit):%d.%m. %H:%M} bis {ortszeit(jetzt):%d.%m. %H:%M}"]
+        zustand.append(Punkt(name, i["fehler"] if i.get("fehler") else
+                             f"{zahl(i['geschrieben'], 'Wert', 'Werte')} seit dem Start der Skripte" if i.get("geschrieben") else
+                             "noch keine Werte", wie(f"influx/{i.get('name', '')}")))
+    zustand += [Punkt(v["name"], v.get("text") or "Abgleich steht aus", wie(f"server/{k}"))
+                for k, v in s["server"].items() if v["eingerichtet"]]
+    zeitraum = f"Vom {ortszeit(seit):%d.%m. %H:%M} bis {ortszeit(jetzt):%d.%m. %H:%M}"
+    teile = [zeitraum]
     if schlecht:
         teile.append("Das braucht Aufmerksamkeit\n" + "\n".join(
             f"- {p['titel']}" + (f": {' '.join(p['text'].split())[:300]}" if p["text"] else "") +
             (f", seit {dauer(jetzt - p['zeit'])}" if p.get("zeit") else "") for p in schlecht))
-    teile.append("Zustand\n" + "\n".join(f"- {z}" for z in zustand))
+    teile.append("Zustand\n" + "\n".join(f"- {p.name}: {p.text}" for p in zustand))
     if alarme:
         teile.append("Ausfälle\n" + "\n".join(f"- {w['name']}: {n}-mal gestört" for w, n in alarme))
     if fehler:
@@ -161,7 +175,14 @@ def verfasse_bericht(s: dict[str, Any], punkte: dict[str, Any], tagebuch: list[d
     teile.append("Warnungen\n" + als_liste(warnungen) if warnungen else "Keine Warnungen")
     if adresse:
         teile.append(adresse)
-    return "Tagesbericht: " + (", ".join(kurz) or "alles in Ordnung"), "\n\n".join(teile) + "\n"
+    html = gestalte(
+        ", ".join(kurz) or "Alles in Ordnung", "schlecht" if schlecht or fehler else "achtung" if warnungen else "gut", zeitraum,
+        [Zeile(p["titel"], " ".join(p["text"].split())[:300], f"seit {dauer(jetzt - p['zeit'])}" if p.get("zeit") else "",
+               f"{adresse}/#{p['seite']}" if adresse else "") for p in schlecht],
+        zustand,
+        [("Ausfälle", [Zeile(w["name"], rechts=f"{n}-mal gestört") for w, n in alarme]),
+         ("Fehler", als_zeilen(fehler)), ("Warnungen", als_zeilen(warnungen))], adresse)
+    return "Tagesbericht: " + (", ".join(kurz) or "alles in Ordnung"), "\n\n".join(teile) + "\n", html
 
 
 class Benachrichtiger:
@@ -319,9 +340,9 @@ class Benachrichtiger:
 
     async def _bericht(self, jetzt: float) -> bool:
         s, punkte = await self.lies_stand()
-        betreff, text = verfasse_bericht(s, punkte, list(self.daten["tagebuch"].values()), self.daten["bericht"], jetzt,
-                                         self.einstellungen["benachrichtigung"]["adresse"])
-        if ging := await self._sende(betreff, text, jetzt):
+        betreff, text, html = verfasse_bericht(s, punkte, list(self.daten["tagebuch"].values()), self.daten["bericht"], jetzt,
+                                               self.einstellungen["benachrichtigung"]["adresse"])
+        if ging := await self._sende(betreff, text, jetzt, html):
             self._neuer_tag(jetzt)
         return ging
 
@@ -335,10 +356,10 @@ class Benachrichtiger:
 
     # ---- Versand ----
 
-    async def _sende(self, betreff: str, text: str, jetzt: float) -> bool:
+    async def _sende(self, betreff: str, text: str, jetzt: float, html: str | None = None) -> bool:
         """Über alle Kanäle zugleich. Einer genügt, damit die Nachricht als zugestellt gilt."""
         betreff = mit_praefix(self.einstellungen["benachrichtigung"]["praefix"], betreff)
-        ergebnisse = await asyncio.gather(*(self.stelle_zu(k, self.einstellungen[k], betreff, text) for k in self.aktive()))
+        ergebnisse = await asyncio.gather(*(self.stelle_zu(k, self.einstellungen[k], betreff, text, html) for k in self.aktive()))
         if any(r["ging"] for r in ergebnisse):
             self._naechster, self._abstand, self.zuletzt = 0, VERSUCH, jetzt
             return True
@@ -346,9 +367,10 @@ class Benachrichtiger:
         self._naechster, self._abstand = jetzt + self._abstand, min(self._abstand * 2, VERSUCH_MAX)
         return False
 
-    async def stelle_zu(self, k: str, einstellung: dict[str, Any], betreff: str, text: str) -> dict[str, Any]:
+    async def stelle_zu(self, k: str, einstellung: dict[str, Any], betreff: str, text: str,
+                        html: str | None = None) -> dict[str, Any]:
         """Schickt über einen Kanal, merkt sich den Ablauf und schreibt ihn ins Protokoll."""
-        r, ablauf = await stelle_zu(self.kanaele[k], einstellung, betreff, text)
+        r, ablauf = await stelle_zu(self.kanaele[k], einstellung, betreff, text, html)
         self.fehler[k] = r["grund"]
         self.zustellungen[k] = [r, *self.zustellungen.get(k, [])][:JE_KANAL]
         self._schreibe(self.datei_zustellungen, self.zustellungen)

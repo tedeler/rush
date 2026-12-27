@@ -1,6 +1,7 @@
 """Wege, auf denen RUSH den Nutzer erreicht: E-Mail und Signal.
 
-Ein Kanal hat einen Namen, pruefe(eingabe, bisher) für die Einstellungen und sende(einstellung, betreff, text, schritt).
+Ein Kanal hat einen Namen, pruefe(eingabe, bisher) für die Einstellungen und sende(einstellung, betreff, text, schritt, html).
+html ist derselbe Inhalt gestaltet oder None. Nur die E-Mail nutzt es, text geht immer mit.
 sende gibt None zurück oder einen Hinweis, falls nicht alle Empfänger erreicht wurden. Ging nichts hinaus, wirft es
 KanalFehler. Mit schritt(text, ok=True) hält es fest, was der Reihe nach geschah.
 """
@@ -29,7 +30,7 @@ class Kanal(Protocol):
     @staticmethod
     def pruefe(d: dict[str, Any], bisher: dict[str, Any], /) -> dict[str, Any]: ...
 
-    async def sende(self, e: dict[str, Any], betreff: str, text: str, schritt: Schritt, /) -> str | None: ...
+    async def sende(self, e: dict[str, Any], betreff: str, text: str, schritt: Schritt, html: str | None, /) -> str | None: ...
 
 
 class KanalFehler(Exception):
@@ -46,11 +47,12 @@ def _antwort(code: int, text: bytes | str) -> str:
     return f"{code} {' '.join(text.split())[:300]}"
 
 
-async def stelle_zu(kanal: Kanal, e: dict[str, Any], betreff: str, text: str) -> tuple[dict[str, Any], str]:
+async def stelle_zu(kanal: Kanal, e: dict[str, Any], betreff: str, text: str,
+                    html: str | None = None) -> tuple[dict[str, Any], str]:
     """Schickt eine Nachricht. Gibt Ergebnis und Ablauf zurück."""
     ablauf = Ablauf(e.get("passwort"))
     try:
-        grund, ging = await kanal.sende(e, betreff, text, ablauf.schritt), True
+        grund, ging = await kanal.sende(e, betreff, text, ablauf.schritt, html), True
     except Exception as fehler:          # auch ein Programmfehler in einem Kanal darf die anderen nicht aufhalten
         grund, ging = str(fehler) if isinstance(fehler, KanalFehler) else f"{type(fehler).__name__}: {fehler}", False
         ablauf.schritt(grund, False)
@@ -93,12 +95,14 @@ class Email:
                 "absender": absender, "empfaenger": empfaenger}
 
     @staticmethod
-    def _sende(e: dict[str, Any], betreff: str, text: str, schritt: Schritt) -> str | None:
+    def _sende(e: dict[str, Any], betreff: str, text: str, schritt: Schritt, html: str | None) -> str | None:
         n = EmailMessage()
         n["Subject"], n["From"], n["To"] = " ".join(betreff.split())[:200], e["absender"], ", ".join(e["empfaenger"])
         n["Date"], n["Message-ID"] = formatdate(localtime=True), make_msgid(domain=e["absender"].rpartition("@")[2])
         n["Auto-Submitted"] = "auto-generated"          # sonst antworten Abwesenheitsnotizen
         n.set_content(text, cte="quoted-printable")
+        if html:
+            n.add_alternative(html, subtype="html", cte="quoted-printable")
         kontext = ssl.create_default_context()
 
         def verbinde() -> smtplib.SMTP:
@@ -138,10 +142,10 @@ class Email:
         return f"Nicht angenommen für {', '.join(abgewiesen)}" if abgewiesen else None
 
     @classmethod
-    async def sende(cls, e: dict[str, Any], betreff: str, text: str, schritt: Schritt) -> str | None:
+    async def sende(cls, e: dict[str, Any], betreff: str, text: str, schritt: Schritt, html: str | None) -> str | None:
         await loese_auf(e["host"], e["port"], schritt)
         try:
-            return await asyncio.to_thread(cls._sende, e, betreff, text, schritt)
+            return await asyncio.to_thread(cls._sende, e, betreff, text, schritt, html)
         except smtplib.SMTPAuthenticationError as fehler:
             grund = "Benutzer oder Passwort stimmt nicht. Manche Anbieter verlangen ein eigenes App-Passwort. " \
                     f"Der Server antwortet: {_antwort(fehler.smtp_code, fehler.smtp_error)}"
@@ -191,7 +195,7 @@ class Signal:
         return {"url": url, "absender": absender, "empfaenger": empfaenger}
 
     @staticmethod
-    async def sende(e: dict[str, Any], betreff: str, text: str, schritt: Schritt) -> None:
+    async def sende(e: dict[str, Any], betreff: str, text: str, schritt: Schritt, html: str | None) -> None:
         ziel = URL(e["url"])
         await loese_auf(ziel.host, ziel.port, schritt)
         schritt(f"Sende an {e['url']} mit {e['absender']} als Absender")
