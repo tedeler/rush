@@ -13,7 +13,7 @@ from haus.wandeln import FeldFehlt, Wert
 TOPICS, DIENSTE = "skripte/tabellen/topics.yml", "skripte/tabellen/dienste.yml"
 DATENPUNKTE, SZENEN = "skripte/tabellen/datenpunkte.yml", "skripte/tabellen/szenen.yml"
 AUS = "skripte/tabellen/ausgeschaltet.yml"
-SCHLUESSEL = {"werte": "nach", "befehle": "von", "dienste": "name", "gruppen": "name", "grenzwerte": "name",
+SCHLUESSEL = {"werte": "nach", "befehle": "von", "dienste": "name", "gruppen": "name", "grenzwerte": "name", "hosts": "name",
               "datenpunkte": "name", "szenen": "name", "muster": "name"}
 TITEL = {"topics.yml": "Topics", "dienste.yml": "Überwachung", "datenpunkte.yml": "Datenpunkte", "szenen.yml": "Szenen",
          "ausgeschaltet.yml": "Skripte ein und aus"}

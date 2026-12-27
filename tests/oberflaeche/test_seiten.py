@@ -12,6 +12,7 @@ import pytest
 from ruamel.yaml import YAML
 
 from ausfall import wege
+from host import verbindung
 from umgebung import SKRIPT, Umgebung, warte_bis
 
 if TYPE_CHECKING:
@@ -239,6 +240,49 @@ async def test_stack_fuer_den_ausfallwaechter(seite: "Page", rush: Umgebung) -> 
     assert umgebung.pop("EMAIL_PASSWORT") == "HIER DAS PASSWORT EINTRAGEN" and umgebung["RUSH_URL"] == f"http://127.0.0.1:{rush.port}"
     email = wege({**{k: str(v) for k, v in umgebung.items()}, "EMAIL_PASSWORT": "x"})["email"]
     assert email["empfaenger"] == ["b@example.org", "c@example.org"]
+
+
+async def test_hosts_und_container(seite: "Page", rush: Umgebung) -> None:
+    host = {"name": "docker1", "zustand": "ok", "zeit": 1, "cpu": 12.5, "ram": {"prozent": 91, "gb": 8}, "ohne": [],
+            "platten": {"System": {"prozent": 96, "frei_gb": 4, "gb": 100}},
+            "container": {"web": {"zustand": "running", "neustarts": 0, "seit": 1}, "<b>db": {"zustand": "exited", "neustarts": 2}},
+            "stoerungen": [{"teil": "ram", "stufe": "warnung", "grund": ""}, {"teil": "platte/System", "stufe": "gestört", "grund": ""},
+                           {"teil": "container/<b>db", "stufe": "gestört", "grund": "beendet mit Code 1"}]}
+
+    async def mit_host(route: "Route") -> None:
+        antwort = await route.fetch()
+        await route.fulfill(response=antwort, json={**await antwort.json(), "hosts": [host]})
+    await seite.route("**/api/status", mit_host)
+    await seite.reload()
+    await seite.get_by_role("navigation", name="Bereiche").get_by_role("link", name="Überwachung").click()
+    karte = seite.locator(".host")
+    await expect(karte).to_contain_text("Gestört")
+    await expect(karte.locator(".voll")).to_contain_text("96 %")
+    await expect(karte.locator(".knapp")).to_contain_text("91 %")
+    await karte.get_by_text("1 von 2 Containern laufen, gestört: <b>db").click()
+    zeilen = karte.get_by_role("listitem")
+    await expect(zeilen.first).to_contain_text("beendet mit Code 1")
+    await zeilen.last.get_by_role("button", name="Kein Alarm").click()
+    await expect(seite.get_by_text("web gibt keinen Alarm mehr")).to_be_visible(timeout=60000)
+    assert "web" in rush.api("datei?pfad=skripte/tabellen/dienste.yml")["inhalt"]
+
+
+async def test_stack_fuer_den_host_helfer(seite: "Page") -> None:
+    await seite.route("**/api/einstellungen", mit_broker)
+    await oeffne_einstellung(seite, "Hosts und Container")
+    await seite.get_by_label("Name des Hosts").fill("nas")
+    stack = YAML(typ="safe").load(await seite.locator("pre").inner_text())["services"]["rush-host"]
+    umgebung = {k: str(v) for k, v in stack["environment"].items()}
+    assert umgebung.pop("HOST") == "nas" and umgebung["MQTT_PASSWORT"].startswith("HIER")
+    v = verbindung(umgebung)
+    assert (v["hostname"], v["port"], v["username"]) == ("mqtt.example.org", 8883, "rush") and v["tls_context"]
+
+
+async def mit_broker(route: "Route") -> None:
+    antwort = await route.fetch()
+    daten = await antwort.json()
+    daten["mqtt"].update(host="mqtt.example.org", port=8883, tls=True, nutzer="rush")
+    await route.fulfill(response=antwort, json=daten)
 
 
 async def test_alarme_zuruecksetzen(seite: "Page", rush: Umgebung) -> None:

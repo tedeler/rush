@@ -17,6 +17,7 @@ Python-Skripte für die Hausautomation über MQTT, mit Weboberfläche. Ersatz f�
 - **InfluxDB 2**: Skripte schreiben Messwerte mit `self.influx(...)`, auch in mehrere Datenbanken (`ziel="neu"`). Fällt die Datenbank aus, warten die Werte auf
   der Platte und werden nachgetragen.
 - **Überwachung** von Geräten, Diensten und Grenzwerten, unabhängig von den Skripten. Störungen erscheinen auch in Home Assistant.
+- **Hosts und Container**: Festplatte, Arbeitsspeicher, Prozessor und der Zustand der Docker-Container auf jedem Host.
 - **Benachrichtigung** per E-Mail oder Signal, wenn etwas Aufmerksamkeit braucht.
 - **Versionen**: Das Programm trägt die Nummer aus diesem Repository, der Wechsel auf eine andere Version geht mit einem Klick.
   Skripte, Szenen, Datenpunkte, Topics und Überwachung haben einen eigenen Verlauf und lassen sich einzeln wiederherstellen.
@@ -140,6 +141,26 @@ oder eine zu warme Gefriertruhe. Er gilt für jedes Topic am Broker, bei JSON f�
 Topics auf einmal. Es gibt zwei Stufen: Kritisches kommt sofort als Nachricht, eine Warnung steht im Tagesbericht. Mit einer
 Wartezeit zählen kurze Ausreißer nicht, mit einem Abstand für den Rückweg springt ein Wert an der Grenze nicht hin und her.
 
+### Hosts und Container
+
+Auf jedem Docker-Host läuft dafür ein kleiner Helfer (`host.py`, gleiches Image). Er schickt alle 30 Sekunden Prozessor,
+Arbeitsspeicher, Festplatten und Container als JSON an `haus/host/<name>`, der Host erscheint in RUSH von selbst. Den fertigen Stack
+zeigen die Einstellungen unter „Hosts und Container“, nur das Passwort des Brokers fehlt darin.
+
+| | Warnung | Kritisch |
+|---|---|---|
+| Festplatte | über 85 % | über 95 % |
+| Arbeitsspeicher | über 90 % | über 97 % |
+| Prozessor | 15 Minuten über 95 % | |
+| Container | | 5 Minuten aus, 3 Neustarts in 10 Minuten oder 2 Minuten `unhealthy` |
+| Host | | 3 Minuten keine Werte |
+
+Ein Container, der schon aus war, als der Host dazukam, gibt keinen Alarm, ebenso eine Aufgabe, die ohne Fehler fertig wurde, und
+ein gelöschter Container. „Kein Alarm“ nimmt einzelne Container aus. In Home Assistant hat jeder Host einen Problem-Sensor.
+
+Der Helfer fragt Docker nur ab, öffnet keinen Port und nimmt keine Befehle an. Der Zugang zum Docker-Socket selbst erlaubt
+trotzdem mehr, auch wenn er nur zum Lesen eingehängt wäre.
+
 ## Benachrichtigung
 
 Per E-Mail oder Signal meldet RUSH sofort
@@ -203,6 +224,7 @@ starten. Im Protokoll steht dann ein neuer Einrichtungscode.
 | `tests/` | Tests für Tabellen, System und Vorlagen |
 | `werkzeuge/` | baut CodeMirror für den Editor neu: `npm ci && npm run baue` in `werkzeuge/codemirror` |
 | `neustart.py` | Helfer, der auf einem anderen Host den Broker neu startet |
+| `host.py` | Helfer, der auf jedem Docker-Host Festplatten, Speicher und Container meldet |
 | `ausfall.py` | Wächter, der auf einem anderen Host meldet, wenn RUSH ausfällt |
 | `start.py` | startet alles und holt bei Problemen die vorige Version zurück |
 

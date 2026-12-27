@@ -143,6 +143,19 @@ def _pruefe_gruppen(liste: list[Any]) -> None:
             raise TabellenFehler(f"{wo}: neustart ist true oder false")
 
 
+def hosts(datei: Path = ORDNER / "dienste.yml") -> dict[str, list[str]]:
+    """{Host: Container, die keinen Alarm geben}. Die Hosts selbst meldet ihr Helfer, siehe host.py."""
+    ohne: dict[str, list[str]] = {}
+    for e in _liste(_lesen(datei), "hosts"):
+        wo = f"hosts → {e.get('name') if isinstance(e, dict) else e}"
+        _pruefe_felder(e, {"name", "ohne"}, set(), wo)
+        _pruefe_name(e["name"], set(ohne), wo)
+        if not isinstance(e["ohne"], list) or not all(isinstance(c, str) and c for c in e["ohne"]):
+            raise TabellenFehler(f"{wo}: ohne ist eine Liste von Containern")
+        ohne[e["name"]] = e["ohne"]
+    return ohne
+
+
 def _pruefe_topicfilter(topic: Any, wo: str) -> None:
     teile = topic.split("/") if isinstance(topic, str) and topic else ["##"]
     if any("#" in t and (t != "#" or i < len(teile) - 1) or "+" in t and t != "+" for i, t in enumerate(teile)):
@@ -186,8 +199,9 @@ def grenzwerte(datei: Path = ORDNER / "dienste.yml") -> list[Eintrag]:
 
 def dienste(datei: Path = ORDNER / "dienste.yml") -> list[Eintrag]:
     daten = _lesen(datei)
-    _pruefe_felder(daten, set(), {"dienste", "gruppen", "grenzwerte"}, "dienste.yml")
+    _pruefe_felder(daten, set(), {"dienste", "gruppen", "grenzwerte", "hosts"}, "dienste.yml")
     _pruefe_grenzwerte(_liste(daten, "grenzwerte"))
+    hosts(datei)
     _pruefe_gruppen(_liste(daten, "gruppen"))
     liste = _liste(daten, "dienste")
     namen: set[str] = set()

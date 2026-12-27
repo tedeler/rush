@@ -16,6 +16,7 @@ from zentrale.ablage import DATEN, IMAGE, LAUF, QUELLE, REPO, SERVER, VERSIONEN,
 from zentrale.alarme import Alarme
 from zentrale.benachrichtigung import Benachrichtiger
 from zentrale.codehilfe import Codehilfe
+from zentrale.hosts import Hosts
 from zentrale.ki import Ki
 from zentrale.laeufe import Laeufe
 from zentrale.laufzeit import Laufzeit
@@ -69,7 +70,9 @@ class Zentrale:
         self.stoerungen = Stoerungen(self.protokoll, self.alarme)
         self.waechter = Waechter(self.protokoll, self.einstellungen, self.beobachter,
                                  lambda: self.repo.datei("main", DIENSTE), self.stoerungen)
-        self.ueberwachung = Ueberwachung(self.protokoll, self.einstellungen, self.beobachter, self.stoerungen, LAUF / "tabellen")
+        self.hosts = Hosts(DATEN / "hosts.json", self.stoerungen, self.melde)
+        self.ueberwachung = Ueberwachung(self.protokoll, self.einstellungen, self.beobachter, self.stoerungen, LAUF / "tabellen",
+                                         hosts=self.hosts)
         self.benachrichtiger = Benachrichtiger(DATEN / "benachrichtigt.json", self.einstellungen, self._stand,
                                               lambda text, stufe="INFO": self.protokoll.dazu(stufe, "benachrichtigung", text))
         self.protokoll.hoerer = self.benachrichtiger.hoere

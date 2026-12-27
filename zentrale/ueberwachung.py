@@ -16,6 +16,7 @@ from haus import tabellen
 from haus.wandeln import Wert
 from zentrale.ablage import Einstellbar, Uhr
 from zentrale.grenzwerte import Grenzwert
+from zentrale.hosts import Hosts
 from zentrale.motor import Protokoll
 from zentrale.mqtt import MAX_TOPICS, Beobachter
 from zentrale.sensoren import Sensoren
@@ -56,10 +57,11 @@ def _lies(roh: Any) -> Wert:
 
 class Ueberwachung:
     def __init__(self, protokoll: Protokoll, einstellungen: Einstellbar, beobachter: Beobachter, stoerungen: Stoerungen, ordner: Path,
-                 pruefer: Callable[[dict[str, Any]], Awaitable[str | None]] = pruefe, uhr: Uhr = time.time) -> None:
+                 pruefer: Callable[[dict[str, Any]], Awaitable[str | None]] = pruefe, uhr: Uhr = time.time,
+                 hosts: Hosts | None = None) -> None:
         """ordner: die Tabellen, die gerade live sind"""
         self.protokoll, self.einstellungen, self.beobachter, self.stoerungen = protokoll, einstellungen, beobachter, stoerungen
-        self.ordner, self.uhr, self._pruefer = ordner, uhr, pruefer
+        self.ordner, self.uhr, self._pruefer, self.hosts = ordner, uhr, pruefer, hosts
         self.geraete: dict[str, dict[str, Any]] = {}        # {Name: Eintrag, Zustand seit zeit, Beginn der laufenden Frist}
         self.dienste: dict[str, dict[str, Any]] = {}        # {Name: Eintrag, Zustand seit zeit, letzte Prüfung}
         self.grenzwerte: dict[str, Grenzwert] = {}
@@ -106,7 +108,10 @@ class Ueberwachung:
                 aufgabe = asyncio.create_task(self._pruefe(name, d))
                 self._pruefungen.add(aufgabe)
                 aufgabe.add_done_callback(self._pruefungen.discard)
+        if self.hosts:
+            self.hosts.runde(self.beobachter.verbunden_seit if self.beobachter.verbunden else None)
         await self.sensoren.zeige({
+            **(self.hosts.sensoren() if self.hosts else {}),
             **{f"geraet/{n}": (n.replace("/", " "), g["zustand"]) for n, g in self.geraete.items()},
             **{f"dienst/{n}": (n, d["zustand"]) for n, d in self.dienste.items()},
             **{f"grenzwert/{n}": (n, w.zustand) for n, w in self.grenzwerte.items()}})
@@ -115,11 +120,11 @@ class Ueberwachung:
 
     async def _lies_tabellen(self) -> None:
         """Neu gelesen wird nur nach einer Änderung. Wer schon überwacht wurde, behält seinen Stand."""
-        def dienste_und_grenzwerte(datei: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-            return tabellen.dienste(datei), tabellen.grenzwerte(datei)
+        def alles_aus_dienste(datei: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, list[str]]]:
+            return tabellen.dienste(datei), tabellen.grenzwerte(datei), tabellen.hosts(datei)
         tabellenarten: tuple[tuple[str, Callable[[Path], Any], Callable[[Any], None]], ...] = (
             ("topics.yml", tabellen.topics, self._uebernimm_werte),
-            ("dienste.yml", dienste_und_grenzwerte, self._uebernimm_dienste))
+            ("dienste.yml", alles_aus_dienste, self._uebernimm_dienste))
         for name, lies, uebernimm in tabellenarten:
             datei = self.ordner / name
             if not datei.exists():
@@ -145,9 +150,11 @@ class Ueberwachung:
             g["eintrag"] = e
             self._nach_topic.setdefault(e["von"], []).append(name)
 
-    def _uebernimm_dienste(self, daten: tuple[list[dict[str, Any]], list[dict[str, Any]]]) -> None:
-        liste, grenzwerte = daten
+    def _uebernimm_dienste(self, daten: tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, list[str]]]) -> None:
+        liste, grenzwerte, ohne = daten
         self._uebernimm_grenzwerte(grenzwerte)
+        if self.hosts:
+            self.hosts.ohne = ohne
         alt, jetzt = self.dienste, self.uhr()
         self.dienste = {}
         for e in liste:
@@ -179,6 +186,8 @@ class Ueberwachung:
     def nachricht(self, n: aiomqtt.Message) -> None:
         """Bekommt jede Nachricht vom Broker. Nur ein brauchbarer Wert zählt."""
         self._nimm_messwert(n)
+        if self.hosts:
+            self.hosts.nachricht(n)
         for name in self._nach_topic.get(n.topic.value, ()):
             g = self.geraete[name]
             try:
