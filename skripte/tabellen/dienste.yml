@@ -1,8 +1,9 @@
 # Dienste, deren Erreichbarkeit geprüft wird. alle: Sekunden (60), fehlversuche bis zum Alarm (3).
 # Bei https meldet RUSH auch, wenn das Zertifikat bald abläuft. zertifikat: false schaltet das ab.
 # sofort: false meldet einen Ausfall nur im Tagesbericht. Das gilt auch für gruppen und grenzwerte.
+# haengt_ab: Ist einer dieser Einträge gestört, kommt nur dessen Meldung. Gilt ebenso für gruppen, grenzwerte und topics.yml.
 #   - {name: gitea, http: 'https://gitea.example.org/'}
-#   - {name: mosquitto, tcp: '192.168.1.10:1883'}
+#   - {name: mosquitto, tcp: '192.168.1.10:1883', haengt_ab: [dienst/router]}
 dienste: []
 
 # Topics, unter denen regelmäßig etwas ankommen muss. stumm_nach: Sekunden.

@@ -175,6 +175,13 @@ Uhrzeit und Wochentagen. In dieser Zeit kommt keine Nachricht, und RUSH startet 
 Broker neu. Ist danach immer noch etwas gestört, kommt die Meldung dann. Die Seite „Überwachung“ und Home Assistant zeigen
 weiterhin den wahren Zustand. Fehler in Skripten und eine getrennte Verbindung zum Broker meldet RUSH trotzdem.
 
+### Abhängigkeiten
+
+Fällt der Router aus, ist alles dahinter auch weg. Trägt man bei den Einträgen unter „Hängt ab von“ den Router ein, kommt
+nur eine Meldung statt vieler. Das geht über mehrere Stufen. Merkt RUSH den Ausfall bei einem abhängigen Eintrag zuerst, wartet
+es die nächste Prüfung des Routers ab, höchstens zehn Minuten. Ist der Router wieder da, haben die anderen fünf Minuten Zeit,
+Geräte so lange, wie sie sonst schweigen dürfen. Was dann noch fehlt, wird gemeldet.
+
 ## Benachrichtigung
 
 Per E-Mail oder Signal meldet RUSH sofort

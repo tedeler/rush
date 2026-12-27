@@ -136,3 +136,120 @@ def test_verweise_folgen_dem_eintrag(tmp_path: Path) -> None:
     assert YAML(typ="safe").load(neu)["wartung"][0]["fuer"] == ["dienst/gitea"]
     assert YAML(typ="safe").load(tabellen.ersetze_verweise(text, "dienst/git", None) or "")["wartung"] == []
     assert tabellen.ersetze_verweise(text, "dienst/anderer", None) is None
+
+
+# ---- Abhängigkeiten ----
+
+@pytest.fixture
+def a(s: SimpleNamespace) -> SimpleNamespace:
+    s.x.verbinde("dienst", {"router": {}, "nas": {"haengt_ab": ["dienst/router"]}, "wiki": {"haengt_ab": ["dienst/nas"]}})
+    for name in ("router", "nas", "wiki"):
+        s.x.setze(f"dienst/{name}", name, "ok")
+
+    def gemeldet() -> list[str]:
+        s.x.runde()
+        texte = [t for stufe, t in s.zeilen if stufe == "ERROR"]
+        s.zeilen.clear()
+        return texte
+    s.gemeldet = gemeldet
+    return s
+
+
+def test_nur_die_ursache_wird_gemeldet(a: SimpleNamespace) -> None:
+    a.jetzt += 10
+    a.x.setze("dienst/wiki", "wiki", "gestört")           # der Abhängige fällt zuerst auf
+    assert a.gemeldet() == []
+    assert a.x.grund("dienst/wiki") == "hängt ab von nas: wird gerade geprüft"
+    a.jetzt += 60
+    a.x.setze("dienst/router", "router", "gestört")
+    a.x.setze("dienst/nas", "nas", "gestört")
+    assert a.gemeldet() == ["router: gestört"]
+    a.jetzt += 7200
+    assert a.gemeldet() == [] and a.x.grund("dienst/wiki") == "hängt ab von nas: gestört"
+    a.x.setze("dienst/router", "router", "ok")
+    a.x.setze("dienst/nas", "nas", "ok")
+    a.jetzt += 299
+    assert a.gemeldet() == [] and a.x.grund("dienst/wiki") == "hängt ab von nas: erst seit kurzem wieder da"
+    a.jetzt += 1
+    a.x.setze("dienst/nas", "nas", "ok")
+    a.x.setze("dienst/router", "router", "ok")
+    assert a.gemeldet() == ["wiki: gestört"]
+
+
+def test_eigene_stoerung_wird_nach_der_pruefung_gemeldet(a: SimpleNamespace) -> None:
+    a.jetzt += 10
+    a.x.setze("dienst/nas", "nas", "gestört")
+    a.jetzt += 30
+    assert a.gemeldet() == []
+    a.x.setze("dienst/router", "router", "ok")
+    assert a.gemeldet() == ["nas: gestört"]
+    assert a.x.grund("dienst/router") is None
+
+
+def test_ohne_gewissheit_kommt_die_meldung_nach_zehn_minuten(a: SimpleNamespace) -> None:
+    a.jetzt += 10
+    a.x.setze("dienst/nas", "nas", "gestört")
+    a.jetzt += 599
+    assert a.gemeldet() == []
+    a.jetzt += 1
+    assert a.gemeldet() == ["nas: gestört"]
+
+
+def test_geraet_hat_nach_dem_ausfall_seine_volle_zeit(a: SimpleNamespace) -> None:
+    a.x.verbinde("geraet", {"bad": {"haengt_ab": ["dienst/router"], "stumm_nach": 3600}})
+    a.x.setze("dienst/router", "router", "gestört")
+    a.x.setze("geraet/bad", "bad", "gestört")
+    a.x.setze("dienst/router", "router", "ok")
+    a.zeilen.clear()
+    a.jetzt += 3599
+    assert a.gemeldet() == []
+    a.x.setze("dienst/router", "router", "ok")
+    a.jetzt += 1
+    a.x.setze("dienst/router", "router", "ok")
+    assert a.gemeldet() == ["bad: gestört"]
+
+
+def test_dienst_wartet_auf_das_naechste_lebenszeichen_des_hosts(a: SimpleNamespace, tmp_path: Path) -> None:
+    hosts = Hosts(tmp_path / "hosts.json", a.x, lambda *_: None, lambda: a.jetzt)
+    a.x.verbinde("dienst", {"wiki": {"haengt_ab": ["host/nas"]}})
+    daten = json.dumps({"ram": {"prozent": 1, "gb": 8}, "platten": {}, "container": {}}).encode()
+
+    def lebt() -> None:
+        hosts.nachricht(Message(Topic("haus/host/nas"), daten, 0, False, 0, None))
+        hosts.runde(1)
+    lebt()
+    a.jetzt += 60
+    a.x.setze("dienst/wiki", "wiki", "gestört")
+    hosts.runde(1)                       # gilt noch als erreichbar, hat sich aber seitdem nicht gemeldet
+    assert a.gemeldet() == []
+    a.jetzt += 130
+    hosts.runde(1)
+    assert a.gemeldet() == ["Host nas: gestört (seit 3 Minuten keine Werte vom Helfer)"]
+    lebt()
+    a.jetzt += 300
+    lebt()
+    assert a.gemeldet() == ["wiki: gestört"]
+
+
+def test_kreis_verschweigt_nichts(a: SimpleNamespace) -> None:
+    a.x.verbinde("geraet", {"x": {"haengt_ab": ["geraet/y"]}, "y": {"haengt_ab": ["geraet/x"]}})
+    a.x.setze("geraet/x", "x", "gestört")
+    a.x.setze("geraet/y", "y", "gestört")
+    assert a.gemeldet() == ["x: gestört", "y: gestört"]
+
+
+@pytest.mark.parametrize("a_ab, b_ab, meldung", [
+    ("dienst/b", "dienst/a", "von sich selbst ab"), ("dienst/a", "geraet/x", "von sich selbst ab"),
+    ("gruppe/fehlt", "geraet/x", "gruppe/fehlt gibt es nicht"), ("router", "geraet/x", "haengt_ab ist eine Liste")])
+def test_falsche_abhaengigkeit(tmp_path: Path, a_ab: str, b_ab: str, meldung: str) -> None:
+    datei = tmp_path / "dienste.yml"
+    datei.write_text(f"dienste:\n  - {{name: a, tcp: 'x:1', haengt_ab: [{a_ab}]}}\n"
+                     f"  - {{name: b, tcp: 'x:1', haengt_ab: [{b_ab}]}}\n", "utf-8")
+    with pytest.raises(haus.TabellenFehler, match=meldung):
+        haus.dienste(datei)
+
+
+def test_abhaengigkeit_folgt_dem_eintrag() -> None:
+    text = "werte:\n  - {nach: haus/x, haengt_ab: [dienst/git]}\n  - {nach: haus/y, haengt_ab: [dienst/git, dienst/z]}\n"
+    neu = YAML(typ="safe").load(tabellen.ersetze_verweise(text, "dienst/git", None) or "")["werte"]
+    assert neu == [{"nach": "haus/x"}, {"nach": "haus/y", "haengt_ab": ["dienst/z"]}]
