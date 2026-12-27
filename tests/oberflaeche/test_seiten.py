@@ -606,6 +606,21 @@ async def test_versionen_trennen_programm_und_eigenes(seite: "Page", rush: Umgeb
     assert rush.api("tabellen")["dienste"] == [dienst] and rush.status()["version"] == "0.01"
 
 
+async def test_aufgeklappte_aenderung_bleibt_offen(seite: "Page", rush: Umgebung) -> None:
+    """Die Liste lädt nach, sobald sich etwas ändert. Was gerade offen ist, klappt dabei nicht zu."""
+    dienst = {"name": "Nachgeladen", "tcp": "127.0.0.1:1"}
+    assert rush.api("tabellen/dienste", {"eintrag": dienst})["ok"]
+    await seite.goto(seite.url.split("#")[0] + "#versionen/eigenes")
+    dazu = seite.locator(".version", has_text="Nachgeladen hinzugefügt")
+    await dazu.get_by_role("button", name="Änderungen").click()
+    await expect(dazu.locator(".plus").first).to_be_visible()
+    assert rush.api("tabellen/dienste", {"eintrag": None, "alt": "Nachgeladen"})["ok"]
+    await expect(seite.locator(".version").first).to_contain_text("Nachgeladen gelöscht", timeout=20000)
+    await expect(dazu.locator(".plus").first).to_be_visible()
+    await dazu.get_by_role("button", name="Änderungen").click()
+    await expect(dazu.locator(".plus").first).to_be_hidden()
+
+
 async def test_geraet_und_regel_aus_der_live_ansicht(seite: "Page", rush: Umgebung) -> None:
     punkt = {"name": "lmp_a", "titel": "LMP A", "lesen": "/bus/LMP_A/state", "setzen": "/bus/LMP_A/set", "typ": "schalter", "an": "on",
              "aus": "off"}
