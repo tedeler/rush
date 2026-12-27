@@ -23,6 +23,7 @@ from zentrale import baukasten, doku, hochladen, kanaele, ki, laeufe, lage, lauf
 from zentrale.ablage import QUELLE, SERVER
 from zentrale.ablauf import Zentrale, git_klartext
 from zentrale.benachrichtigung import mit_praefix
+from zentrale.hosts import TOPIC
 from zentrale.meldung import Meldung
 from zentrale.platzhalter import NichtLesbar
 from zentrale.repo import GitFehler

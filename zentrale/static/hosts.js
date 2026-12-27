@@ -66,7 +66,7 @@ ${mqtt.nutzer ? `      MQTT_NUTZER: ${wert(mqtt.nutzer)}\n      MQTT_PASSWORT: "
       - /proc/stat:/host/stat:ro
       - /proc/meminfo:/host/meminfo:ro
       - /etc/hostname:/platten/System:ro
-      # Je weitere Festplatte ein Ordner davon, der Name dahinter erscheint in RUSH:
+      # Weitere Festplatte: ein Ordner davon, dahinter ihr Name
       # - /mnt/daten:/platten/Daten:ro
 `
   const stack = h("pre", {}, text())

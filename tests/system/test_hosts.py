@@ -141,7 +141,7 @@ def test_host_verstummt(x: SimpleNamespace) -> None:
     assert x.meldungen == []
     x.warte(30, still=True)
     assert x.meldungen == [("Host nas", "gestört", "seit 3 Minuten keine Werte vom Helfer")]
-    assert x.h.schlimmste() == {"host/nas": ("Host nas", "gestört")}
+    assert x.h.sensoren() == {"host/nas": ("Host nas", "gestört")}
     x.sende(gespeichert=True)                # der gespeicherte Stand am Broker ist kein Lebenszeichen
     x.h.runde(START)
     assert x.offen["host/nas"] == "gestört"

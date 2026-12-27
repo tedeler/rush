@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, Any
 
 from zentrale import ordner, tabellen
 from zentrale.ablage import SERVER, WURZEL, aktiv
+from zentrale.hosts import TOPIC
+from zentrale.hosts import titel as hosttitel
 from zentrale.motor import SYSTEMREGEL
 
 if TYPE_CHECKING:       # ablauf braucht selbst lage
@@ -83,6 +85,9 @@ async def stand(z: "Zentrale") -> dict[str, Any]:
             wache.append({"art": "geraet", "name": name, "ziel": e["von"], "stumm_nach": e["stumm_nach"],
                           **(m := zustand("geraet", z.ueberwachung.geraete.get(name), name)),
                           "alarm_um": alarm(m["zustand"], z.ueberwachung.frist_seit(name), e["stumm_nach"])})
+    hosts, schlimmste = z.hosts.stand(), z.hosts.sensoren()
+    wache += [{"art": "host", "name": h["name"], "ziel": TOPIC + h["name"], "zustand": schlimmste[f"host/{h['name']}"][1],
+               "zeit": h["zeit"]} for h in hosts]
     for w in wache:
         w.update(z.alarme.stand(f"{w['art']}/{w['name']}"))
     m = z.einstellungen["mqtt"]
@@ -95,7 +100,7 @@ async def stand(z: "Zentrale") -> dict[str, Any]:
                  "fehler": z.beobachter.fehler, "topics": len(z.beobachter.topics), "nur_lesen": m["nur_lesen"]},
         "influx": {"eingerichtet": bool(z.einstellungen["influx"]["url"]), **z.motor.influx.get("", {}),
                    "weitere": [{"name": n, **z.motor.influx.get(n, {})} for n in z.einstellungen["influx_weitere"]]},
-        "jetzt": time.time(), "wache": wache, "skripte": skripte, "ordner": sorted(ordner.alle(dateien), key=str.casefold),
+        "jetzt": time.time(), "wache": wache, "hosts": hosts, "skripte": skripte, "ordner": sorted(ordner.alle(dateien), key=str.casefold),
         "uebersetzt": len(topics.get("werte") or []),
         "server": {k: {"name": n, "eingerichtet": bool(z.einstellungen["git"][k]["url"]),
                        **{x: y for x, y in z.server.get(k, {}).items() if x != "pruefung"}}
@@ -145,6 +150,11 @@ def lage(s: dict[str, Any]) -> dict[str, Any]:
               f"{w['name']} ist nicht erreichbar" if dienst else f"{w['name']} meldet sich nicht mehr",
               ", ".join(filter(None, (w["ziel"], alarm and alarm["grund"]))), "ueberwachung",
               zeit=alarm and alarm["beginn"])
+    for h in s["hosts"]:
+        for x in h["stoerungen"]:
+            if x["stufe"] == "gestört":
+                punkt(f"host/{h['name']}/{x['teil']}", "schlecht" if b["verbunden"] and h["zustand"] == "ok" else "unklar",
+                      hosttitel(h["name"], x["teil"]), x["grund"], "ueberwachung")
     for k, v in {"rush": {"name": "RUSH", "eingerichtet": True, **s["quelle"]}, **s["server"]}.items():
         if v["eingerichtet"]:
             zustand = v.get("zustand")

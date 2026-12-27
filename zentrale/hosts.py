@@ -57,6 +57,13 @@ def lies(roh: Any) -> dict[str, Any] | None:
     return d if gut else None
 
 
+def titel(host: str, teil: str) -> str:
+    """teil: was hinter dem Host im Pfad steht, etwa platte/System, leer für ihn selbst"""
+    art, _, was = teil.partition("/")
+    return {"": f"Host {host}", "platte": f"{host}: Festplatte {was}", "ram": f"{host}: Arbeitsspeicher", "cpu": f"{host}: Prozessor",
+            "docker": f"{host}: Docker", "container": f"{host}: Container {was}"}[art]
+
+
 class Host:
     def __init__(self, seit: float, jetzt: float) -> None:
         self.seit, self.beginn = seit, jetzt          # beginn: ab hier läuft die Frist, bis er als stumm gilt
@@ -128,10 +135,7 @@ class Hosts:
                 self._setze(name, h, "", "gestört", f"seit {STUMM // 60} Minuten keine Werte vom Helfer")
 
     def _setze(self, name: str, h: Host, teil: str, neu: str, grund: str = "") -> None:
-        art, _, was = teil.partition("/")
-        titel = {"": f"Host {name}", "platte": f"{name}: Festplatte {was}", "ram": f"{name}: Arbeitsspeicher", "cpu": f"{name}: Prozessor",
-                 "docker": f"{name}: Docker", "container": f"{name}: Container {was}"}[art]
-        self.stoerungen.setze(f"host/{name}" + (f"/{teil}" if teil else ""), titel, neu, grund)
+        self.stoerungen.setze(f"host/{name}" + (f"/{teil}" if teil else ""), titel(name, teil), neu, grund)
 
     def _bewerte(self, name: str, h: Host, jetzt: float) -> None:
         alt, neu = h.stufen, {}
@@ -202,7 +206,7 @@ class Hosts:
                  "stoerungen": [{"teil": t, "stufe": s, "grund": g} for t, (s, g) in h.stufen.items() if s != "ok"]}
                 for n, h in sorted(self.hosts.items())]
 
-    def schlimmste(self) -> dict[str, tuple[str, str]]:
+    def sensoren(self) -> dict[str, tuple[str, str]]:
         """Für Home Assistant genügt je Host ein Sensor: {Pfad: (Name, Zustand)}"""
         return {f"host/{n}": (f"Host {n}", "gestört" if h.zustand == "ok" and any(s == "gestört" for s, _ in h.stufen.values())
                               else h.zustand) for n, h in self.hosts.items()}

@@ -16,6 +16,7 @@ from zentrale.ablage import DATEN, IMAGE, LAUF, QUELLE, REPO, SERVER, VERSIONEN,
 from zentrale.alarme import Alarme
 from zentrale.benachrichtigung import Benachrichtiger
 from zentrale.codehilfe import Codehilfe
+from zentrale.hosts import Hosts
 from zentrale.ki import Ki
 from zentrale.laeufe import Laeufe
 from zentrale.laufzeit import Laufzeit
@@ -24,6 +25,7 @@ from zentrale.motor import Motor, Protokoll
 from zentrale.mqtt import Beobachter
 from zentrale.pruefung import pruefe
 from zentrale.repo import EIGENES, HINWEIS, PROGRAMM, GitFehler, Repo
+from zentrale.stoerungen import Stoerungen
 from zentrale.tabellen import DATENPUNKTE, DIENSTE
 from zentrale.ueberwachung import Ueberwachung
 from zentrale.verbindung import Verbindungstests
@@ -65,9 +67,12 @@ class Zentrale:
         self.beobachter = Beobachter(self.protokoll, self.einstellungen)
         self.codehilfe = Codehilfe(self.melde)
         self.ki = Ki(self.einstellungen)
+        self.stoerungen = Stoerungen(self.protokoll, self.alarme)
         self.waechter = Waechter(self.protokoll, self.einstellungen, self.beobachter,
                                  lambda: self.repo.datei("main", DIENSTE), alarme=self.alarme)
-        self.ueberwachung = Ueberwachung(self.protokoll, self.einstellungen, self.beobachter, self.alarme, LAUF / "tabellen")
+        self.hosts = Hosts(DATEN / "hosts.json", self.stoerungen, self.melde)
+        self.ueberwachung = Ueberwachung(self.protokoll, self.einstellungen, self.beobachter, self.alarme, LAUF / "tabellen",
+                                         hosts=self.hosts)
         self.benachrichtiger = Benachrichtiger(DATEN / "benachrichtigt.json", self.einstellungen, self._stand,
                                               lambda text, stufe="INFO": self.protokoll.dazu(stufe, "benachrichtigung", text))
         self.protokoll.hoerer = self.benachrichtiger.hoere

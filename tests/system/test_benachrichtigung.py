@@ -261,7 +261,8 @@ async def test_voller_bericht_wird_von_gmail_nicht_gekuerzt(b: SimpleNamespace) 
 def zustand(**mehr: Any) -> dict[str, Any]:
     return {"version": "0.42", "motor": {"zustand": "läuft", "seit": 0, "systemfehler": None},
             "influx": {"eingerichtet": False, "weitere": []},
-            "mqtt": {"eingerichtet": True, "verbunden": True, "fehler": None, "topics": 5}, "skripte": [], "wache": [], "server": {},
+            "mqtt": {"eingerichtet": True, "verbunden": True, "fehler": None, "topics": 5}, "skripte": [], "wache": [], "hosts": [],
+            "server": {},
             "quelle": {"zustand": "ok", "text": ""}, "benachrichtigung": {"kanaele": []}, **mehr}
 
 

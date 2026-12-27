@@ -15,6 +15,7 @@ from HABApp.mqtt.mqtt_payload import get_msg_payload
 from haus import tabellen
 from zentrale.ablage import Einstellbar, Uhr
 from zentrale.alarme import Alarme
+from zentrale.hosts import Hosts
 from zentrale.motor import Protokoll
 from zentrale.mqtt import Beobachter
 from zentrale.sensoren import Sensoren
@@ -46,10 +47,11 @@ async def pruefe(dienst: dict[str, Any], zeitlimit: int = 10) -> str | None:
 
 class Ueberwachung:
     def __init__(self, protokoll: Protokoll, einstellungen: Einstellbar, beobachter: Beobachter, alarme: Alarme, ordner: Path,
-                 pruefer: Callable[[dict[str, Any]], Awaitable[str | None]] = pruefe, uhr: Uhr = time.time) -> None:
+                 pruefer: Callable[[dict[str, Any]], Awaitable[str | None]] = pruefe, uhr: Uhr = time.time,
+                 hosts: Hosts | None = None) -> None:
         """ordner: die Tabellen, die gerade live sind"""
         self.protokoll, self.einstellungen, self.beobachter, self.alarme = protokoll, einstellungen, beobachter, alarme
-        self.ordner, self.uhr, self._pruefer = ordner, uhr, pruefer
+        self.ordner, self.uhr, self._pruefer, self.hosts = ordner, uhr, pruefer, hosts
         self.geraete: dict[str, dict[str, Any]] = {}        # {Name: Eintrag, Zustand seit zeit, Beginn der laufenden Frist}
         self.dienste: dict[str, dict[str, Any]] = {}        # {Name: Eintrag, Zustand seit zeit, letzte Prüfung}
         self.sensoren = Sensoren(beobachter, einstellungen)
@@ -90,7 +92,10 @@ class Ueberwachung:
                 aufgabe = asyncio.create_task(self._pruefe(name, d))
                 self._pruefungen.add(aufgabe)
                 aufgabe.add_done_callback(self._pruefungen.discard)
+        if self.hosts:
+            self.hosts.runde(self.beobachter.verbunden_seit if self.beobachter.verbunden else None)
         await self.sensoren.zeige({
+            **(self.hosts.sensoren() if self.hosts else {}),
             **{f"geraet/{n}": (n.replace("/", " "), g["zustand"]) for n, g in self.geraete.items()},
             **{f"dienst/{n}": (n, d["zustand"]) for n, d in self.dienste.items()}})
 
@@ -99,7 +104,8 @@ class Ueberwachung:
     async def _lies_tabellen(self) -> None:
         """Neu gelesen wird nur nach einer Änderung. Wer schon überwacht wurde, behält seinen Stand."""
         tabellenarten: tuple[tuple[str, Callable[[Path], Any], Callable[[Any], None]], ...] = (
-            ("topics.yml", tabellen.topics, self._uebernimm_werte), ("dienste.yml", tabellen.dienste, self._uebernimm_dienste))
+            ("topics.yml", tabellen.topics, self._uebernimm_werte),
+            ("dienste.yml", lambda d: (tabellen.dienste(d), tabellen.hosts(d)), self._uebernimm_dienste))
         for name, lies, uebernimm in tabellenarten:
             datei = self.ordner / name
             if not datei.exists():
@@ -125,7 +131,10 @@ class Ueberwachung:
             g["eintrag"] = e
             self._nach_topic.setdefault(e["von"], []).append(name)
 
-    def _uebernimm_dienste(self, liste: list[dict[str, Any]]) -> None:
+    def _uebernimm_dienste(self, daten: tuple[list[dict[str, Any]], dict[str, list[str]]]) -> None:
+        liste, ohne = daten
+        if self.hosts:
+            self.hosts.ohne = ohne
         alt, jetzt = self.dienste, self.uhr()
         self.dienste = {}
         for e in liste:
@@ -144,6 +153,8 @@ class Ueberwachung:
 
     def nachricht(self, n: aiomqtt.Message) -> None:
         """Bekommt jede Nachricht vom Broker. Nur ein brauchbarer Wert zählt."""
+        if self.hosts:
+            self.hosts.nachricht(n)
         for name in self._nach_topic.get(n.topic.value, ()):
             g = self.geraete[name]
             try:
