@@ -130,17 +130,56 @@ def _pruefe_gruppen(liste: list[Any]) -> None:
         wo = f"gruppen → {g.get('name') if isinstance(g, dict) else g}"
         _pruefe_felder(g, {"name", "topic", "stumm_nach"}, {"neustart"}, wo)
         _pruefe_name(g["name"], namen, wo)
-        teile = g["topic"].split("/") if isinstance(g["topic"], str) and g["topic"] else ["##"]
-        if any("#" in t and (t != "#" or i < len(teile) - 1) or "+" in t and t != "+" for i, t in enumerate(teile)):
-            raise TabellenFehler(f"{wo}: '{g['topic']}' ist kein gültiges Topic. # steht nur am Ende")
+        _pruefe_topicfilter(g["topic"], wo)
         _pruefe_dauer(g["stumm_nach"], wo)
         if not isinstance(g.get("neustart", False), bool):
             raise TabellenFehler(f"{wo}: neustart ist true oder false")
 
 
+def _pruefe_topicfilter(topic: Any, wo: str) -> None:
+    teile = topic.split("/") if isinstance(topic, str) and topic else ["##"]
+    if any("#" in t and (t != "#" or i < len(teile) - 1) or "+" in t and t != "+" for i, t in enumerate(teile)):
+        raise TabellenFehler(f"{wo}: '{topic}' ist kein gültiges Topic. # steht nur am Ende")
+
+
+def _pruefe_grenzwerte(liste: list[Any]) -> None:
+    """Prüft zentrale/grenzwerte.py. Verletzt ist eine Grenze erst über oder unter ihr, nicht genau auf ihr."""
+    namen: set[str] = set()
+    grenzen = ("kritisch_unter", "warnung_unter", "warnung_ueber", "kritisch_ueber")
+    for g in liste:
+        wo = f"grenzwerte → {g.get('name') if isinstance(g, dict) else g}"
+        _pruefe_felder(g, {"name", "topic"}, {"feld", "einheit", "abstand", "dauer", *grenzen}, wo)
+        _pruefe_name(g["name"], namen, wo)
+        _pruefe_topicfilter(g["topic"], wo)
+        for feld in (*grenzen, "abstand"):
+            if feld in g and (isinstance(g[feld], bool) or not isinstance(g[feld], (int, float))):
+                raise TabellenFehler(f"{wo}: {feld} ist eine Zahl", feld)
+        werte = [g[feld] for feld in grenzen if feld in g]
+        if not werte:
+            raise TabellenFehler(f"{wo}: mindestens eine Grenze angeben")
+        if werte != sorted(werte) or any(g[f"{a}_unter"] == g.get(f"{b}_ueber") for a in ("warnung", "kritisch")
+                                         for b in ("warnung", "kritisch") if f"{a}_unter" in g):
+            raise TabellenFehler(f"{wo}: Die Grenzen passen nicht zusammen. Kritisch liegt weiter außen als Warnung, "
+                                 "unter liegt tiefer als über")
+        if g.get("abstand", 0) < 0:
+            raise TabellenFehler(f"{wo}: abstand ist nicht negativ", "abstand")
+        for feld in ("feld", "einheit"):
+            if feld in g and (not isinstance(g[feld], str) or not g[feld]):
+                raise TabellenFehler(f"{wo}: {feld} ist ein Text", feld)
+        if "dauer" in g:
+            _pruefe_dauer(g["dauer"], wo)
+
+
+def grenzwerte(datei: Path = ORDNER / "dienste.yml") -> list[Eintrag]:
+    liste = _liste(_lesen(datei), "grenzwerte")
+    _pruefe_grenzwerte(liste)
+    return liste
+
+
 def dienste(datei: Path = ORDNER / "dienste.yml") -> list[Eintrag]:
     daten = _lesen(datei)
-    _pruefe_felder(daten, set(), {"dienste", "gruppen"}, "dienste.yml")
+    _pruefe_felder(daten, set(), {"dienste", "gruppen", "grenzwerte"}, "dienste.yml")
+    _pruefe_grenzwerte(_liste(daten, "grenzwerte"))
     _pruefe_gruppen(_liste(daten, "gruppen"))
     liste = _liste(daten, "dienste")
     namen: set[str] = set()
