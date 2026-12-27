@@ -57,7 +57,7 @@ export function menue(x, y, n, punkte) {
   return m
 }
 
-export async function live(e, s, {filter, kopf, status, hole, uebersetze, sende, kopiere}) {
+export async function live(e, s, {filter, kopf, status, hole, uebersetze, sende, kopiere, grenzwert}) {
   // ---------- Nachrichten ----------
   const suche = h("input", {type: "search", value: filter, placeholder: "Filtern nach Topic oder Inhalt", "aria-label": "Nachrichten filtern", title: "Auch mit Platzhaltern: shelly/# oder tele/+/SENSOR", oninput: () => { clearTimeout(suche.t); suche.t = setTimeout(neuLaden, 250) }})
   const liste = h("div", {class: "strom"}), lage = h("p", {class: "leise klein", "aria-live": "off"})
@@ -73,6 +73,7 @@ export async function live(e, s, {filter, kopf, status, hole, uebersetze, sende,
       !n.binaer && ["Als Bedingung verwenden", () => dazu("bedingungen", vergleich(n, true))],
       !n.binaer && ["Als Aktion verwenden", () => dazu("aktionen", {art: "senden", topic: n.topic, wert: n.wert, behalten: n.retained})],
       !n.binaer && ["Gerät für Szenen", () => ausTopic(n.topic).catch(x => hinweis(x.message, true))],
+      !n.binaer && ["Grenzwert überwachen", () => grenzwert(n.topic)],
       ["Nur dieses Topic zeigen", () => { suche.value = n.topic; neuLaden() }],
       !n.binaer && ["Nachricht senden", () => sende(n.topic, n.wert)],
       ["Topic kopieren", () => kopiere(n.topic)], !n.binaer && ["Inhalt kopieren", () => kopiere(n.wert)],

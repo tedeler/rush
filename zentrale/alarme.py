@@ -13,7 +13,7 @@ class Alarme:
     def __init__(self, datei: Path, melde: Melder, uhr: Uhr = time.time) -> None:
         self.datei, self._melde, self.uhr = datei, melde, uhr
         try:
-            self.daten = lies_json(datei)        # {"dienst/gitea": [{"beginn", "ende", "grund"}]}, älteste zuerst
+            self.daten = lies_json(datei)        # {"dienst/gitea": [{"beginn", "ende", "grund"}]}, älteste zuerst. Warnungen mit stufe
         except ValueError:
             self.daten = {}
             melde("Die Liste der Alarme war beschädigt und beginnt neu", "WARNING")
@@ -23,16 +23,23 @@ class Alarme:
         except ValueError:
             self.zurueckgesetzt = None
 
-    def setze(self, pfad: str, gestoert: bool, grund: str = "") -> None:
-        """Nur ein Wechsel zählt. Wer nach einem Neustart noch gestört ist, bekommt keinen zweiten Alarm."""
-        liste = self.daten.get(pfad, [])
-        offen = bool(liste) and liste[-1]["ende"] is None
-        if bool(gestoert) == offen:
+    def offen(self, pfad: str) -> str | None:
+        """Die Stufe des Alarms, der gerade besteht"""
+        liste = self.daten.get(pfad)
+        return liste[-1].get("stufe", "gestört") if liste and liste[-1]["ende"] is None else None
+
+    def setze(self, pfad: str, gestoert: bool, grund: str = "", stufe: str = "gestört") -> None:
+        """Nur ein Wechsel zählt. Wer nach einem Neustart noch gestört ist, bekommt keinen zweiten Alarm.
+        Wird aus einer Warnung eine Störung oder umgekehrt, bleibt es derselbe Alarm."""
+        liste, offen = self.daten.get(pfad, []), self.offen(pfad)
+        if bool(gestoert) == bool(offen) and (not offen or offen == stufe):
             return
-        jetzt = self.uhr()
-        if gestoert:
+        jetzt, mehr = self.uhr(), {} if stufe == "gestört" else {"stufe": stufe}
+        if offen and gestoert:
+            liste[-1] = {"beginn": liste[-1]["beginn"], "ende": None, "grund": grund, **mehr}
+        elif gestoert:
             liste = [a for a in liste if a["beginn"] > jetzt - TAGE * 86400][-JE_EINTRAG + 1:]
-            self.daten[pfad] = [*liste, {"beginn": jetzt, "ende": None, "grund": grund}]
+            self.daten[pfad] = [*liste, {"beginn": jetzt, "ende": None, "grund": grund, **mehr}]
         else:
             liste[-1]["ende"] = jetzt
         try:

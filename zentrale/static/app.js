@@ -1,4 +1,4 @@
-import {h, setze, bild, marke, knopf, api, hinweis, mache, dialog, frage, feld, haken, vor, uhr, datum, mehrzahl, pruefung, fertig, skriptPfad} from "./basis.js"
+import {Fehler, h, setze, bild, marke, knopf, api, hinweis, mache, dialog, frage, feld, haken, vor, uhr, datum, mehrzahl, pruefung, fertig, skriptPfad} from "./basis.js"
 import {doku} from "./doku.js"
 import {laeufe} from "./laeufe.js"
 import {laufzeit, laufzeitKasten} from "./laufzeit.js"
@@ -54,11 +54,11 @@ const probleme = s => s.probleme.map(p => ({t: p.titel, d: p.zeit ? `${p.text}, 
 /** Alle Verbindungen auf einen Blick: [Name, Zustand, Text, Seite, Erklärung] */
 function lage(s) {
   const m = s.mqtt, laufen = s.skripte.filter(k => k.zustand !== "aus").length, kaputt = s.skripte.filter(k => k.zustand === "fehler").length
-  const gestoert = s.wache.filter(w => w.zustand === "gestört").length, gut = s.wache.filter(w => w.zustand === "ok").length
+  const gestoert = s.wache.filter(w => w.zustand === "gestört").length, gut = s.wache.filter(w => w.zustand === "ok").length, warnt = s.wache.filter(w => w.zustand === "warnung").length
   return [
     ["Broker", ...mqttZustand(m), "einstellungen/mqtt", m.fehler && !m.verbunden ? m.fehler : m.eingerichtet ? `${m.host}, ${mehrzahl(m.topics, "Topic", "Topics")}` : ""],
     ["Skripte", ...(s.motor.zustand === "abgestürzt" ? ["schlecht", "abgestürzt"] : s.motor.zustand !== "läuft" ? ["ruhig", "starten"] : kaputt || s.motor.systemfehler ? ["schlecht", kaputt ? `${kaputt} mit Fehler` : "Fehler"] : ["gut", laufen ? `${laufen} aktiv` : "bereit"]), "skripte", "HABApp " + s.motor.zustand],
-    ["Überwachung", ...(gestoert ? ["schlecht", `${gestoert} gestört`] : gut ? ["gut", `${gut} OK`] : ["ruhig", s.wache.length ? "wartet" : "leer"]), "ueberwachung", `${gut} von ${s.wache.length} OK`],
+    ["Überwachung", ...(gestoert ? ["schlecht", `${gestoert} gestört`] : warnt ? ["achtung", mehrzahl(warnt, "Warnung", "Warnungen")] : gut ? ["gut", `${gut} OK`] : ["ruhig", s.wache.length ? "wartet" : "leer"]), "ueberwachung", `${gut} von ${s.wache.length} OK`],
     ...influxZiele(s).map(i => [i.titel, ...influxZustand(i, m), "einstellungen/influx" + (i.name ? "/" + i.name : ""), i.fehler ? `${i.fehler}, ${mehrzahl(i.wartend, "Wert wartet", "Werte warten")}` : i.zuletzt ? `${mehrzahl(i.geschrieben, "Wert", "Werte")} seit dem Start der Skripte` : ""]),
     ...Object.entries(s.server).map(([k, v]) => [v.name, ...gitZustand(v), v.eingerichtet ? "versionen/eigenes" : "einstellungen/" + k, v.text || ""]),
     ["RUSH", ...(s.startet_neu ? ["achtung", "startet neu"] : ({ok: ["gut", s.version || "aktuell"], verfuegbar: ["achtung", "Update verfügbar"], abgelehnt: ["schlecht", "Update abgelehnt"], fehler: ["achtung", "Update nicht prüfbar"]})[s.quelle.zustand] || ["ruhig", s.version || "läuft"]), "versionen", s.quelle.text || ""]]
@@ -124,7 +124,9 @@ function bereich(daten, male) {
   e.neu(); return e
 }
 const skriptMarke = s => s.zustand === "aus" ? marke("ruhig", "Aus") : s.zustand === "fehler" ? marke("schlecht", "Fehler") : s.zustand === "läuft" ? marke("gut", "Läuft") : marke("ruhig", "Startet")
-const wacheMarke = w => w.zustand === "ok" ? marke("gut", "OK") : w.zustand === "gestört" ? marke("schlecht", "Gestört") : marke("ruhig", "Noch keine Meldung")
+const wacheMarke = w => w.zustand === "ok" ? marke("gut", "OK") : w.zustand === "warnung" ? marke("achtung", "Warnung") : w.zustand === "gestört" ? marke("schlecht", w.art === "grenzwert" ? "Kritisch" : "Gestört") : marke("ruhig", "Noch keine Meldung")
+
+const SCHWERE = ["ok", "warnung", "gestört"]
 
 const BAU = {}
 
@@ -276,7 +278,7 @@ async function editorSeite(e, s, datei) {
 }
 
 // ---------- Live ----------
-BAU.live = (e, s, filter = "") => live(e, s, {filter, kopf, status: () => status, hole, uebersetze, sende, kopiere})
+BAU.live = (e, s, filter = "") => live(e, s, {filter, kopf, status: () => status, hole, uebersetze, sende, kopiere, grenzwert: topic => grenzwert({topic}, hole)})
 
 // ---------- Doku ----------
 BAU.doku = (e, s, befehl) => doku(e, befehl, {kopf, aktuell: () => seite === s})
@@ -342,7 +344,7 @@ BAU.topics = async (e, s, teil, wort) => {
     setze(detail, h("div", {class: "name"}, name), h("div", {class: "leise klein"}, `${t.retained && t.anzahl === 1 ? "Gespeicherte Nachricht" : "Zuletzt " + uhr(t.zeit)}, ${mehrzahl(t.anzahl, "Nachricht", "Nachrichten")} seit dem Start`), h("pre", {class: "nachricht"}, schoen),
       t.statistik && h("div", {class: "klein"}, "Format: ", Object.entries(t.statistik.formate).sort((a, b) => b[1] - a[1]).map(([f, n], i, l) => (i ? ", " : "") + f + (l.length > 1 ? ` (${zahlText(n)})` : "")), t.statistik.takt && h("div", {class: "leise"}, "Im Mittel alle " + takte(t.statistik.takt))),
       nachVon[name]?.map(w => h("div", {class: "klein"}, "Wird zu ", h("b", {class: "mono"}, w.nach))),
-      h("div", {class: "reihe"}, !t.binaer && knopf("Nachricht senden", () => sende(name, t.wert)), knopf("Name kopieren", () => kopiere(name)), !name.startsWith("haus/") && !t.binaer && mehr("Mehr zu " + name, [["Topic vereinheitlichen", () => uebersetze({von: name, roh: t.wert}, nachladen)]])))
+      h("div", {class: "reihe"}, !t.binaer && knopf("Nachricht senden", () => sende(name, t.wert)), knopf("Name kopieren", () => kopiere(name)), !t.binaer && mehr("Mehr zu " + name, [["Grenzwert überwachen", () => grenzwert({topic: name}, nachladen)], ...(name.startsWith("haus/") ? [] : [["Topic vereinheitlichen", () => uebersetze({von: name, roh: t.wert}, nachladen)]])])))
   }
   setze(e, kopf("Topics", "Alles, was gerade über den Broker läuft.", mehr("Mehr zu Topics", [["Vereinheitlichte Topics", () => location.hash = "topics/tabelle"], ["Befehle an Geräte", () => location.hash = "topics/befehle"]])), reiter, h("div", {class: "topics"}, h("div", {}, suche, zahl, liste), detail))
   s.neu = lade; await lade()
@@ -458,7 +460,7 @@ BAU.ueberwachung = async (e, s) => {
     const w = status.wache.find(w => w.art + w.name === k); if (!w) continue
     const rest = w.alarm_um && w.alarm_um - Date.now() / 1000 - versatz, knapp = rest != null && (w.fehler || rest < w.stumm_nach / 5)
     t.className = "frist klein " + (knapp ? "knapp" : "leise")
-    setze(t, w.art === "dienst" ? w.zustand === "gestört" ? grundtext(w.grund || "") : w.fehler ? `${w.fehler} von ${w.fehlversuche} Fehlversuchen, Alarm in ${restzeit(rest)}` : w.geprueft ? "Geprüft " + vor(w.geprueft - versatz) : ""
+    setze(t, w.art === "grenzwert" ? (w.zustand === "ok" || w.zustand === "unbekannt" ? w.wert : w.grund) : w.art === "dienst" ? w.zustand === "gestört" ? grundtext(w.grund || "") : w.fehler ? `${w.fehler} von ${w.fehlversuche} Fehlversuchen, Alarm in ${restzeit(rest)}` : w.geprueft ? "Geprüft " + vor(w.geprueft - versatz) : ""
       : w.zustand === "gestört" ? `Alarm nach ${dauer(w.stumm_nach)}` : rest == null ? "Wartet auf Verbindung" : [`Alarm in ${restzeit(rest)}`, h("progress", {max: w.stumm_nach, value: Math.max(0, Math.min(w.stumm_nach, rest)), "aria-hidden": "true"})])
   } }
   const wann = t => new Date(t * 1000).toLocaleString("de-DE", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}), offen = new Set()
@@ -468,22 +470,23 @@ BAU.ueberwachung = async (e, s) => {
     w.anzahl > w.alarme.length && h("p", {}, `Die neuesten ${w.alarme.length} aus einem Jahr.`))
   const zeile = (w, tun) => { const k = w.art + w.name, t = h("span", {title: w.stumm_nach && `Alarm nach ${dauer(w.stumm_nach)} ohne Nachricht`}); uhren.set(k, t)
     return h("li", {}, h("div", {class: "haupt-text"}, h("button", {type: "button", class: "name", onclick: tun, title: "Bearbeiten"}, h("b", {}, w.name)), h("span", {}, w.art === "dienst" ? w.ziel : h("a", {href: "#live/" + encodeURIComponent(w.ziel), title: "In Live ansehen"}, w.ziel)), verlauf(w)), t, w.zeit && h("span", {class: "leise klein"}, "seit " + wann(w.zeit)), wacheMarke(w)) }
-  const fest = ({alarm_um, geprueft, fehler, grund, ...w}) => w
-  const sortiert = art => status.wache.filter(w => w.art === art).map(fest).sort((a, b) => (b.zustand === "gestört") - (a.zustand === "gestört") || a.name.localeCompare(b.name))
+  const fest = ({alarm_um, geprueft, fehler, grund, wert, ...w}) => w
+  const sortiert = art => status.wache.filter(w => w.art === art).map(fest).sort((a, b) => SCHWERE.indexOf(b.zustand) - SCHWERE.indexOf(a.zustand) || a.name.localeCompare(b.name))
   const teil = [bereich(() => sortiert("dienst"), () => { const l = sortiert("dienst"); return l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => dienst(tab.dienste.find(d => d.name === w.name) || {}, danach, w.name)))) : h("div", {class: "leer"}, h("p", {}, "Noch kein Dienst eingetragen.")) }),
     bereich(() => [sortiert("gruppe"), status.neustart, status.mqtt.nur_lesen], () => { const l = sortiert("gruppe"), n = status.neustart; return [l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => gruppe(tab.gruppen.find(g => g.name === w.name) || {}, danach, w.name)))) : h("div", {class: "leer"}, h("p", {}, "Noch keine Gruppe eingetragen.")),
       l.some(w => w.neustart) && h("p", {class: "leise klein", style: "margin-top:10px"}, !n.an ? ["Der Neustart des Brokers ist noch nicht eingerichtet. ", h("a", {href: "#einstellungen/neustart"}, "Einrichten")] : status.mqtt.nur_lesen ? "Solange „Nur zuhören“ an ist, startet RUSH den Broker nicht neu." : n.fehler ? "Letzter Neustart des Brokers fehlgeschlagen: " + n.fehler : n.letzter ? "Broker zuletzt neu gestartet " + vor(n.letzter) : "RUSH startet den Broker bei Funkstille neu.")] }),
     bereich(() => sortiert("geraet"), () => { const l = sortiert("geraet"); return l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => { const x = tab.werte.find(y => y.nach === "haus/" + w.name); if (x) uebersetze(x, danach, x.nach) }))) : h("div", {class: "leer"}, h("p", {}, "Wähle unter Topics ein Topic aus, dann „⋯“ und „Topic vereinheitlichen“. Mit einer Zeit bei „Bei Funkstille“ erscheint das Gerät hier.")) })]
+  teil.push(bereich(() => sortiert("grenzwert"), () => { const l = sortiert("grenzwert"); return l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => grenzwert(tab.grenzwerte.find(g => g.name === w.name) || {}, danach, w.name)))) : h("div", {class: "leer"}, h("p", {}, "Noch kein Grenzwert eingetragen. RUSH meldet damit zum Beispiel leere Batterien oder eine zu warme Gefriertruhe.")) }))
   teil.push(bereich(() => status.alarme_zurueckgesetzt, () => h("p", {class: "leise klein", style: "margin-bottom:24px"}, status.alarme_zurueckgesetzt ? `Alarme zuletzt zurückgesetzt: ${datum(status.alarme_zurueckgesetzt * 1000)}` : "Alarme noch nie zurückgesetzt")))
   const zurueck = () => frage("Alarme zurücksetzen?", "Vergangene Alarme verschwinden aus der Liste. Was gerade gestört ist, bleibt stehen.", "Zurücksetzen", async () => { await api("alarme/zuruecksetzen", {}); await danach(); hinweis("Alarme zurückgesetzt") })
-  setze(e, kopf("Überwachung", "Störungen erscheinen hier und in Home Assistant als Problem-Sensor.", h("div", {class: "reihe"}, knopf("Als Text", ev => mache(ev, () => alsText(danach)), {art: "blass", titel: "Alle Dienste und Gruppen auf einmal bearbeiten"}), knopf("Alarme zurücksetzen", zurueck), knopf("Gruppe hinzufügen", () => gruppe({}, danach)), knopf("Dienst hinzufügen", () => dienst({}, danach), {art: "haupt"}))),
-    teil[3], h("section", {}, h("h2", {style: "margin-bottom:10px"}, "Dienste"), teil[0]), h("section", {class: "abschnitt"}, h("h2", {}, "Topic-Gruppen"), teil[1]), h("section", {class: "abschnitt"}, h("h2", {}, "Geräte"), teil[2]))
+  setze(e, kopf("Überwachung", "Störungen erscheinen hier und in Home Assistant als Problem-Sensor.", h("div", {class: "reihe"}, knopf("Als Text", ev => mache(ev, () => alsText(danach)), {art: "blass", titel: "Alle Dienste, Gruppen und Grenzwerte auf einmal bearbeiten"}), knopf("Alarme zurücksetzen", zurueck), knopf("Gruppe hinzufügen", () => gruppe({}, danach)), knopf("Dienst hinzufügen", () => dienst({}, danach), {art: "haupt"}))),
+    teil[4], h("section", {}, h("h2", {style: "margin-bottom:10px"}, "Dienste"), teil[0]), h("section", {class: "abschnitt"}, h("h2", {}, "Topic-Gruppen"), teil[1]), h("section", {class: "abschnitt"}, h("h2", {}, "Geräte"), teil[2]), h("section", {class: "abschnitt"}, h("div", {class: "reihe", style: "justify-content:space-between;margin-bottom:10px"}, h("h2", {}, "Grenzwerte"), knopf("Grenzwert hinzufügen", () => grenzwert({}, danach))), teil[3]))
   ticke(); const uhrwerk = setInterval(ticke, 1000); s.ende = () => clearInterval(uhrwerk)
   s.neu = () => { teil.forEach(t => t.neu()); ticke() }
 }
 async function alsText(danach) {
   const pfad = "skripte/tabellen/dienste.yml", d = await api("datei?pfad=" + pfad), text = h("textarea", {rows: 18, spellcheck: "false", style: "font-family:var(--mono);font-size:13px;white-space:pre"}); text.value = d.inhalt || ""
-  dialog("Dienste und Gruppen als Text", [feld("dienste.yml", text)], {ja: "Testen und live schalten",
+  dialog("Dienste, Gruppen und Grenzwerte als Text", [feld("dienste.yml", text)], {ja: "Testen und live schalten",
     tun: async () => { if (!fertig(await api("speichern", {aenderungen: [{pfad, inhalt: text.value, blob: d.blob}]}))) return false; await danach() }})
 }
 function gruppe(g, danach, alt) {
@@ -492,6 +495,40 @@ function gruppe(g, danach, alt) {
   dialog(alt ? "Gruppe ändern" : "Topic-Gruppe überwachen", [feld("Name", name), feld("Topics", topic, "Mit # am Ende zählt alles darunter. Es genügt, wenn eines davon sendet."), feld("Alarm nach … Sekunden ohne Nachricht", zeit), neu], {ja: "Testen und live schalten",
     links: alt && (zu => knopf("Löschen", ev => mache(ev, async () => { if (fertig(await api("tabellen/gruppen", {eintrag: null, alt}), "Gelöscht")) { zu(); await danach() } }), {art: "blass gefahr"})),
     tun: async () => { if (!fertig(await api("tabellen/gruppen", {eintrag: {name: name.value.trim(), topic: topic.value.trim(), stumm_nach: Number(zeit.value), ...(neu.eingabe.checked ? {neustart: true} : {})}, alt}))) return false; await danach() }})
+}
+function grenzwert(g, danach, alt) {
+  const name = h("input", {value: g.name || "", required: true, pattern: "[\\p{L}\\p{N}_\\-]+", title: "Buchstaben, Ziffern, - und _", placeholder: "gefriertruhe"})
+  const topics = h("datalist", {id: "grenzwert-topics"}), felder = h("datalist", {id: "grenzwert-felder"}), zeigt = h("div", {class: "kasten", "aria-live": "polite"})
+  const topic = h("input", {value: g.topic || "", list: "grenzwert-topics", required: true, spellcheck: "false", autocomplete: "off", placeholder: "haus/keller/gefriertruhe"}), stelle = h("input", {value: g.feld || "", list: "grenzwert-felder", spellcheck: "false", autocomplete: "off"})
+  const z = (v, p = "") => h("input", {inputmode: "decimal", value: v ?? "", placeholder: p})
+  const num = e => { const t = e.value.trim().replace(",", "."); if (!t) return undefined; if (isNaN(t)) throw new Fehler(`„${e.value}“ ist keine Zahl`); return Number(t) }
+  const grenzen = Object.fromEntries(["warnung_ueber", "kritisch_ueber", "warnung_unter", "kritisch_unter"].map(k => [k, z(g[k], "keine")])), abstand = z(g.abstand, "0"), dauerFeld = h("input", {type: "number", min: 0, max: 604800, value: g.dauer ?? 0}), einheit = h("input", {value: g.einheit || "", placeholder: "°C"})
+  const stellenzeile = feld("Feld in der Nachricht", stelle, "Nur bei JSON, zum Beispiel AM2301.Temperature")
+  let lauf = 0, frist
+  const sieh = async () => {
+    const nr = ++lauf, t = topic.value.trim(), muster = /[#+]/.test(t)
+    const bekannte = !t || muster ? [] : (await api("topics?suche=" + encodeURIComponent(t)).catch(() => ({topics: []}))).topics
+    const treffer = muster ? (await api("nachrichten?ab=0&suche=" + encodeURIComponent(t)).catch(() => null))?.nachrichten.at(-1) : bekannte.some(x => x.topic === t) ? await api("topic?name=" + encodeURIComponent(t)).catch(() => null) : null
+    if (nr !== lauf) return
+    if (!muster) setze(topics, bekannte.slice(0, 50).map(x => h("option", {value: x.topic})))
+    const f = treffer ? flach(treffer.wert) : []
+    setze(felder, f.map(x => h("option", {value: x.feld}, String(x.wert)))); stellenzeile.hidden = !f.length && !stelle.value
+    const wert = !treffer ? null : stelle.value.trim() ? f.find(x => x.feld === stelle.value.trim())?.wert : f.length ? null : treffer.wert
+    zeigt.hidden = !t
+    setze(zeigt, !treffer ? "Zu diesem Topic war noch keine Nachricht zu sehen." : wert == null ? "Diese Nachricht enthält mehrere Werte. Bitte das Feld auswählen." : ["Letzter Wert: ", h("b", {class: "mono"}, String(wert))])
+  }
+  const bald = () => { clearTimeout(frist); frist = setTimeout(sieh, 250) }
+  topic.addEventListener("input", bald); stelle.addEventListener("input", bald); sieh()
+  dialog(alt ? "Grenzwert ändern" : "Grenzwert überwachen", [feld("Name", name), feld("Topic", topic, "Mit + oder # gilt die Grenze für viele Topics, zum Beispiel haus/+/batterie"), topics, stellenzeile, felder, zeigt,
+    h("div", {class: "zwei"}, feld("Warnung über", grenzen.warnung_ueber), feld("Kritisch über", grenzen.kritisch_ueber), feld("Warnung unter", grenzen.warnung_unter), feld("Kritisch unter", grenzen.kritisch_unter)),
+    h("p", {class: "hilfe"}, "Kritisches kommt sofort als Nachricht, eine Warnung steht im Tagesbericht."),
+    h("div", {class: "zwei"}, feld("Einheit", einheit), feld("Alarm erst nach … Sekunden", dauerFeld, "Kurze Ausreißer zählen dann nicht")), feld("Abstand für den Rückweg", abstand, "So weit muss der Wert zurückgehen, bis es wieder OK ist")], {ja: "Testen und live schalten",
+    links: alt && (zu => knopf("Löschen", ev => mache(ev, async () => { if (fertig(await api("tabellen/grenzwerte", {eintrag: null, alt}), "Gelöscht")) { zu(); await danach() } }), {art: "blass gefahr"})),
+    tun: async () => {
+      const werte = Object.fromEntries(Object.entries({...grenzen, abstand}).map(([k, e]) => [k, num(e)]).filter(([k, v]) => v !== undefined && (k !== "abstand" || v)))
+      if (!fertig(await api("tabellen/grenzwerte", {eintrag: {name: name.value.trim(), topic: topic.value.trim(), ...(stelle.value.trim() ? {feld: stelle.value.trim()} : {}), ...werte, ...(Number(dauerFeld.value) ? {dauer: Number(dauerFeld.value)} : {}), ...(einheit.value.trim() ? {einheit: einheit.value.trim()} : {})}, alt}))) return false
+      await danach()
+    }})
 }
 function dienst(d, danach, alt) {
   const name = h("input", {value: d.name || "", required: true, pattern: "[\\p{L}\\p{N}_\\-]+", title: "Buchstaben, Ziffern, - und _", placeholder: "paperless"}), art = h("select", {}, h("option", {value: "http"}, "Webseite (HTTP)"), h("option", {value: "tcp", selected: !!d.tcp}, "Anderer Dienst (TCP-Port)"))

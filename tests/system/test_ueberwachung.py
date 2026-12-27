@@ -3,11 +3,16 @@ import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from aiomqtt import Message, Topic
 
+from haus import tabellen
+from haus.tabellen import TabellenFehler
 from zentrale.alarme import Alarme
+from zentrale.grenzwerte import Grenzwert
+from zentrale.stoerungen import Stoerungen
 from zentrale.ueberwachung import Ueberwachung, pruefe
 
 WERTE = """werte:
@@ -28,10 +33,12 @@ def u(tmp_path: Path) -> SimpleNamespace:
     async def pruefer(_dienst: dict[str, str]) -> str | None:
         s.geprueft += 1
         return s.grund
-    s.b = SimpleNamespace(verbunden=True, verbunden_seit=1e9, sende=sende)
+    s.b = SimpleNamespace(verbunden=True, verbunden_seit=1e9, topics={}, sende=sende)
     s.e = {"mqtt": {"nur_lesen": False}}
     s.alarme = Alarme(tmp_path / "alarme.json", lambda *a: pytest.fail(str(a)), lambda: s.jetzt)
-    s.x = Ueberwachung(SimpleNamespace(dazu=lambda *a, **k: s.zeilen.append(a)), s.e, s.b, s.alarme, tmp_path, pruefer, lambda: s.jetzt)
+    protokoll = SimpleNamespace(dazu=lambda *a, **k: s.zeilen.append(a))
+    s.neu = lambda: Ueberwachung(protokoll, s.e, s.b, Stoerungen(protokoll, s.alarme), tmp_path, pruefer, lambda: s.jetzt)
+    s.x = s.neu()
 
     def tabelle(name: str, text: str) -> None:
         (tmp_path / name).write_text(text, "utf-8")
@@ -152,3 +159,102 @@ async def test_pruefe_http(status: int, ok: bool) -> None:
     async with await asyncio.start_server(antworte, "127.0.0.1", 0) as server:
         port = server.sockets[0].getsockname()[1]
         assert await pruefe({"http": f"http://127.0.0.1:{port}/"}) == (None if ok else f"HTTP {status}")
+
+
+# ---- Grenzwerte ----
+
+TRUHE_STATUS = "haus/ueberwachung/grenzwert/truhe"
+TRUHE = "{name: truhe, topic: haus/keller/truhe, warnung_ueber: -15, kritisch_ueber: -10, abstand: 1, einheit: °C}"
+
+
+def grenze(eintrag: str) -> str:
+    return f"grenzwerte:\n  - {eintrag}\n"
+
+
+async def test_warnung_kritisch_und_zurueck(u: SimpleNamespace) -> None:
+    u.tabelle("dienste.yml", grenze(TRUHE))
+    await u.warte(1)
+    for wert in ("-18", "-15", "-14.5", "-15.5", "-9", "-10.5", "-12", "kaputt", "-16.5"):
+        u.empfange("haus/keller/truhe", wert)
+        await u.warte(1)
+    assert u.werte(TRUHE_STATUS) == ["ok", "warnung", "gestört", "warnung", "ok"]
+    assert u.zeilen == [
+        ("WARNING", "ueberwachung", "truhe: Warnung (-14,5 °C, über -15)"),
+        ("ERROR", "ueberwachung", "truhe: kritisch (-9 °C, über -10)"),
+        ("WARNING", "ueberwachung", "truhe: Warnung (-12 °C, über -15)"),
+        ("INFO", "ueberwachung", "truhe: ok")]
+    assert u.alarme.stand("grenzwert/truhe")["anzahl"] == 1        # ein Vorfall, auch wenn sich die Stufe ändert
+
+
+async def test_neustart_meldet_nicht_noch_einmal(u: SimpleNamespace) -> None:
+    u.tabelle("dienste.yml", grenze(TRUHE))
+    await u.warte(1)
+    u.empfange("haus/keller/truhe", "-5")
+    await u.warte(1)
+    u.x = u.neu()
+    u.b.topics["haus/keller/truhe"] = {"roh": b"-5"}
+    await u.warte(1)
+    assert len(u.zeilen) == 1 and u.x.grenzwerte["truhe"].zustand == "gestört"
+    u.empfange("haus/keller/truhe", "-20")
+    await u.warte(1)
+    assert u.zeilen[-1] == ("INFO", "ueberwachung", "truhe: ok")
+
+
+async def test_wartezeit(u: SimpleNamespace) -> None:
+    u.tabelle("dienste.yml", grenze("{name: truhe, topic: t, kritisch_ueber: 80, dauer: 60}"))
+    await u.warte(1)
+    u.empfange("t", "90")
+    await u.warte(50)
+    u.empfange("t", "70")                    # nur ein Ausreißer
+    await u.warte(50)
+    u.empfange("t", "90")
+    await u.warte(58)
+    assert u.werte(TRUHE_STATUS) == ["ok"]
+    await u.warte(3)                         # auch ohne neue Nachricht
+    assert u.werte(TRUHE_STATUS) == ["ok", "gestört"]
+
+
+async def test_viele_topics_und_felder(u: SimpleNamespace) -> None:
+    u.tabelle("dienste.yml", grenze(
+        "{name: truhe, topic: geraet/+/info, feld: akku.prozent, warnung_unter: 20, kritisch_unter: 10, einheit: '%'}"))
+    await u.warte(1)
+    for name, akku in (("a", 90), ("b", 15), ("c", 5), ("d", 4)):
+        u.empfange(f"geraet/{name}/info", f'{{"akku": {{"prozent": {akku}}}}}')
+    u.empfange("geraet/c/info", '{"anderes": 1}')
+    u.empfange("geraet/x/y/info", '{"akku": {"prozent": 1}}')
+    await u.warte(1)
+    w = u.x.grenzwerte["truhe"]
+    assert (w.zustand, w.anzeige()) == ("gestört", "4 Werte")
+    assert w.grund == "geraet/c/info: 5 %, unter 10; geraet/d/info: 4 %, unter 10"
+
+
+async def test_neue_grenze_gilt_sofort(u: SimpleNamespace) -> None:
+    u.tabelle("dienste.yml", grenze(TRUHE))
+    await u.warte(1)
+    u.empfange("haus/keller/truhe", "-18")
+    u.b.topics["haus/keller/truhe"] = {"roh": b"-18"}
+    await u.warte(1)
+    u.tabelle("dienste.yml", grenze(TRUHE.replace("-15", "-19")))
+    await u.warte(1)
+    assert u.werte(TRUHE_STATUS) == ["ok", "warnung"]
+
+
+@pytest.mark.parametrize("mehr,fehler", [
+    ({}, "mindestens eine Grenze"), ({"warnung_ueber": 5, "kritisch_ueber": 3}, "passen nicht"),
+    ({"warnung_unter": 5, "warnung_ueber": 5}, "passen nicht"), ({"warnung_ueber": "5"}, "ist eine Zahl"),
+    ({"warnung_ueber": 5, "abstand": -1}, "abstand"), ({"warnung_ueber": 5, "dauer": 0}, "positive"),
+    ({"warnung_ueber": 5, "topic": "a/#/b"}, "gültiges Topic"), ({"warnung_ueber": 5, "feld": 3}, "Text")])
+def test_falsche_eintraege(tmp_path: Path, mehr: dict[str, Any], fehler: str) -> None:
+    datei = tmp_path / "dienste.yml"
+    felder = {"name": "x", "topic": "t", **mehr}
+    datei.write_text("grenzwerte:\n  - " + "\n    ".join(f"{k}: {v!r}" for k, v in felder.items()) + "\n", "utf-8")
+    with pytest.raises(TabellenFehler, match=fehler):
+        tabellen.dienste(datei)
+
+
+def test_ohne_zahl_bleibt_es_unbekannt() -> None:
+    w = Grenzwert({"name": "x", "topic": "t", "warnung_ueber": 1})
+    w.nimm("t", "offen", 1)
+    w.nimm("t", True, 1)
+    w.pruefe(2)
+    assert w.zustand == "unbekannt" and w.anzeige() == ""

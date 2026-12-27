@@ -7,3 +7,9 @@ dienste: []
 # neustart: true startet bei Funkstille den Broker neu, wenn das in den Einstellungen eingerichtet ist.
 #   - {name: shelly, topic: 'shelly/status/#', stumm_nach: 60, neustart: true}
 gruppen: []
+
+# Messwerte mit Grenzen, je Topic oder mit + und # für viele. Pflicht ist mindestens eine der vier Grenzen.
+# feld: bei JSON, abstand: so weit muss der Wert zurück, bis es wieder ok ist, dauer: Sekunden bis zum Alarm.
+#   - {name: gefriertruhe, topic: haus/keller/gefriertruhe, warnung_ueber: -15, kritisch_ueber: -10, abstand: 1, dauer: 600, einheit: '°C'}
+#   - {name: batterien, topic: 'haus/+/batterie', warnung_unter: 20, kritisch_unter: 10, einheit: '%'}
+grenzwerte: []

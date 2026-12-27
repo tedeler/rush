@@ -24,6 +24,7 @@ from zentrale.motor import Motor, Protokoll
 from zentrale.mqtt import Beobachter
 from zentrale.pruefung import pruefe
 from zentrale.repo import EIGENES, HINWEIS, PROGRAMM, GitFehler, Repo
+from zentrale.stoerungen import Stoerungen
 from zentrale.tabellen import DATENPUNKTE, DIENSTE
 from zentrale.ueberwachung import Ueberwachung
 from zentrale.verbindung import Verbindungstests
@@ -67,7 +68,8 @@ class Zentrale:
         self.ki = Ki(self.einstellungen)
         self.waechter = Waechter(self.protokoll, self.einstellungen, self.beobachter,
                                  lambda: self.repo.datei("main", DIENSTE), alarme=self.alarme)
-        self.ueberwachung = Ueberwachung(self.protokoll, self.einstellungen, self.beobachter, self.alarme, LAUF / "tabellen")
+        self.stoerungen = Stoerungen(self.protokoll, self.alarme)
+        self.ueberwachung = Ueberwachung(self.protokoll, self.einstellungen, self.beobachter, self.stoerungen, LAUF / "tabellen")
         self.benachrichtiger = Benachrichtiger(DATEN / "benachrichtigt.json", self.einstellungen, self._stand,
                                               lambda text, stufe="INFO": self.protokoll.dazu(stufe, "benachrichtigung", text))
         self.protokoll.hoerer = self.benachrichtiger.hoere
