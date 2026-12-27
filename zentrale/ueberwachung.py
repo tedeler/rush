@@ -113,6 +113,7 @@ class Ueberwachung:
             self._bewerte_zertifikat(name, d, jetzt)
         if self.hosts:
             self.hosts.runde(self.beobachter.verbunden_seit if self.beobachter.verbunden else None)
+        self.stoerungen.runde()
         await self.sensoren.zeige({
             **(self.hosts.sensoren() if self.hosts else {}),
             **{f"geraet/{n}": (n.replace("/", " "), g["zustand"]) for n, g in self.geraete.items()},
@@ -124,11 +125,11 @@ class Ueberwachung:
 
     async def _lies_tabellen(self) -> None:
         """Neu gelesen wird nur nach einer Änderung. Wer schon überwacht wurde, behält seinen Stand."""
-        def alles_aus_dienste(datei: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, list[str]]]:
-            return tabellen.dienste(datei), tabellen.grenzwerte(datei), tabellen.hosts(datei)
+        def dienste(datei: Path) -> tuple[list[dict[str, Any]], ...]:
+            return tabellen.dienste(datei), tabellen.grenzwerte(datei), tabellen.wartung(datei), [tabellen.hosts(datei)]
         tabellenarten: tuple[tuple[str, Callable[[Path], Any], Callable[[Any], None]], ...] = (
             ("topics.yml", tabellen.topics, self._uebernimm_werte),
-            ("dienste.yml", alles_aus_dienste, self._uebernimm_dienste))
+            ("dienste.yml", dienste, self._uebernimm_dienste))
         for name, lies, uebernimm in tabellenarten:
             datei = self.ordner / name
             if not datei.exists():
@@ -153,9 +154,10 @@ class Ueberwachung:
             self.geraete[name] = g
             g["eintrag"] = e
             self._nach_topic.setdefault(e["von"], []).append(name)
+        self.stoerungen.behalte("geraet", {n for n, g in self.geraete.items() if g is alt.get(n)})
 
-    def _uebernimm_dienste(self, daten: tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, list[str]]]) -> None:
-        liste, grenzwerte, ohne = daten
+    def _uebernimm_dienste(self, daten: tuple[list[dict[str, Any]], ...]) -> None:
+        liste, grenzwerte, self.stoerungen.ruhe.wartungen, (ohne,) = daten
         self._uebernimm_grenzwerte(grenzwerte)
         if self.hosts:
             self.hosts.ohne = ohne
@@ -170,6 +172,8 @@ class Ueberwachung:
                 d.update(zertifikat=None, zertifikat_naechste=0)
             d.update(eintrag=e, naechste=min(d.get("naechste", jetzt + ERSTE_PRUEFUNG), jetzt + e.get("alle", 60)))
             self.dienste[e["name"]] = d
+        self.stoerungen.behalte("dienst", {n for n, d in self.dienste.items() if d is alt.get(n)})
+        self.stoerungen.behalte("zertifikat", {n for n, d in self.dienste.items() if d["zertifikat"]})
 
     def _uebernimm_grenzwerte(self, liste: list[dict[str, Any]]) -> None:
         alt, jetzt = self.grenzwerte, self.uhr()
@@ -182,6 +186,7 @@ class Ueberwachung:
                     if w.passt(topic):
                         w.nimm(topic, _lies(t["roh"]), jetzt)
             self.grenzwerte[e["name"]] = w
+        self.stoerungen.behalte("grenzwert", {n for n, w in self.grenzwerte.items() if w is alt.get(n)})
 
     # ---- Prüfen ----
 

@@ -12,6 +12,7 @@ from zentrale.ablage import SERVER, WURZEL, aktiv
 from zentrale.hosts import TOPIC, wort
 from zentrale.hosts import titel as hosttitel
 from zentrale.motor import SYSTEMREGEL
+from zentrale.ruhe import ALLES
 
 if TYPE_CHECKING:       # ablauf braucht selbst lage
     from zentrale.ablauf import Zentrale
@@ -96,8 +97,12 @@ async def stand(z: "Zentrale") -> dict[str, Any]:
     hosts, schlimmste = z.hosts.stand(), z.hosts.sensoren()
     wache += [{"art": "host", "name": h["name"], "ziel": TOPIC + h["name"], "zustand": schlimmste[f"host/{h['name']}"][1],
                "zeit": h["zeit"]} for h in hosts]
+    for host in hosts:
+        for x in host["stoerungen"]:
+            x["ruhe"] = z.stoerungen.grund(f"host/{host['name']}/{x['teil']}")
     for w in wache:
-        w.update(z.alarme.stand(f"{w['art']}/{w['name']}"))
+        pfad = f"{w['art']}/{w['name']}"
+        w.update(ruhe=z.stoerungen.grund(pfad), stumm=z.ruhe.bis(pfad), **z.alarme.stand(pfad))
     m = z.einstellungen["mqtt"]
     return {
         "version": z.nummer, "sha": aktiv()["aktiv"], "lauf": WURZEL.name, "vorgang": z.vorgang,
@@ -113,6 +118,7 @@ async def stand(z: "Zentrale") -> dict[str, Any]:
         "server": {k: {"name": n, "eingerichtet": bool(z.einstellungen["git"][k]["url"]),
                        **{x: y for x, y in z.server.get(k, {}).items() if x != "pruefung"}}
                    for k, n in SERVER.items()},
+        "stumm_bis": z.ruhe.bis(ALLES),
         "alarme_zurueckgesetzt": z.alarme.zurueckgesetzt,
         "neustart": {"an": z.einstellungen["neustart"]["an"], "letzter": z.waechter.neustart["letzter"],
                      "fehler": z.waechter.neustart["fehler"]},
@@ -158,12 +164,12 @@ def lage(s: dict[str, Any]) -> dict[str, Any]:
             "grenzwert": (f"{w['name']}: {'Warnung' if w.get('zustand') == 'warnung' else 'kritisch'}", [w.get("grund") or grund]),
         }.get(art, (f"{w['name']} meldet sich nicht mehr", [w["ziel"], grund]))
         # Ohne Broker ist jedes Gerät stumm, das ist dann nicht sein Fehler
-        unklar = art in ("geraet", "gruppe", "host") and not b["verbunden"]
+        unklar = art in ("geraet", "gruppe", "host") and not b["verbunden"] or w.get("ruhe") and w["zustand"] != "ok"      # stummgeschaltet
         punkt(f"{art}/{w['name']}", "unklar" if unklar else "schlecht" if alarm else "gut", titel,
               ", ".join(filter(None, text)), "ueberwachung", zeit=alarm and alarm["beginn"])
     for h in s["hosts"]:
         for x in h["stoerungen"]:
-            punkt(f"host/{h['name']}/{x['teil']}", "schlecht" if b["verbunden"] and h["zustand"] == "ok" else "unklar",
+            punkt(f"host/{h['name']}/{x['teil']}", "schlecht" if b["verbunden"] and h["zustand"] == "ok" and not x["ruhe"] else "unklar",
                   hosttitel(h["name"], x["teil"]) + f": {'Warnung' if x['stufe'] == 'warnung' else wort(x['teil'])}", x["grund"],
                   "ueberwachung")
     for k, v in {"rush": {"name": "RUSH", "eingerichtet": True, **s["quelle"]}, **s["server"]}.items():

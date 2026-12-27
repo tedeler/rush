@@ -94,19 +94,20 @@ class Waechter:
             if zustand != alt["zustand"]:
                 alt = {"zustand": zustand, "zeit": jetzt}
             neu[g["name"]] = alt
-            sofort = g.get("sofort", True)
+            sofort, ruht = g.get("sofort", True), self.stoerungen.grund(f"gruppe/{g['name']}")
             if zustand != "unbekannt":
                 # Hilft vielleicht ein Neustart, kommt die Nachricht erst, wenn auch der nichts gebracht hat
                 self.stoerungen.setze(f"gruppe/{g['name']}", g["name"], zustand, f"{g['stumm_nach']} s keine Nachricht",
                                       sofort and not (g.get("neustart") and self._darf_neustarten()), "meldet sich nicht")
             if zustand == "ok":
                 self._vergeblich.discard(g["name"])
-            elif g.get("neustart") and zustand == "gestört" and g["name"] not in self._vergeblich and (
+            elif g.get("neustart") and zustand == "gestört" and not ruht and g["name"] not in self._vergeblich and (
                     self.neustart["letzter"] or jetzt) < self.beobachter.verbunden_seit <= jetzt - min(g["stumm_nach"], NACH_NEUSTART):
                 self._vergeblich.add(g["name"])
                 self.protokoll.dazu("ERROR" if sofort else "WARNING", "waechter", f"{g['name']}: auch nach dem Neustart "
                                     f"des Brokers kommt nichts unter {g['topic']}", problem=f"gruppe/{g['name']}" if sofort else None)
         self.stand = neu
+        self.stoerungen.behalte("gruppe", neu)
 
     # ---- Broker neu starten ----
 
@@ -117,7 +118,8 @@ class Waechter:
         if self.getrennt_seit is not None:
             return "keine Verbindung zum Broker" if jetzt - self.getrennt_seit >= OHNE_BROKER else None
         stumm = [g["name"] for g in self.gruppen
-                 if g.get("neustart") and self.stand.get(g["name"], {}).get("zustand") == "gestört"]
+                 if g.get("neustart") and not self.stoerungen.grund(f"gruppe/{g['name']}")
+                 and self.stand.get(g["name"], {}).get("zustand") == "gestört"]
         return f"keine Nachrichten von {', '.join(stumm)}" if stumm else None
 
     async def _neustart(self, jetzt: float) -> None:

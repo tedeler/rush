@@ -55,11 +55,11 @@ const probleme = s => s.probleme.map(p => ({t: p.titel, d: p.zeit ? `${p.text}, 
 /** Alle Verbindungen auf einen Blick: [Name, Zustand, Text, Seite, Erklärung] */
 function lage(s) {
   const m = s.mqtt, laufen = s.skripte.filter(k => k.zustand !== "aus").length, kaputt = s.skripte.filter(k => k.zustand === "fehler").length
-  const gestoert = s.wache.filter(w => w.zustand === "gestört").length, gut = s.wache.filter(w => w.zustand === "ok").length, warnt = s.wache.filter(w => w.zustand === "warnung").length
+  const wach = z => s.wache.filter(w => w.zustand === z && (z === "ok" || !w.ruhe)).length, gestoert = wach("gestört"), gut = wach("ok"), warnt = wach("warnung")
   return [
     ["Broker", ...mqttZustand(m), "einstellungen/mqtt", m.fehler && !m.verbunden ? m.fehler : m.eingerichtet ? `${m.host}, ${mehrzahl(m.topics, "Topic", "Topics")}` : ""],
     ["Skripte", ...(s.motor.zustand === "abgestürzt" ? ["schlecht", "abgestürzt"] : s.motor.zustand !== "läuft" ? ["ruhig", "starten"] : kaputt || s.motor.systemfehler ? ["schlecht", kaputt ? `${kaputt} mit Fehler` : "Fehler"] : ["gut", laufen ? `${laufen} aktiv` : "bereit"]), "skripte", "HABApp " + s.motor.zustand],
-    ["Überwachung", ...(gestoert ? ["schlecht", `${gestoert} gestört`] : warnt ? ["achtung", mehrzahl(warnt, "Warnung", "Warnungen")] : gut ? ["gut", `${gut} OK`] : ["ruhig", s.wache.length ? "wartet" : "leer"]), "ueberwachung", `${gut} von ${s.wache.length} OK`],
+    ["Überwachung", ...(gestoert ? ["schlecht", `${gestoert} gestört`] : warnt ? ["achtung", mehrzahl(warnt, "Warnung", "Warnungen")] : gut ? ["gut", `${gut} OK`] : s.wache.some(w => w.ruhe) ? ["ruhig", "stumm"] : ["ruhig", s.wache.length ? "wartet" : "leer"]), "ueberwachung", `${gut} von ${s.wache.length} OK`],
     ...influxZiele(s).map(i => [i.titel, ...influxZustand(i, m), "einstellungen/influx" + (i.name ? "/" + i.name : ""), i.fehler ? `${i.fehler}, ${mehrzahl(i.wartend, "Wert wartet", "Werte warten")}` : i.zuletzt ? `${mehrzahl(i.geschrieben, "Wert", "Werte")} seit dem Start der Skripte` : ""]),
     ...Object.entries(s.server).map(([k, v]) => [v.name, ...gitZustand(v), v.eingerichtet ? "versionen/eigenes" : "einstellungen/" + k, v.text || ""]),
     ["RUSH", ...(s.startet_neu ? ["achtung", "startet neu"] : ({ok: ["gut", s.version || "aktuell"], verfuegbar: ["achtung", "Update verfügbar"], abgelehnt: ["schlecht", "Update abgelehnt"], fehler: ["achtung", "Update nicht prüfbar"]})[s.quelle.zustand] || ["ruhig", s.version || "läuft"]), "versionen", s.quelle.text || ""]]
@@ -118,6 +118,8 @@ async function zeige() {
 }
 window.addEventListener("hashchange", () => { if (navi?.isConnected) zeige() })
 const kopf = (titel, text, ...rechts) => h("div", {class: "seitenkopf"}, h("div", {}, h("h1", {}, titel), text && h("p", {}, text)), h("div", {class: "reihe"}, rechts))
+/** Der Knopf „⋯“ mit seinem Menü. punkte: [[Text, Aktion], ...] */
+const mehr = (name, punkte) => { const k = h("button", {type: "button", class: "mehr", "aria-haspopup": "menu", "aria-label": name, onclick: () => { const r = k.getBoundingClientRect(); menue(r.right - 300, r.bottom + 4, {topic: name}, punkte) }}, "⋯"); return k }
 /** Malt einen Bereich nur neu, wenn sich seine Daten geändert haben. */
 function bereich(daten, male) {
   const e = h("div"); let alt
@@ -125,7 +127,7 @@ function bereich(daten, male) {
   e.neu(); return e
 }
 const skriptMarke = s => s.zustand === "aus" ? marke("ruhig", "Aus") : s.zustand === "fehler" ? marke("schlecht", "Fehler") : s.zustand === "läuft" ? marke("gut", "Läuft") : marke("ruhig", "Startet")
-const wacheMarke = w => w.zustand === "ok" ? marke("gut", "OK") : w.zustand === "warnung" ? marke("achtung", "Warnung") : w.zustand === "gestört" ? marke("schlecht", w.art === "grenzwert" ? "Kritisch" : "Gestört") : marke("ruhig", "Noch keine Meldung")
+const wacheMarke = w => w.ruhe && SCHWERE.indexOf(w.zustand) > 0 ? marke("ruhig", w.zustand === "warnung" ? "Warnung" : w.art === "grenzwert" ? "Kritisch" : "Gestört") : w.zustand === "ok" ? marke("gut", "OK") : w.zustand === "warnung" ? marke("achtung", "Warnung") : w.zustand === "gestört" ? marke("schlecht", w.art === "grenzwert" ? "Kritisch" : "Gestört") : marke("ruhig", "Noch keine Meldung")
 
 const SCHWERE = ["ok", "warnung", "gestört"]
 
@@ -294,7 +296,6 @@ BAU.topics = async (e, s, teil, wort) => {
   const tiefer = ["tabelle", "befehle"].includes(teil)
   const reiter = h("div", {class: "reiter", role: "tablist"}, (tiefer ? [["tabelle", "Vereinheitlicht"], ["befehle", "Befehle"]] : [["", "Am Broker"], ["statistik", "Statistik"]]).map(([k, t]) => h("button", {type: "button", role: "tab", "aria-selected": String((teil || "") === k), onclick: () => location.hash = "topics" + (k && "/" + k)}, t)))
   const zurueck = h("a", {class: "zurueck", href: "#topics"}, bild("zurueck"), "Alle Topics")
-  const mehr = (name, punkte) => { const k = h("button", {type: "button", class: "mehr", "aria-haspopup": "menu", "aria-label": name, onclick: () => { const r = k.getBoundingClientRect(); menue(r.right - 300, r.bottom + 4, {topic: name}, punkte) }}, "⋯"); return k }
   let tab = await api("tabellen")
   if (seite !== s) return
   const nachladen = async () => { tab = await api("tabellen"); await hole(); zeige() }
@@ -470,28 +471,62 @@ BAU.ueberwachung = async (e, s) => {
     h("summary", {}, `${mehrzahl(w.anzahl, "Alarm", "Alarme")}, zuletzt ${wann(w.alarme[0].beginn)}`),
     h("ul", {}, w.alarme.map(a => h("li", {}, h("b", {}, wann(a.beginn)), a.ende ? ` für ${spanne(a.ende - a.beginn)}` : " dauert noch an", a.grund && ", " + grundtext(a.grund)))),
     w.anzahl > w.alarme.length && h("p", {}, `Die neuesten ${w.alarme.length} aus einem Jahr.`))
+  const schweige = async (pfad, minuten) => { await api("stumm", {pfad, minuten}); await hole(); teil.forEach(t => t.neu()); hinweis(minuten ? "Stummgeschaltet" : "Meldungen kommen wieder") }
+  const dauern = (pfad, stumm) => [...[["1 Stunde", 60], ["8 Stunden", 480], ["1 Tag", 1440], ["1 Woche", 10080]].map(([t, m]) => ["Stumm für " + t, () => schweige(pfad, m)]), stumm && ["Nicht mehr stummschalten", () => schweige(pfad, 0)]]
   const zeile = (w, tun) => { const k = w.art + w.name, t = h("span", {title: w.stumm_nach && `Alarm nach ${dauer(w.stumm_nach)} ohne Nachricht`}); uhren.set(k, t)
-    return h("li", {}, h("div", {class: "haupt-text"}, h("button", {type: "button", class: "name", onclick: tun, title: "Bearbeiten"}, h("b", {}, w.name)), h("span", {}, w.art === "dienst" ? w.ziel : h("a", {href: "#live/" + encodeURIComponent(w.ziel), title: "In Live ansehen"}, w.ziel)), zertifikat(w), verlauf(w)), t, w.zeit && h("span", {class: "leise klein"}, "seit " + wann(w.zeit)), wacheMarke(w)) }
+    return h("li", {}, h("div", {class: "haupt-text"}, h("button", {type: "button", class: "name", onclick: tun, title: "Bearbeiten"}, h("b", {}, w.name)), h("span", {}, w.art === "dienst" ? w.ziel : h("a", {href: "#live/" + encodeURIComponent(w.ziel), title: "In Live ansehen"}, w.ziel)), zertifikat(w), w.ruhe && h("span", {class: "klein", style: "font-weight:600"}, gross(w.ruhe)), verlauf(w)), t, w.zeit && h("span", {class: "leise klein"}, "seit " + wann(w.zeit)), wacheMarke(w), mehr("Mehr zu " + w.name, [["Bearbeiten", tun], ...dauern(w.art + "/" + w.name, w.stumm)])) }
   const zertifikat = w => { const z = w.art === "dienst" && status.wache.find(x => x.art === "zertifikat" && x.name === w.name); return z && (z.zustand === "ok" ? h("span", {}, `Zertifikat gültig bis ${tag(z.bis)}`) : h("span", {style: `color:var(--${z.zustand === "warnung" ? "achtung" : "schlecht"});font-weight:600`}, `Zertifikat ${z.grund}`)) }
   const fest = ({alarm_um, geprueft, fehler, grund, wert, ...w}) => w
   const sortiert = art => status.wache.filter(w => w.art === art).map(fest).sort((a, b) => SCHWERE.indexOf(b.zustand) - SCHWERE.indexOf(a.zustand) || a.name.localeCompare(b.name))
-  const teil = [bereich(() => [sortiert("dienst"), sortiert("zertifikat")], () => { const l = sortiert("dienst"); return l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => dienst(tab.dienste.find(d => d.name === w.name) || {}, danach, w.name)))) : h("div", {class: "leer"}, h("p", {}, "Noch kein Dienst eingetragen.")) }),
-    bereich(() => [sortiert("gruppe"), status.neustart, status.mqtt.nur_lesen], () => { const l = sortiert("gruppe"), n = status.neustart; return [l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => gruppe(tab.gruppen.find(g => g.name === w.name) || {}, danach, w.name)))) : h("div", {class: "leer"}, h("p", {}, "Noch keine Gruppe eingetragen.")),
+  const teil = [bereich(() => [sortiert("dienst"), sortiert("zertifikat")], () => { const l = sortiert("dienst"); return l.length ? h("ul", {class: "liste wache"}, l.map(w => zeile(w, () => dienst(tab.dienste.find(d => d.name === w.name) || {}, danach, w.name)))) : h("div", {class: "leer"}, h("p", {}, "Noch kein Dienst eingetragen.")) }),
+    bereich(() => [sortiert("gruppe"), status.neustart, status.mqtt.nur_lesen], () => { const l = sortiert("gruppe"), n = status.neustart; return [l.length ? h("ul", {class: "liste wache"}, l.map(w => zeile(w, () => gruppe(tab.gruppen.find(g => g.name === w.name) || {}, danach, w.name)))) : h("div", {class: "leer"}, h("p", {}, "Noch keine Gruppe eingetragen.")),
       l.some(w => w.neustart) && h("p", {class: "leise klein", style: "margin-top:10px"}, !n.an ? ["Der Neustart des Brokers ist noch nicht eingerichtet. ", h("a", {href: "#einstellungen/neustart"}, "Einrichten")] : status.mqtt.nur_lesen ? "Solange „Nur zuhören“ an ist, startet RUSH den Broker nicht neu." : n.fehler ? "Letzter Neustart des Brokers fehlgeschlagen: " + n.fehler : n.letzter ? "Broker zuletzt neu gestartet " + vor(n.letzter) : "RUSH startet den Broker bei Funkstille neu.")] }),
-    bereich(() => sortiert("geraet"), () => { const l = sortiert("geraet"); return l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => { const x = tab.werte.find(y => y.nach === "haus/" + w.name); if (x) uebersetze(x, danach, x.nach) }))) : h("div", {class: "leer"}, h("p", {}, "Wähle unter Topics ein Topic aus, dann „⋯“ und „Topic vereinheitlichen“. Mit einer Zeit bei „Bei Funkstille“ erscheint das Gerät hier.")) })]
-  teil.push(bereich(() => sortiert("grenzwert"), () => { const l = sortiert("grenzwert"); return l.length ? h("ul", {class: "liste"}, l.map(w => zeile(w, () => grenzwert(tab.grenzwerte.find(g => g.name === w.name) || {}, danach, w.name)))) : h("div", {class: "leer"}, h("p", {}, "Noch kein Grenzwert eingetragen. RUSH meldet damit zum Beispiel leere Batterien oder eine zu warme Gefriertruhe.")) }))
-  const offeneHosts = new Set(), hosts = bereich(() => status.hosts.map(({zeit, ...x}) => x.zustand === "ok" ? x : {...x, zeit}), () => hostListe(status.hosts, offeneHosts, danach))
+    bereich(() => sortiert("geraet"), () => { const l = sortiert("geraet"); return l.length ? h("ul", {class: "liste wache"}, l.map(w => zeile(w, () => { const x = tab.werte.find(y => y.nach === "haus/" + w.name); if (x) uebersetze(x, danach, x.nach) }))) : h("div", {class: "leer"}, h("p", {}, "Wähle unter Topics ein Topic aus, dann „⋯“ und „Topic vereinheitlichen“. Mit einer Zeit bei „Bei Funkstille“ erscheint das Gerät hier.")) })]
+  teil.push(bereich(() => sortiert("grenzwert"), () => { const l = sortiert("grenzwert"); return l.length ? h("ul", {class: "liste wache"}, l.map(w => zeile(w, () => grenzwert(tab.grenzwerte.find(g => g.name === w.name) || {}, danach, w.name)))) : h("div", {class: "leer"}, h("p", {}, "Noch kein Grenzwert eingetragen. RUSH meldet damit zum Beispiel leere Batterien oder eine zu warme Gefriertruhe.")) }))
+  teil.push(bereich(() => tab.wartung, () => h("ul", {class: "liste"}, tab.wartung.map(w => h("li", {}, h("div", {class: "haupt-text"}, h("button", {type: "button", class: "name", title: "Bearbeiten", onclick: () => wartung(w, danach, w.name)}, h("b", {}, w.name)),
+    h("span", {}, w.fuer ? w.fuer.map(p => p.slice(p.indexOf("/") + 1)).join(", ") : "Alles")), h("span", {class: "leise klein"}, `${w.tage ? w.tage.map(t => TAGE[t]).join(", ") : "Täglich"}, ${w.von} bis ${w.bis} Uhr`))))))
+  teil.push(bereich(() => status.stumm_bis, () => status.stumm_bis && h("div", {class: "kasten", style: "margin-bottom:16px"}, h("b", {}, `Die ganze Überwachung ist stumm bis ${wann(status.stumm_bis)}`), h("div", {}, knopf("Nicht mehr stummschalten", ev => mache(ev, () => schweige("*", 0)))))))
+  const offeneHosts = new Set(), hostMenue = x => { const w = status.wache.find(w => w.art === "host" && w.name === x.name); return [w?.ruhe && h("span", {class: "klein", style: "font-weight:600"}, gross(w.ruhe)), mehr("Mehr zu " + x.name, dauern("host/" + x.name, w?.stumm))] }
+  const hosts = bereich(() => [status.hosts.map(({zeit, ...x}) => x.zustand === "ok" ? x : {...x, zeit}), sortiert("host").map(w => [w.ruhe, w.stumm])], () => hostListe(status.hosts, offeneHosts, danach, hostMenue))
   teil.push(bereich(() => status.alarme_zurueckgesetzt, () => h("p", {class: "leise klein", style: "margin-bottom:24px"}, status.alarme_zurueckgesetzt ? `Alarme zuletzt zurückgesetzt: ${datum(status.alarme_zurueckgesetzt * 1000)}` : "Alarme noch nie zurückgesetzt")))
   const zurueck = () => frage("Alarme zurücksetzen?", "Vergangene Alarme verschwinden aus der Liste. Was gerade gestört ist, bleibt stehen.", "Zurücksetzen", async () => { await api("alarme/zuruecksetzen", {}); await danach(); hinweis("Alarme zurückgesetzt") })
-  setze(e, kopf("Überwachung", "Störungen erscheinen hier und in Home Assistant als Problem-Sensor.", h("div", {class: "reihe"}, knopf("Als Text", ev => mache(ev, () => alsText(danach)), {art: "blass", titel: "Alle Dienste, Gruppen und Grenzwerte auf einmal bearbeiten"}), knopf("Alarme zurücksetzen", zurueck), knopf("Gruppe hinzufügen", () => gruppe({}, danach)), knopf("Dienst hinzufügen", () => dienst({}, danach), {art: "haupt"}))),
-    teil[4], h("section", {}, h("h2", {style: "margin-bottom:10px"}, "Dienste"), teil[0]), h("section", {class: "abschnitt"}, h("h2", {}, "Hosts und Container"), hosts), h("section", {class: "abschnitt"}, h("h2", {}, "Topic-Gruppen"), teil[1]), h("section", {class: "abschnitt"}, h("h2", {}, "Geräte"), teil[2]), h("section", {class: "abschnitt"}, h("div", {class: "reihe", style: "justify-content:space-between;margin-bottom:10px"}, h("h2", {}, "Grenzwerte"), knopf("Grenzwert hinzufügen", () => grenzwert({}, danach))), teil[3]))
+  setze(e, kopf("Überwachung", "Störungen erscheinen hier und in Home Assistant als Problem-Sensor.", h("div", {class: "reihe"}, knopf("Als Text", ev => mache(ev, () => alsText(danach)), {art: "blass", titel: "Alle Einträge auf einmal bearbeiten"}), knopf("Alarme zurücksetzen", zurueck), knopf("Alles stummschalten", ev => { const r = ev.currentTarget.getBoundingClientRect(); menue(r.left, r.bottom + 4, {topic: "Alles stummschalten"}, dauern("*", status.stumm_bis)) }), knopf("Gruppe hinzufügen", () => gruppe({}, danach)), knopf("Dienst hinzufügen", () => dienst({}, danach), {art: "haupt"}))),
+    teil[5], teil[6], h("section", {}, h("h2", {style: "margin-bottom:10px"}, "Dienste"), teil[0]), h("section", {class: "abschnitt"}, h("h2", {}, "Hosts und Container"), hosts), h("section", {class: "abschnitt"}, h("h2", {}, "Topic-Gruppen"), teil[1]), h("section", {class: "abschnitt"}, h("h2", {}, "Geräte"), teil[2]), h("section", {class: "abschnitt"}, h("div", {class: "reihe", style: "justify-content:space-between;margin-bottom:10px"}, h("h2", {}, "Grenzwerte"), knopf("Grenzwert hinzufügen", () => grenzwert({}, danach))), teil[3]),
+    h("section", {class: "abschnitt"}, h("div", {class: "reihe", style: "justify-content:space-between;margin-bottom:10px"}, h("h2", {}, "Wartung"), knopf("Wartung hinzufügen", () => wartung({}, danach))), h("p", {class: "leise klein", style: "margin-bottom:10px"}, "In dieser Zeit kommt keine Meldung, zum Beispiel während der nächtlichen Sicherung."), teil[4]))
   teil.push(hosts); ticke(); const uhrwerk = setInterval(ticke, 1000); s.ende = () => clearInterval(uhrwerk)
   s.neu = () => { teil.forEach(t => t.neu()); ticke() }
 }
 async function alsText(danach) {
   const pfad = "skripte/tabellen/dienste.yml", d = await api("datei?pfad=" + pfad), text = h("textarea", {rows: 18, spellcheck: "false", style: "font-family:var(--mono);font-size:13px;white-space:pre"}); text.value = d.inhalt || ""
-  dialog("Dienste, Gruppen und Grenzwerte als Text", [feld("dienste.yml", text)], {ja: "Testen und live schalten",
+  dialog("Überwachung als Text", [feld("dienste.yml", text)], {ja: "Testen und live schalten",
     tun: async () => { if (!fertig(await api("speichern", {aenderungen: [{pfad, inhalt: text.value, blob: d.blob}]}))) return false; await danach() }})
+}
+const TAGE = {mo: "Mo", di: "Di", mi: "Mi", do: "Do", fr: "Fr", sa: "Sa", so: "So"}
+const WACHARTEN = {dienst: "Dienst", gruppe: "Topic-Gruppe", geraet: "Gerät", grenzwert: "Grenzwert", host: "Host"}
+const gross = t => t[0].toUpperCase() + t.slice(1)
+/** Auswahl aus allem, was überwacht wird. Was gewählt ist, bleibt auch dann stehen, wenn es gerade fehlt. */
+function wachauswahl(titel, gewaehlt) {
+  const alle = new Set([...status.wache.filter(w => WACHARTEN[w.art]).map(w => w.art + "/" + w.name), ...gewaehlt])
+  const kaesten = [...alle].map(p => { const [art, ...rest] = p.split("/"); return [p, haken(rest.join("/"), gewaehlt.includes(p), WACHARTEN[art])] })
+  const e = h("fieldset", {class: "auswahl"}, h("legend", {}, titel), kaesten.map(([, k]) => k))
+  e.wert = () => kaesten.filter(([, k]) => k.eingabe.checked).map(([p]) => p)
+  return e
+}
+function wartung(w, danach, alt) {
+  const name = h("input", {value: w.name || "", required: true, pattern: "[\\p{L}\\p{N}_\\-]+", title: "Buchstaben, Ziffern, - und _", placeholder: "sicherung"}), von = h("input", {type: "time", value: w.von || "02:00", required: true}), bis = h("input", {type: "time", value: w.bis || "04:00", required: true})
+  const tage = Object.entries(TAGE).map(([k, t]) => [k, h("input", {type: "checkbox", checked: !w.tage || w.tage.includes(k)}), t])
+  const fuer = h("select", {onchange: () => { auswahl.hidden = !fuer.value }}, h("option", {value: ""}, "Die ganze Überwachung"), h("option", {value: "teil", selected: !!w.fuer}, "Ausgewählte Einträge")), auswahl = wachauswahl("Einträge", w.fuer || [])
+  auswahl.hidden = !w.fuer
+  dialog(alt ? "Wartung ändern" : "Wartung hinzufügen", [feld("Name", name), h("div", {class: "zwei"}, feld("Von", von), feld("Bis", bis, "Darf am nächsten Tag liegen")),
+    h("fieldset", {class: "tage"}, h("legend", {}, "An diesen Tagen beginnt sie"), tage.map(([, e, t]) => h("label", {}, e, t))), feld("Gilt für", fuer), auswahl], {ja: "Testen und live schalten",
+    links: alt && (zu => knopf("Löschen", ev => mache(ev, async () => { if (fertig(await api("tabellen/wartung", {eintrag: null, alt}), "Gelöscht")) { zu(); await danach() } }), {art: "blass gefahr"})),
+    tun: async () => {
+      const an = tage.filter(([, e]) => e.checked).map(([k]) => k), eintraege = auswahl.wert()
+      if (!an.length) throw new Fehler("Bitte mindestens einen Tag auswählen")
+      if (fuer.value && !eintraege.length) throw new Fehler("Bitte mindestens einen Eintrag auswählen")
+      if (!fertig(await api("tabellen/wartung", {eintrag: {name: name.value.trim(), von: von.value, bis: bis.value, ...(an.length < 7 ? {tage: an} : {}), ...(fuer.value ? {fuer: eintraege} : {})}, alt}))) return false
+      await danach()
+    }})
 }
 const tag = t => new Date(t * 1000).toLocaleDateString("de-DE", {day: "numeric", month: "short", year: "numeric"})
 const sofortHaken = (e, text = "Ausfall sofort melden") => haken(text, e.sofort !== false, "Sonst steht es nur im Tagesbericht.")

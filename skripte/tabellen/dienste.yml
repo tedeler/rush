@@ -15,3 +15,8 @@ gruppen: []
 #   - {name: gefriertruhe, topic: haus/keller/gefriertruhe, warnung_ueber: -15, kritisch_ueber: -10, abstand: 1, dauer: 600, einheit: '°C'}
 #   - {name: batterien, topic: 'haus/+/batterie', warnung_unter: 20, kritisch_unter: 10, einheit: '%'}
 grenzwerte: []
+
+# Zeiten, in denen nichts gemeldet wird. bis darf am nächsten Tag liegen, tage ist dann der Tag des Beginns.
+# Ohne tage gilt es täglich, ohne fuer für alles. Möglich sind dienst/, gruppe/, geraet/, grenzwert/ und host/.
+#   - {name: sicherung, von: '02:00', bis: '04:00', tage: [sa, so], fuer: [dienst/gitea]}
+wartung: []
