@@ -18,7 +18,7 @@ def x(tmp_path: Path) -> SimpleNamespace:
     s = SimpleNamespace(jetzt=START, offen={}, meldungen=[], container={}, cpu=5.0, ram=40.0, platte=50.0, docker=True)
 
     class Stoerungen:
-        def setze(self, pfad: str, name: str, stufe: str, grund: str = "", sofort: bool = True) -> None:
+        def setze(self, pfad: str, name: str, stufe: str, grund: str = "", sofort: bool = True, wort: str = "") -> None:
             if s.offen.get(pfad, "ok") != stufe:
                 s.meldungen.append((name, stufe, grund))
             s.offen[pfad] = stufe
@@ -53,7 +53,7 @@ def test_festplatte_warnt_und_wird_kritisch(x: SimpleNamespace) -> None:
     x.warte(30)
     x.platte = 84                            # knapp darunter gilt noch, sonst ginge es ständig hin und her
     x.warte(30)
-    assert x.meldungen == [("nas: Festplatte System", "warnung", "zu 86 % voll, noch 12,5 GB frei")]
+    assert x.meldungen == [("nas: Festplatte System", "warnung", "86 %, über 85, noch 12,5 GB frei")]
     x.platte = 95.5
     x.warte(30)
     x.platte = 50
@@ -66,7 +66,7 @@ def test_prozessor_erst_nach_einer_viertelstunde(x: SimpleNamespace) -> None:
     x.warte(840)
     assert x.meldungen == []
     x.warte(120)
-    assert x.meldungen == [("nas: Prozessor", "warnung", "seit 15 Minuten ausgelastet")]
+    assert x.meldungen == [("nas: Prozessor", "warnung", "99 %, über 95, seit mindestens 15 Minuten")]
 
 
 def test_container_aus(x: SimpleNamespace) -> None:

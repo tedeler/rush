@@ -273,6 +273,29 @@ async def test_alarme_zuruecksetzen(seite: "Page", rush: Umgebung) -> None:
     assert rush.status()["alarme_zurueckgesetzt"] > 1e9
 
 
+async def test_grenzwert_anlegen_aendern_loeschen(seite: "Page", rush: Umgebung) -> None:
+    await seite.get_by_role("navigation", name="Bereiche").get_by_role("link", name="Überwachung").click()
+    await seite.get_by_role("button", name="Grenzwert hinzufügen").click()
+    d = seite.get_by_role("dialog")
+    await d.get_by_label("Name").fill("truhe")
+    await d.get_by_label("Topic", exact=False).first.fill("haus/keller/truhe")
+    await expect(d.get_by_text("Zu diesem Topic war noch keine Nachricht zu sehen.")).to_be_visible()
+    await d.get_by_label("Warnung über").fill("viel")
+    await d.get_by_role("button", name="Testen und live schalten").click()
+    await expect(d.get_by_role("alert")).to_contain_text("ist keine Zahl")
+    await d.get_by_label("Warnung über").fill("-15,5")
+    await d.get_by_label("Einheit").fill("°C")
+    await d.get_by_role("button", name="Testen und live schalten").click()
+    await expect(d).to_have_count(0, timeout=60000)
+    zeile = seite.locator("li", has_text="haus/keller/truhe")
+    await expect(zeile).to_contain_text("Noch keine Meldung")
+    assert rush.api("tabellen")["grenzwerte"] == [
+        {"name": "truhe", "topic": "haus/keller/truhe", "warnung_ueber": -15.5, "einheit": "°C"}]
+    await zeile.get_by_role("button", name="truhe").click()
+    await seite.get_by_role("dialog").get_by_role("button", name="Löschen").click()
+    await expect(zeile).to_have_count(0, timeout=60000)
+
+
 async def test_ungespeichertes_geht_nicht_unbemerkt_verloren(seite: "Page") -> None:
     gefragt = asyncio.Event()
 

@@ -546,7 +546,8 @@ async def alle_tabellen(anfrage: web.Request) -> web.Response:
     t = tabellen.lies(await z.repo.datei("main", tabellen.TOPICS))
     d = tabellen.lies(await z.repo.datei("main", tabellen.DIENSTE))
     return web.json_response({"werte": t.get("werte") or [], "befehle": t.get("befehle") or [],
-                              "dienste": d.get("dienste") or [], "gruppen": d.get("gruppen") or []})
+                              "dienste": d.get("dienste") or [], "gruppen": d.get("gruppen") or [],
+                              "grenzwerte": d.get("grenzwerte") or []})
 
 
 @routen.post("/api/vorschau")

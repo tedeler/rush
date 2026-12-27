@@ -142,7 +142,8 @@ def verfasse_bericht(s: dict[str, Any], punkte: dict[str, Any], tagebuch: list[d
     alarme = [(w, n) for w in wache if (n := sum(b >= seit for b in w["beginne"]))]
     je = {z: sum(k["zustand"] == z for k in skripte) for z in ("läuft", "fehler", "aus")}
     offen = {p for p, x in punkte.items() if x["zustand"] == "schlecht"}
-    gestoert = sum(f"{w['art']}/{w['name']}" in offen for w in wache)
+    gestoert = sum(f"{w['art']}/{w['name']}" in offen or w["art"] == "host" and any(p.startswith(f"host/{w['name']}/") for p in offen)
+                   for w in wache)
 
     def wie(schluessel: str) -> str:
         return str(punkte.get(schluessel, {}).get("zustand", "unklar"))

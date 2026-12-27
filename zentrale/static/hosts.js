@@ -78,5 +78,5 @@ ${mqtt.nutzer ? `      MQTT_NUTZER: ${wert(mqtt.nutzer)}\n      MQTT_PASSWORT: "
     mqtt.nutzer && h("p", {}, "Das Passwort für den Broker steht nicht darin. Trage es im Stack selbst ein."),
     h("div", {class: "kasten"}, stack, h("div", {}, knopf("Kopieren", () => kopiere(text())))),
     h("p", {class: "leise"}, "Der Helfer fragt Docker nur ab, öffnet keinen Port und nimmt keine Befehle an. Umgebungsvariablen der Container sendet er nie. Der Zugang zu Docker selbst ließe aber mehr zu, deshalb gehört er nur auf eigene Hosts."),
-    h("p", {class: "leise"}, "Gewarnt wird bei Festplatten ab 85 %, beim Arbeitsspeicher ab 90 % und wenn der Prozessor 15 Minuten ausgelastet ist. Kritisch und damit eine Sofortmeldung sind 95 % und 97 %, ein Host ohne Werte seit 3 Minuten und Container, die fünf Minuten aus sind, ständig neu starten oder ihre eigene Prüfung nicht bestehen."))
+    h("p", {class: "leise"}, "Gewarnt wird bei Festplatten über 85 %, beim Arbeitsspeicher über 90 % und wenn der Prozessor 15 Minuten ausgelastet ist. Sofort als Nachricht kommen Festplatten über 95 %, Arbeitsspeicher über 97 %, ein Host ohne Werte seit 3 Minuten und Container, die fünf Minuten aus sind, ständig neu starten oder ihre eigene Prüfung nicht bestehen."))
 }

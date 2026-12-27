@@ -1,4 +1,4 @@
-"""Überwacht Geräte und Dienste aus den Tabellen.
+"""Überwacht Geräte, Dienste und Grenzwerte aus den Tabellen.
 
 Läuft in der Zentrale statt in HABApp, damit ein hängendes oder abgestürztes Skript die Überwachung nicht mitreißt.
 """
@@ -13,12 +13,15 @@ import aiomqtt
 from HABApp.mqtt.mqtt_payload import get_msg_payload
 
 from haus import tabellen
+from haus.wandeln import Wert
 from zentrale.ablage import Einstellbar, Uhr
-from zentrale.alarme import Alarme
+from zentrale.grenzwerte import Grenzwert
 from zentrale.hosts import Hosts
 from zentrale.motor import Protokoll
-from zentrale.mqtt import Beobachter
+from zentrale.mqtt import MAX_TOPICS, Beobachter
 from zentrale.sensoren import Sensoren
+from zentrale.stoerungen import Stoerungen
+from zentrale.tabellen import wie_habapp
 
 TAKT = 1
 ERSTE_PRUEFUNG = 5       # Sekunden nach dem Start
@@ -45,15 +48,24 @@ async def pruefe(dienst: dict[str, Any], zeitlimit: int = 10) -> str | None:
         return f"{type(fehler).__name__}: {fehler}"
 
 
+def _lies(roh: Any) -> Wert:
+    try:
+        return wie_habapp(roh)
+    except (ValueError, RecursionError):
+        return None
+
+
 class Ueberwachung:
-    def __init__(self, protokoll: Protokoll, einstellungen: Einstellbar, beobachter: Beobachter, alarme: Alarme, ordner: Path,
+    def __init__(self, protokoll: Protokoll, einstellungen: Einstellbar, beobachter: Beobachter, stoerungen: Stoerungen, ordner: Path,
                  pruefer: Callable[[dict[str, Any]], Awaitable[str | None]] = pruefe, uhr: Uhr = time.time,
                  hosts: Hosts | None = None) -> None:
         """ordner: die Tabellen, die gerade live sind"""
-        self.protokoll, self.einstellungen, self.beobachter, self.alarme = protokoll, einstellungen, beobachter, alarme
+        self.protokoll, self.einstellungen, self.beobachter, self.stoerungen = protokoll, einstellungen, beobachter, stoerungen
         self.ordner, self.uhr, self._pruefer, self.hosts = ordner, uhr, pruefer, hosts
         self.geraete: dict[str, dict[str, Any]] = {}        # {Name: Eintrag, Zustand seit zeit, Beginn der laufenden Frist}
         self.dienste: dict[str, dict[str, Any]] = {}        # {Name: Eintrag, Zustand seit zeit, letzte Prüfung}
+        self.grenzwerte: dict[str, Grenzwert] = {}
+        self._grenzen_je_topic: dict[str, list[Grenzwert]] = {}      # merkt sich, welche Grenzwerte zu einem Topic gehören
         self.sensoren = Sensoren(beobachter, einstellungen)
         self._nach_topic: dict[str, list[str]] = {}
         self._fassung: dict[str, Any] = {}
@@ -86,6 +98,10 @@ class Ueberwachung:
                 frist = g["eintrag"]["stumm_nach"]
                 if jetzt - (self.frist_seit(name) or 0) > frist:
                     self._setze(f"geraet/{name}", g, True, f"seit {frist} s kein Wert")
+        for name, w in self.grenzwerte.items():
+            w.pruefe(jetzt)
+            if w.zustand != "unbekannt":
+                self.stoerungen.setze(f"grenzwert/{name}", name, w.zustand, w.grund, wort="kritisch")
         for name, d in self.dienste.items():
             if not d["laeuft"] and jetzt >= d["naechste"]:
                 d.update(laeuft=True, naechste=jetzt + d["eintrag"].get("alle", 60))
@@ -97,15 +113,18 @@ class Ueberwachung:
         await self.sensoren.zeige({
             **(self.hosts.sensoren() if self.hosts else {}),
             **{f"geraet/{n}": (n.replace("/", " "), g["zustand"]) for n, g in self.geraete.items()},
-            **{f"dienst/{n}": (n, d["zustand"]) for n, d in self.dienste.items()}})
+            **{f"dienst/{n}": (n, d["zustand"]) for n, d in self.dienste.items()},
+            **{f"grenzwert/{n}": (n, w.zustand) for n, w in self.grenzwerte.items()}})
 
     # ---- Tabellen ----
 
     async def _lies_tabellen(self) -> None:
         """Neu gelesen wird nur nach einer Änderung. Wer schon überwacht wurde, behält seinen Stand."""
+        def alles_aus_dienste(datei: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, list[str]]]:
+            return tabellen.dienste(datei), tabellen.grenzwerte(datei), tabellen.hosts(datei)
         tabellenarten: tuple[tuple[str, Callable[[Path], Any], Callable[[Any], None]], ...] = (
             ("topics.yml", tabellen.topics, self._uebernimm_werte),
-            ("dienste.yml", lambda d: (tabellen.dienste(d), tabellen.hosts(d)), self._uebernimm_dienste))
+            ("dienste.yml", alles_aus_dienste, self._uebernimm_dienste))
         for name, lies, uebernimm in tabellenarten:
             datei = self.ordner / name
             if not datei.exists():
@@ -131,8 +150,9 @@ class Ueberwachung:
             g["eintrag"] = e
             self._nach_topic.setdefault(e["von"], []).append(name)
 
-    def _uebernimm_dienste(self, daten: tuple[list[dict[str, Any]], dict[str, list[str]]]) -> None:
-        liste, ohne = daten
+    def _uebernimm_dienste(self, daten: tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, list[str]]]) -> None:
+        liste, grenzwerte, ohne = daten
+        self._uebernimm_grenzwerte(grenzwerte)
         if self.hosts:
             self.hosts.ohne = ohne
         alt, jetzt = self.dienste, self.uhr()
@@ -144,6 +164,18 @@ class Ueberwachung:
             d.update(eintrag=e, naechste=min(d.get("naechste", jetzt + ERSTE_PRUEFUNG), jetzt + e.get("alle", 60)))
             self.dienste[e["name"]] = d
 
+    def _uebernimm_grenzwerte(self, liste: list[dict[str, Any]]) -> None:
+        alt, jetzt = self.grenzwerte, self.uhr()
+        self.grenzwerte, self._grenzen_je_topic = {}, {}
+        for e in liste:
+            w = alt.get(e["name"])
+            if not w or w.eintrag != e:          # geänderte Grenzen gelten sofort für die Werte, die schon da sind
+                w = Grenzwert(e)
+                for topic, t in self.beobachter.topics.items():
+                    if w.passt(topic):
+                        w.nimm(topic, _lies(t["roh"]), jetzt)
+            self.grenzwerte[e["name"]] = w
+
     # ---- Prüfen ----
 
     def frist_seit(self, name: str) -> float | None:
@@ -153,6 +185,7 @@ class Ueberwachung:
 
     def nachricht(self, n: aiomqtt.Message) -> None:
         """Bekommt jede Nachricht vom Broker. Nur ein brauchbarer Wert zählt."""
+        self._nimm_messwert(n)
         if self.hosts:
             self.hosts.nachricht(n)
         for name in self._nach_topic.get(n.topic.value, ()):
@@ -163,6 +196,19 @@ class Ueberwachung:
                 continue
             g["beginn"] = self.uhr()
             self._setze(f"geraet/{name}", g, False)
+
+    def _nimm_messwert(self, n: aiomqtt.Message) -> None:
+        if not self.grenzwerte:
+            return
+        topic = n.topic.value
+        if (dazu := self._grenzen_je_topic.get(topic)) is None:
+            dazu = [w for w in self.grenzwerte.values() if w.passt(topic)]
+            if len(self._grenzen_je_topic) < MAX_TOPICS:
+                self._grenzen_je_topic[topic] = dazu
+        if dazu:
+            roh = _lies(n.payload)
+            for w in dazu:
+                w.nimm(topic, roh, self.uhr())
 
     async def _pruefe(self, name: str, d: dict[str, Any]) -> None:
         try:
@@ -176,11 +222,8 @@ class Ueberwachung:
             self._setze(f"dienst/{name}", d, grund is not None, grund or "")
 
     def _setze(self, pfad: str, s: dict[str, Any], gestoert: bool, grund: str = "") -> None:
-        alt, neu = s["zustand"], "gestört" if gestoert else "ok"
-        if neu == alt:
+        neu = "gestört" if gestoert else "ok"
+        if neu == s["zustand"]:
             return
         s.update(zustand=neu, zeit=self.uhr())
-        self.alarme.setze(pfad, gestoert, grund)
-        if gestoert or alt == "gestört":
-            self.protokoll.dazu("WARNING" if gestoert else "INFO", "ueberwachung",
-                                f"{pfad.partition('/')[2]}: {neu}" + (f" ({grund})" if grund else ""))
+        self.stoerungen.setze(pfad, pfad.partition("/")[2], neu, grund, sofort=False)

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from zentrale import ordner, tabellen
 from zentrale.ablage import SERVER, WURZEL, aktiv
-from zentrale.hosts import TOPIC
+from zentrale.hosts import TOPIC, wort
 from zentrale.hosts import titel as hosttitel
 from zentrale.motor import SYSTEMREGEL
 
@@ -85,6 +85,11 @@ async def stand(z: "Zentrale") -> dict[str, Any]:
             wache.append({"art": "geraet", "name": name, "ziel": e["von"], "stumm_nach": e["stumm_nach"],
                           **(m := zustand("geraet", z.ueberwachung.geraete.get(name), name)),
                           "alarm_um": alarm(m["zustand"], z.ueberwachung.frist_seit(name), e["stumm_nach"])})
+    for g in dienste.get("grenzwerte") or []:
+        x = z.ueberwachung.grenzwerte.get(g["name"])
+        wache.append({"art": "grenzwert", "name": g["name"], "ziel": g["topic"], "wert": x.anzeige() if x else "",
+                      "grund": x.grund if x else "",
+                      **zustand("grenzwert", {"zustand": x.zustand, "zeit": x.zeit} if x else None, g["name"])})
     hosts, schlimmste = z.hosts.stand(), z.hosts.sensoren()
     wache += [{"art": "host", "name": h["name"], "ziel": TOPIC + h["name"], "zustand": schlimmste[f"host/{h['name']}"][1],
                "zeit": h["zeit"]} for h in hosts]
@@ -143,18 +148,20 @@ def lage(s: dict[str, Any]) -> dict[str, Any]:
     for w in s["wache"]:
         # Die Liste der Alarme stimmt auch ohne Broker und bei „Nur zuhören“, die Meldungen per MQTT nicht
         alarm = next((a for a in w["alarme"][:1] if a["ende"] is None), None)
-        dienst = w["art"] == "dienst"
+        dienst, grenze = w["art"] == "dienst", w["art"] == "grenzwert"
         # Ohne Broker ist jedes Gerät stumm, das ist dann nicht sein Fehler
-        zustand = "unklar" if not dienst and not b["verbunden"] else "schlecht" if alarm else "gut"
+        zustand = "unklar" if not dienst and not (grenze and alarm) and not b["verbunden"] else "schlecht" if alarm else "gut"
         punkt(f"{w['art']}/{w['name']}", zustand,
+              f"{w['name']}: {'Warnung' if w['zustand'] == 'warnung' else 'kritisch'}" if grenze else
               f"{w['name']} ist nicht erreichbar" if dienst else f"{w['name']} meldet sich nicht mehr",
-              ", ".join(filter(None, (w["ziel"], alarm and alarm["grund"]))), "ueberwachung",
+              ", ".join(filter(None, (None if grenze else w["ziel"], grenze and w["grund"] or alarm and alarm["grund"]))),
+              "ueberwachung",
               zeit=alarm and alarm["beginn"])
     for h in s["hosts"]:
         for x in h["stoerungen"]:
-            if x["stufe"] == "gestört":
-                punkt(f"host/{h['name']}/{x['teil']}", "schlecht" if b["verbunden"] and h["zustand"] == "ok" else "unklar",
-                      hosttitel(h["name"], x["teil"]), x["grund"], "ueberwachung")
+            punkt(f"host/{h['name']}/{x['teil']}", "schlecht" if b["verbunden"] and h["zustand"] == "ok" else "unklar",
+                  hosttitel(h["name"], x["teil"]) + f": {'Warnung' if x['stufe'] == 'warnung' else wort(x['teil'])}", x["grund"],
+                  "ueberwachung")
     for k, v in {"rush": {"name": "RUSH", "eingerichtet": True, **s["quelle"]}, **s["server"]}.items():
         if v["eingerichtet"]:
             zustand = v.get("zustand")

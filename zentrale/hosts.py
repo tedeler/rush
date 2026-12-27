@@ -7,36 +7,28 @@ import re
 import time
 from collections import deque
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 import aiomqtt
 
 from zentrale.ablage import Melder, Uhr, lies_json, schreibe_json
+from zentrale.grenzwerte import Grenzwert, lesbar
+from zentrale.stoerungen import RANG, Stoerungen
 
 TOPIC = "haus/host/"
 STUMM = 180                          # so lange darf der Helfer schweigen
 GEDULD = 300                         # Updates und Sicherungen halten Container kurz an
 KRANK = 120
 NEUSTARTS, FENSTER = 3, 600          # so viele Neustarts in dieser Zeit sind kein Zufall mehr
-CPU_DAUER = 900
-# Prozent, ab denen gewarnt wird und ab denen es kritisch ist. Zurück geht es erst ABSTAND darunter.
-GRENZEN: dict[str, tuple[float, float | None]] = {"platte": (85, 95), "ram": (90, 97), "cpu": (95, None)}
-ABSTAND = 2
+# Ausgewertet wie die Grenzwerte aus dienste.yml
+GRENZEN: dict[str, dict[str, Any]] = {
+    "platte": {"warnung_ueber": 85, "kritisch_ueber": 95}, "ram": {"warnung_ueber": 90, "kritisch_ueber": 97},
+    "cpu": {"warnung_ueber": 95, "dauer": 900}}
 
 
-class Stoerungen(Protocol):
-    def setze(self, pfad: str, name: str, stufe: str, grund: str = "", sofort: bool = True) -> None: ...
-
-
-def stufe(wert: float, grenzen: tuple[float, float | None], bisher: str = "ok") -> str:
-    warnung, kritisch = grenzen
-    if kritisch is not None and wert >= kritisch - (ABSTAND if bisher == "gestört" else 0):
-        return "gestört"
-    return "warnung" if wert >= warnung - (ABSTAND if bisher != "ok" else 0) else "ok"
-
-
-def zahl(wert: float) -> str:
-    return f"{wert:.1f}".rstrip("0").rstrip(".").replace(".", ",")
+def wort(teil: str) -> str:
+    """So heißt es, wenn etwas nicht nur eine Warnung ist"""
+    return "kritisch" if teil.partition("/")[0] in GRENZEN else "gestört"
 
 
 def _ist_zahl(wert: Any) -> bool:
@@ -71,7 +63,7 @@ class Host:
         self.zeit: float | None = None                # der letzten Nachricht, die kein gespeicherter Stand war
         self.zustand = "unbekannt"
         self.stufen: dict[str, tuple[str, str]] = {}  # {Pfad hinter dem Hostnamen: (Stufe, Grund)}
-        self.cpu_seit: float | None = None
+        self.grenzwerte: dict[str, Grenzwert] = {}
         self.krank_seit: dict[str, float] = {}
         self.neustarts: dict[str, deque[tuple[float, int]]] = {}
 
@@ -135,24 +127,22 @@ class Hosts:
                 self._setze(name, h, "", "gestört", f"seit {STUMM // 60} Minuten keine Werte vom Helfer")
 
     def _setze(self, name: str, h: Host, teil: str, neu: str, grund: str = "") -> None:
-        self.stoerungen.setze(f"host/{name}" + (f"/{teil}" if teil else ""), titel(name, teil), neu, grund)
+        self.stoerungen.setze(f"host/{name}" + (f"/{teil}" if teil else ""), titel(name, teil), neu, grund, wort=wort(teil))
 
     def _bewerte(self, name: str, h: Host, jetzt: float) -> None:
         alt, neu = h.stufen, {}
 
-        def grenze(teil: str, wert: float, text: str, art: str) -> None:
-            s = stufe(wert, GRENZEN[art], alt.get(teil, ("ok", ""))[0])
-            neu[teil] = s, "" if s == "ok" else text
+        def grenze(teil: str, wert: float, dazu: str = "") -> None:
+            g = h.grenzwerte.setdefault(teil, Grenzwert({"topic": teil, "einheit": "%", "abstand": 2, **GRENZEN[teil.partition("/")[0]]}))
+            g.nimm(teil, wert, jetzt)
+            g.pruefe(jetzt)
+            neu[teil] = g.zustand, g.grund and g.grund + dazu
         d = h.daten
         for p, w in d["platten"].items():
-            grenze(f"platte/{p}", w["prozent"], f"zu {zahl(w['prozent'])} % voll, noch {zahl(w['frei_gb'])} GB frei", "platte")
-        grenze("ram", d["ram"]["prozent"], f"zu {zahl(d['ram']['prozent'])} % belegt", "ram")
-        if stufe(d.get("cpu") or 0, GRENZEN["cpu"], alt.get("cpu", ("ok", ""))[0]) == "ok":
-            h.cpu_seit = None
-            neu["cpu"] = "ok", ""
-        else:
-            h.cpu_seit = h.cpu_seit or jetzt
-            neu["cpu"] = ("warnung", f"seit {CPU_DAUER // 60} Minuten ausgelastet") if jetzt - h.cpu_seit >= CPU_DAUER else ("ok", "")
+            grenze(f"platte/{p}", w["prozent"], f", noch {lesbar(w['frei_gb'])} GB frei")
+        grenze("ram", d["ram"]["prozent"])
+        if d.get("cpu") is not None:
+            grenze("cpu", d["cpu"], ", seit mindestens 15 Minuten")
         container = d.get("container")
         neu["docker"] = ("gestört", str(d.get("docker_fehler") or "")) if container is None else ("ok", "")
         if container is None:                         # über die Container ist dann nichts bekannt, ihr Stand bleibt
@@ -207,6 +197,6 @@ class Hosts:
                 for n, h in sorted(self.hosts.items())]
 
     def sensoren(self) -> dict[str, tuple[str, str]]:
-        """Für Home Assistant genügt je Host ein Sensor: {Pfad: (Name, Zustand)}"""
-        return {f"host/{n}": (f"Host {n}", "gestört" if h.zustand == "ok" and any(s == "gestört" for s, _ in h.stufen.values())
-                              else h.zustand) for n, h in self.hosts.items()}
+        """Für Home Assistant genügt je Host ein Sensor mit dem Schlimmsten: {Pfad: (Name, Zustand)}"""
+        return {f"host/{n}": (f"Host {n}", h.zustand if h.zustand != "ok" else
+                              max((s for s, _ in h.stufen.values()), key=RANG.__getitem__, default="ok")) for n, h in self.hosts.items()}

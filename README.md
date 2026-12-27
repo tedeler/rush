@@ -15,7 +15,7 @@ Python-Skripte für die Hausautomation über MQTT, mit Weboberfläche. Ersatz f�
 - **Statistik** über Topics, Formate und uneinheitliche Schreibweisen, auch zum Herunterladen oder als Text für einen KI-Agenten.
 - **InfluxDB 2**: Skripte schreiben Messwerte mit `self.influx(...)`, auch in mehrere Datenbanken (`ziel="neu"`). Fällt die Datenbank aus, warten die Werte auf
   der Platte und werden nachgetragen.
-- **Überwachung** von Geräten und Diensten, unabhängig von den Skripten. Störungen erscheinen auch in Home Assistant.
+- **Überwachung** von Geräten, Diensten und Grenzwerten, unabhängig von den Skripten. Störungen erscheinen auch in Home Assistant.
 - **Hosts und Container**: Festplatte, Arbeitsspeicher, Prozessor und der Zustand der Docker-Container auf jedem Host.
 - **Benachrichtigung** per E-Mail oder Signal, wenn etwas Aufmerksamkeit braucht.
 - **Versionen**: Das Programm trägt die Nummer aus diesem Repository, der Wechsel auf eine andere Version geht mit einem Klick.
@@ -133,6 +133,13 @@ Container neu starten. Den fertigen Stack mit Schlüssel zeigen die Einstellunge
 „Alarme zurücksetzen“ blendet auf der Seite „Überwachung“ vergangene Alarme aus. Was gerade gestört ist, bleibt stehen, und
 Mails, Tagesbericht und Home Assistant ändern sich dadurch nicht.
 
+### Grenzwerte
+
+Ein Grenzwert meldet, wenn ein Messwert zu hoch oder zu niedrig ist, zum Beispiel eine leere Batterie, eine volle Festplatte
+oder eine zu warme Gefriertruhe. Er gilt für jedes Topic am Broker, bei JSON für ein Feld darin, mit `+` und `#` auch für viele
+Topics auf einmal. Es gibt zwei Stufen: Kritisches kommt sofort als Nachricht, eine Warnung steht im Tagesbericht. Mit einer
+Wartezeit zählen kurze Ausreißer nicht, mit einem Abstand für den Rückweg springt ein Wert an der Grenze nicht hin und her.
+
 ### Hosts und Container
 
 Auf jedem Docker-Host läuft dafür ein kleiner Helfer (`host.py`, gleiches Image). Er schickt alle 30 Sekunden Prozessor,
@@ -141,9 +148,9 @@ zeigen die Einstellungen unter „Hosts und Container“, nur das Passwort des B
 
 | | Warnung | Kritisch |
 |---|---|---|
-| Festplatte | ab 85 % | ab 95 % |
-| Arbeitsspeicher | ab 90 % | ab 97 % |
-| Prozessor | 15 Minuten ab 95 % | |
+| Festplatte | über 85 % | über 95 % |
+| Arbeitsspeicher | über 90 % | über 97 % |
+| Prozessor | 15 Minuten über 95 % | |
 | Container | | 5 Minuten aus, 3 Neustarts in 10 Minuten oder 2 Minuten `unhealthy` |
 | Host | | 3 Minuten keine Werte |
 
@@ -159,6 +166,7 @@ Per E-Mail oder Signal meldet RUSH sofort
 
 - jeden Fehler (`ERROR`) aus dem Protokoll. Mehrere kurz nacheinander kommen in einer Nachricht, derselbe Fehler
   höchstens alle sechs Stunden.
+- jeden Grenzwert, der kritisch ist.
 - ein Topic mit „Dann den Broker neu starten“, unter dem auch nach dem Neustart nichts ankommt.
 
 Einmal am Tag, von Haus aus um 8:00 Uhr, kommt ein Bericht mit dem Zustand von RUSH, seinen Skripten, Diensten und Geräten,

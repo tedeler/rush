@@ -71,7 +71,7 @@ class Zentrale:
         self.waechter = Waechter(self.protokoll, self.einstellungen, self.beobachter,
                                  lambda: self.repo.datei("main", DIENSTE), alarme=self.alarme)
         self.hosts = Hosts(DATEN / "hosts.json", self.stoerungen, self.melde)
-        self.ueberwachung = Ueberwachung(self.protokoll, self.einstellungen, self.beobachter, self.alarme, LAUF / "tabellen",
+        self.ueberwachung = Ueberwachung(self.protokoll, self.einstellungen, self.beobachter, self.stoerungen, LAUF / "tabellen",
                                          hosts=self.hosts)
         self.benachrichtiger = Benachrichtiger(DATEN / "benachrichtigt.json", self.einstellungen, self._stand,
                                               lambda text, stufe="INFO": self.protokoll.dazu(stufe, "benachrichtigung", text))
