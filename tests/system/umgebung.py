@@ -71,16 +71,23 @@ class Umgebung:
         warte_bis(lambda: self.api("anmelden", {"passwort": "geheim123"}).get("ok"))
         warte_bis(lambda: self.status()["motor"]["zustand"] == "läuft")
 
-    def veroeffentliche(self, dateien: dict[str, str], nachricht: str = "Verbessert", abgleich: bool = True) -> str:
-        """Eine neue Version von RUSH, wie sie auf GitHub erscheint"""
+    def veroeffentliche(self, dateien: dict[str, str], nachricht: str = "Verbessert", abgleich: bool = True, geprueft: bool = True) -> str:
+        """Eine neue Version von RUSH, wie sie auf GitHub erscheint. geprueft: Die CI war grün und hat sie mit einem Tag versehen"""
         for name, inhalt in dateien.items():
             (self.quelle / name).write_text(inhalt)
         self.git("add", "-A", cwd=self.quelle)
         self.git("commit", "-q", "-m", nachricht, cwd=self.quelle)
         self.git("push", "-q", "origin", "HEAD:main", cwd=self.quelle)
+        if geprueft:
+            self.vergib_nummer()
         if abgleich:
             self.api("abgleich", {})
         return self.git("rev-parse", "HEAD", cwd=self.quelle)
+
+    def vergib_nummer(self) -> None:
+        """Wie der Job „version“ in .github/workflows/image.yml"""
+        nummer = int(self.git("rev-list", "--count", "HEAD", cwd=self.quelle)) / 100
+        self.git("push", "-q", "origin", f"HEAD:refs/tags/v{nummer:.2f}", cwd=self.quelle)
 
     def git(self, *argumente: Any, cwd: Path | None = None) -> str:
         return subprocess.run(["git", *map(str, argumente)], cwd=cwd or self.kopie, check=True, text=True,

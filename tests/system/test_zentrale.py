@@ -259,7 +259,11 @@ def test_neue_version_und_rueckweg_lassen_eigenes_in_ruhe(tmp_path: Path) -> Non
         warte_bis(lambda: z.status()["version"] == "0.02" and not z.status()["startet_neu"])
         warte_bis(lambda: z.status()["quelle"].get("zustand") == "ok")
 
-        z.veroeffentliche({"zentrale/__main__.py": "raise SystemExit(1)\n"})
+        # Ohne Tag war die CI noch nicht grün, dann bleibt alles, wie es ist
+        z.veroeffentliche({"zentrale/__main__.py": "raise SystemExit(1)\n"}, geprueft=False)
+        assert z.status()["quelle"]["zustand"] == "ok" and z.status()["version"] == "0.02" and len(z.api("versionen")) == 2
+        z.vergib_nummer()
+        z.api("abgleich", {})
         warte_bis(lambda: z.status()["quelle"].get("zustand") == "abgelehnt")
         warte_bis(lambda: z.status()["motor"]["zustand"] == "läuft")
         assert z.status()["version"] == "0.02" and [s["titel"] for s in z.status()["skripte"]] == ["A"]

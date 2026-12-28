@@ -38,14 +38,16 @@ Die Daten liegen neben der compose.yaml in `data` und gehören dem Benutzer aus 
 
 ## Neue Versionen von RUSH
 
-RUSH sieht alle fünf Minuten in diesem Repository nach. Eine neue Version wird zuerst in einem getrennten Ordner
+RUSH sieht alle fünf Minuten in diesem Repository nach. Es übernimmt nur Versionen mit einem Tag wie `v0.36`, und den
+vergibt GitHub erst nach bestandenen Prüfungen. Eine neue Version wird zuerst in einem getrennten Ordner
 getestet und dann gestartet. Kommt sie nicht hoch, läuft von selbst wieder die vorige. Eigene Skripte und Tabellen
 bleiben unverändert, und hierher überträgt RUSH nichts.
 
 Nur `start.py` und `Dockerfile` stecken fest im Image. Ändern sie sich, bittet die Übersicht darum, den Stack in Dockge
 zu aktualisieren.
 
-Für ein eigenes Repository als Quelle die Umgebungsvariable `RUSH_QUELLE` setzen, leer schaltet die Suche ab.
+Für ein eigenes Repository als Quelle die Umgebungsvariable `RUSH_QUELLE` setzen, leer schaltet die Suche ab. Gibt es dort keine
+Tags, die mit `v` beginnen, zählt der neueste Stand von `main`.
 
 ## Eigene Skripte in GitHub und Gitea
 
@@ -224,7 +226,7 @@ und das Image `ghcr.io/tedeler/rush` gibt es zusätzlich unter `0.36`. Fehlt ein
 ist älter als die Tags. Die Nummer in der Oberfläche ist meist höher, weil dort auch jede Änderung an den eigenen Skripten
 zählt.
 
-Das Autoupdate richtet sich nach `main`, nicht nach den Tags, und prüft jeden Stand selbst.
+Das Autoupdate richtet sich nach diesen Tags und prüft jeden Stand zusätzlich selbst.
 
 ## Sichern und wiederherstellen
 
@@ -268,8 +270,8 @@ python -m pytest -n 4
 | `oberflaeche` | Weboberfläche in einem echten Browser |
 | `image` | Image bauen, alle Tests darin, Start, InfluxDB, Autoupdate und Neustart des Brokers |
 
-Was auf `main` landet, übernimmt jedes RUSH mit eingeschaltetem Autoupdate innerhalb von Minuten, sobald es die Tests
-selbst noch einmal bestanden hat. Wer in Dockge einen bestimmten Stand festhält, schaltet zusätzlich
+Was auf `main` landet und diese Prüfungen besteht, übernimmt jedes RUSH mit eingeschaltetem Autoupdate innerhalb von Minuten,
+sobald es die Tests selbst noch einmal bestanden hat. Wer in Dockge einen bestimmten Stand festhält, schaltet zusätzlich
 das Autoupdate in den Einstellungen aus.
 
 ## Credits

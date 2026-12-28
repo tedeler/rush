@@ -18,6 +18,7 @@ from typing import Any, Literal, overload
 ASKPASS = Path(__file__).with_name("askpass.sh")
 NAME, MAIL = "RUSH", "rush@localhost"
 EIGENES, PROGRAMM = "refs/heads/eigenes", "refs/server/rush"
+QUELLE_MAIN, QUELLE_TAGS = "refs/quelle/main", "refs/quelle/v"      # was dort liegt, auch Ungeprüftes
 HINWEIS = "zentrale/vorlagen/eigenes.md"      # wird im eigenen Repository zur CLAUDE.md. Fehlt es, kennt die Version die Trennung nicht
 
 
@@ -284,9 +285,28 @@ class Repo:
     async def unterschied(self, sha: str, nur: str = ".") -> str:
         return await self.git("diff", "--no-color", "--no-ext-diff", await self._davor(sha), sha, "--", nur)
 
-    async def hole(self, name: str, url: str, token: str) -> str | None:
+    async def hole_programm(self, url: str) -> str | None:
+        """Holt die neueste geprüfte Version von RUSH: die mit dem höchsten Tag auf main, den die CI erst nach grünen Prüfungen vergibt.
+        Eine Quelle ganz ohne Tags zählt mit main. Zurück auf eine ältere Version als die zuletzt geholte geht es nie."""
+        main = await self.hole("rush", url, "", QUELLE_MAIN)
+        if main is None:
+            return None
+        await self.git("fetch", "-q", "--no-tags", "--prune", url, f"+refs/tags/v*:{QUELLE_TAGS}*")
+        tags = (await self.git("for-each-ref", "--format=%(refname)", f"{QUELLE_TAGS}*")).splitlines()
+        auf_main = (await self.git("for-each-ref", f"--merged={main}", "--sort=-v:refname", "--format=%(refname)",
+                                   f"{QUELLE_TAGS}*")).splitlines()
+        neu = await self.kopf(auf_main[0]) if auf_main else None if tags else main
+        if await self.gibt_es(PROGRAMM):
+            bisher = await self.kopf(PROGRAMM)
+            if neu is None or await self.ist_vorfahre(neu, bisher):
+                return bisher
+        if neu:
+            await self.git("update-ref", PROGRAMM, neu)
+        return neu
+
+    async def hole(self, name: str, url: str, token: str, ziel: str | None = None) -> str | None:
         """Holt main vom Server. None, wenn das Repository dort noch leer ist."""
-        ref = f"refs/server/{name}"
+        ref = ziel or f"refs/server/{name}"
         zeilen = (await self.git("ls-remote", "--heads", url, token=token, zeitlimit=30)).splitlines()
         if not zeilen:
             return None
