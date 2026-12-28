@@ -51,7 +51,10 @@ function baueGeruest() {
   maleRahmen()
 }
 const influxZiele = s => [...(s.influx.eingerichtet ? [{titel: "InfluxDB", ...s.influx}] : []), ...s.influx.weitere.map(i => ({titel: "InfluxDB " + i.name, ...i}))]
-const probleme = s => s.probleme.map(p => ({t: p.titel, d: p.zeit ? `${p.text}, ${vor(p.zeit)}` : p.text, z: p.seite}))
+/** Was Aufmerksamkeit braucht, Warnungen nach allem Schlimmeren */
+const probleme = s => s.probleme.map(p => ({t: p.titel, d: p.zeit ? `${p.text}, ${vor(p.zeit)}` : p.text, z: p.seite, warnung: p.stufe === "warnung"})).sort((a, b) => a.warnung - b.warnung)
+const nurWarnungen = p => p.length > 0 && p.every(x => x.warnung)
+const problemzahl = p => { const w = p.filter(x => x.warnung).length, n = p.length - w; return [n && mehrzahl(n, "Problem", "Probleme"), w && mehrzahl(w, "Warnung", "Warnungen")].filter(Boolean).join(", ") }
 /** Alle Verbindungen auf einen Blick: [Name, Zustand, Text, Seite, Erklärung] */
 function lage(s) {
   const m = s.mqtt, laufen = s.skripte.filter(k => k.zustand !== "aus").length, kaputt = s.skripte.filter(k => k.zustand === "fehler").length
@@ -76,10 +79,10 @@ function maleRahmen() {
   if (!navi) return
   maleLeiste()
   const p = probleme(status), jetzt = (location.hash.slice(1) || "uebersicht").split("/")[0]
-  const neu = JSON.stringify([p.length, jetzt, status.version, status.vorgang?.text, getrennt, status.startet_neu, status.motor.zustand])
+  const neu = JSON.stringify([problemzahl(p), jetzt, status.version, status.vorgang?.text, getrennt, status.startet_neu, status.motor.zustand])
   if (neu === rahmenAlt && navi.childElementCount) return
   rahmenAlt = neu
-  setze(navi, SEITEN.map(([k, t]) => h("a", {href: "#" + k, "aria-current": k === jetzt && "page"}, bild(k), t, k === "uebersicht" && p.length > 0 && h("span", {class: "zahl", title: mehrzahl(p.length, "Problem", "Probleme")}, p.length))))
+  setze(navi, SEITEN.map(([k, t]) => h("a", {href: "#" + k, "aria-current": k === jetzt && "page"}, bild(k), t, k === "uebersicht" && p.length > 0 && h("span", {class: "zahl" + (nurWarnungen(p) ? " achtung" : ""), title: problemzahl(p)}, p.length))))
   setze(fuss, h("div", {}, status.version ? ["Version ", h("b", {}, status.version)] : "RUSH"), h("a", {href: "#credits", "aria-current": jetzt === "credits" && "page"}, "Credits"), h("button", {type: "button", onclick: async () => { await api("abmelden", {}); beginne() }}, "Abmelden"))
   setze(meldung, getrennt ? h("div", {class: "getrennt", role: "alert"}, "Verbindung unterbrochen. Es geht gleich weiter …")
     : status.startet_neu ? h("div", {class: "getrennt", role: "status"}, "Eine neue Version startet …")
@@ -135,18 +138,18 @@ const BAU = {}
 
 // ---------- Übersicht ----------
 BAU.uebersicht = (e, s) => {
-  const lage = bereich(() => [probleme(status).map(p => p.t), status.mqtt, status.motor.zustand, status.server, status.skripte.map(k => k.zustand)], () => {
+  const lage = bereich(() => [probleme(status).map(p => [p.t, p.warnung]), status.mqtt, status.motor.zustand, status.server, status.skripte.map(k => k.zustand)], () => {
     const p = probleme(status), m = status.mqtt, laufen = status.skripte.filter(k => k.zustand === "läuft").length
     const git = Object.values(status.server).filter(v => v.eingerichtet), gitGut = git.length && git.every(v => v.zustand === "ok"), gitOffen = git.every(v => !v.zustand)
-    const titel = !m.eingerichtet ? "Fast fertig eingerichtet" : p.length ? mehrzahl(p.length, "Problem", "Probleme") : status.motor.zustand === "läuft" ? "Alles läuft" : "Skripte starten"
-    return h("section", {class: "lage" + (p.length ? " schlecht" : "")},
+    const titel = !m.eingerichtet ? "Fast fertig eingerichtet" : p.length ? problemzahl(p) : status.motor.zustand === "läuft" ? "Alles läuft" : "Skripte starten"
+    return h("section", {class: "lage" + (nurWarnungen(p) ? " achtung" : p.length ? " schlecht" : "")},
       h("div", {}, h("h1", {}, titel), h("p", {}, !m.eingerichtet ? "Verbinde den MQTT-Broker, dann siehst du sofort alle Topics." : p.length ? "Die Einzelheiten stehen darunter." : `${mehrzahl(m.topics, "Topic", "Topics")} am Broker, ${status.uebersetzt ? status.uebersetzt + " vereinheitlicht, " : ""}${mehrzahl(status.wache.length, "Gerät oder Dienst", "Geräte und Dienste")} überwacht.`)),
       h("ol", {class: "kette"},
         h("li", {class: gitOffen ? "aus" : gitGut ? "" : "schlecht"}, h("a", {href: "#versionen/eigenes"}, h("b", {}, git.length ? git.map(v => v.name).join(" und ") : "Kein Git-Server"), h("span", {}, !git.length ? "Skripte nur hier gesichert" : gitGut ? `Abgeglichen ${vor(status.letzter_abgleich)}` : git.find(v => v.zustand !== "ok")?.text || "Abgleich steht aus"))),
         h("li", {class: status.motor.zustand === "läuft" ? "" : "schlecht"}, h("a", {href: "#skripte"}, h("b", {}, status.version ? `Version ${status.version}` : "RUSH"), h("span", {}, status.skripte.length ? `${laufen} von ${mehrzahl(status.skripte.length, "Skript läuft", "Skripten laufen")}` : "Noch keine eigenen Skripte"))),
         h("li", {class: !m.eingerichtet ? "aus" : m.verbunden ? "" : "schlecht"}, h("a", {href: "#topics"}, h("b", {}, "MQTT-Broker"), h("span", {}, !m.eingerichtet ? "Noch nicht eingerichtet" : m.verbunden ? m.host + (m.nur_lesen ? ", nur zuhören" : "") : m.fehler || "Verbindet …")))))
   })
-  const problemliste = bereich(() => probleme(status), () => { const p = probleme(status); return p.length > 0 && h("section", {class: "abschnitt"}, h("h2", {}, "Das braucht Aufmerksamkeit"), h("ul", {class: "liste"}, p.map(x => h("li", {}, bild_z("schlecht"), h("a", {class: "haupt-text", href: "#" + x.z}, h("b", {}, x.t), h("span", {}, x.d)))))) })
+  const problemliste = bereich(() => probleme(status), () => { const p = probleme(status); return p.length > 0 && h("section", {class: "abschnitt"}, h("h2", {}, "Das braucht Aufmerksamkeit"), h("ul", {class: "liste"}, p.map(x => h("li", {}, bild_z(x.warnung ? "achtung" : "schlecht"), h("a", {class: "haupt-text", href: "#" + x.z}, h("b", {}, x.t), h("span", {}, x.d)))))) })
   const schritte = bereich(() => [status.mqtt.eingerichtet, Object.values(status.server).map(v => v.eingerichtet), status.skripte.length, status.image_neu_bauen, status.benachrichtigung.kanaele.length], () => {
     const offen = []
     if (!status.mqtt.eingerichtet) offen.push(["MQTT-Broker verbinden", "Adresse, Benutzer und Passwort eintragen.", "#einstellungen/mqtt", "Verbinden"])

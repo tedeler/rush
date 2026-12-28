@@ -26,7 +26,7 @@ a{color:var(--akzent)}code,.mono{font-family:var(--mono);font-size:.875em;overfl
 .leiste nav{display:grid;gap:2px}
 .leiste nav a{display:flex;align-items:center;gap:12px;min-height:44px;padding:0 12px;border-radius:8px;color:var(--leiste-leise);text-decoration:none;font-weight:550}
 .leiste nav a:hover{background:#ffffff14;color:#fff}.leiste nav a[aria-current=page]{background:#ffffff24;color:#fff}
-.leiste nav svg{width:20px;flex:none}.leiste .zahl{margin-left:auto;background:#ff8a61;color:#2a0d02;border-radius:99px;font-size:13px;font-weight:700;padding:0 8px;line-height:22px}
+.leiste nav svg{width:20px;flex:none}.leiste .zahl{margin-left:auto;background:#ff8a61;color:#2a0d02;border-radius:99px;font-size:13px;font-weight:700;padding:0 8px;line-height:22px}.leiste .zahl.achtung{background:#f3bd63}
 .leiste footer{margin-top:auto;padding:20px 12px 0;font-size:14px;color:var(--leiste-leise);display:grid;gap:8px}
 .leiste footer a{color:inherit;text-decoration:none;padding:6px 0}.leiste footer a:hover,.leiste footer a[aria-current=page]{color:#fff;text-decoration:underline}
 .credits p{margin-top:6px;max-width:65ch}
@@ -69,7 +69,7 @@ textarea{font-family:var(--mono);font-size:14px;resize:vertical}input::placehold
 
 /* Übersicht */
 .lage{background:var(--leiste);color:#fff;border-radius:14px;padding:clamp(22px,3vw,36px);display:grid;gap:28px;border:1px solid light-dark(transparent,#24434a)}
-.lage.schlecht{background:light-dark(#8f1f18,#4a1410)}.lage h1{font-size:clamp(32px,4.4vw,48px)}.lage p{color:#ffffffd0;margin-top:8px;max-width:60ch}
+.lage.schlecht{background:light-dark(#8f1f18,#4a1410)}.lage.achtung{background:light-dark(#7a4a00,#3d2b08)}.lage h1{font-size:clamp(32px,4.4vw,48px)}.lage p{color:#ffffffd0;margin-top:8px;max-width:60ch}
 .kette{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;list-style:none;margin:0;padding:0}
 .kette li{border-top:3px solid #ffffff52;padding:16px 16px 0 0;position:relative}.kette li::before{content:"";position:absolute;top:-9px;left:0;width:15px;height:15px;border-radius:50%;background:#7fe0c4}
 .kette li.schlecht::before{background:#ff8a61}.kette li.aus::before{background:var(--leiste);border:3px solid #ffffff8a}.kette a{color:inherit;text-decoration:none}.kette a:hover b{text-decoration:underline}

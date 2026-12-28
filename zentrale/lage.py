@@ -129,7 +129,7 @@ async def stand(z: "Zentrale") -> dict[str, Any]:
 
 def lage(s: dict[str, Any]) -> dict[str, Any]:
     """{Schlüssel: Punkt} aus stand(). zustand ist schlecht, gut oder unklar, etwa solange nach einem Neustart noch nichts
-    gemeldet wurde."""
+    gemeldet wurde. Was nur eine Warnung ist, hat zusätzlich stufe=warnung."""
     punkte = {}
 
     def punkt(schluessel: str, zustand: str, titel: str, text: str | None = "", seite: str = "uebersicht", **mehr: Any) -> None:
@@ -166,12 +166,12 @@ def lage(s: dict[str, Any]) -> dict[str, Any]:
         # Ohne Broker ist jedes Gerät stumm, das ist dann nicht sein Fehler
         unklar = art in ("geraet", "gruppe", "host") and not b["verbunden"] or w.get("ruhe") and w["zustand"] != "ok"      # stummgeschaltet
         punkt(f"{art}/{w['name']}", "unklar" if unklar else "schlecht" if alarm else "gut", titel,
-              ", ".join(filter(None, text)), "ueberwachung", zeit=alarm and alarm["beginn"])
+              ", ".join(filter(None, text)), "ueberwachung", zeit=alarm and alarm["beginn"], stufe=w.get("zustand"))
     for h in s["hosts"]:
         for x in h["stoerungen"]:
             punkt(f"host/{h['name']}/{x['teil']}", "schlecht" if b["verbunden"] and h["zustand"] == "ok" and not x["ruhe"] else "unklar",
                   hosttitel(h["name"], x["teil"]) + f": {'Warnung' if x['stufe'] == 'warnung' else wort(x['teil'])}", x["grund"],
-                  "ueberwachung")
+                  "ueberwachung", stufe=x["stufe"])
     for k, v in {"rush": {"name": "RUSH", "eingerichtet": True, **s["quelle"]}, **s["server"]}.items():
         if v["eingerichtet"]:
             zustand = v.get("zustand")
@@ -185,4 +185,6 @@ def lage(s: dict[str, Any]) -> dict[str, Any]:
 
 
 def probleme(s: dict[str, Any]) -> list[dict[str, Any]]:
-    return [{k: p.get(k) for k in ("titel", "text", "seite", "zeit")} for p in lage(s).values() if p["zustand"] == "schlecht"]
+    """Alles Schlechte mit stufe warnung oder gestört"""
+    return [{**{k: p.get(k) for k in ("titel", "text", "seite", "zeit")}, "stufe": "warnung" if p.get("stufe") == "warnung" else "gestört"}
+            for p in lage(s).values() if p["zustand"] == "schlecht"]
