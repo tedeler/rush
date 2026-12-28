@@ -43,10 +43,11 @@ window.addEventListener("abgemeldet", () => { if (seite) beginne() })
 // ---------- Gerüst ----------
 let navi, fuss, meldung, verbindungen, inhalt
 function baueGeruest() {
-  const menue = h("button", {"aria-expanded": "false", onclick: () => menue.setAttribute("aria-expanded", app.firstChild.classList.toggle("offen"))}, "Menü")
+  const auf = offen => { app.firstChild.classList.toggle("offen", offen); schalter.setAttribute("aria-expanded", offen) }
+  const schalter = h("button", {type: "button", "aria-expanded": "false", "aria-label": "Menü", onclick: () => auf(!app.firstChild.classList.contains("offen"))}, bild("menue"))
   navi = h("nav", {"aria-label": "Bereiche"}); fuss = h("footer"); inhalt = h("main", {tabindex: -1}); meldung = h("div"); verbindungen = h("ul", {class: "statusleiste", "aria-label": "Verbindungen und Zustand"})
   const name = () => h("div", {class: "marke"}, h("img", {src: "static/icon.svg", alt: ""}), "RUSH")
-  setze(app, h("div", {class: "geruest"}, h("header", {class: "kopfzeile"}, name(), menue), h("aside", {class: "leiste"}, name(), navi, fuss), h("div", {}, h("div", {class: "oben"}, verbindungen, meldung), inhalt)))
+  setze(app, h("div", {class: "geruest", onkeydown: ev => { if (ev.key === "Escape" && app.firstChild.classList.contains("offen")) { auf(false); schalter.focus() } }}, h("header", {class: "kopfzeile"}, schalter, name()), h("aside", {class: "leiste"}, name(), navi, fuss), h("div", {}, h("div", {class: "oben"}, verbindungen, meldung), inhalt)))
   leisteAlt = ""
   maleRahmen()
 }
@@ -123,6 +124,11 @@ window.addEventListener("hashchange", () => { if (navi?.isConnected) zeige() })
 const kopf = (titel, text, ...rechts) => h("div", {class: "seitenkopf"}, h("div", {}, h("h1", {}, titel), text && h("p", {}, text)), h("div", {class: "reihe"}, rechts))
 /** Der Knopf „⋯“ mit seinem Menü. punkte: [[Text, Aktion], ...] */
 const mehr = (name, punkte) => { const k = h("button", {type: "button", class: "mehr", "aria-haspopup": "menu", "aria-label": name, onclick: () => { const r = k.getBoundingClientRect(); menue(r.right - 300, r.bottom + 4, {topic: name}, punkte) }}, "⋯"); return k }
+/** Knöpfe im Seitenkopf, die auf schmalen Bildschirmen im Menü „⋯“ liegen. punkte: [[Text, Aktion(Knopf) oder "#seite", Erklärung], ...] */
+const seltene = (name, punkte) => {
+  const m = mehr(name, punkte.map(([t, tun]) => [t, () => typeof tun === "string" ? location.hash = tun : tun(m)])); m.classList.add("nur-schmal")
+  return [punkte.map(([t, tun, titel]) => typeof tun === "string" ? h("a", {class: "knopf nur-breit", href: tun}, t) : knopf(t, ev => tun(ev.currentTarget), {art: "nur-breit", titel})), m]
+}
 /** Malt einen Bereich nur neu, wenn sich seine Daten geändert haben. */
 function bereich(daten, male) {
   const e = h("div"); let alt
@@ -199,11 +205,12 @@ BAU.skripte = async (e, s, datei) => {
   const zeile = (k, verschiebe) => [
     h("input", {type: "checkbox", role: "switch", class: "schalter", checked: k.an, "aria-label": `${k.titel} einschalten`, onchange: ev => { ev.target.disabled = true; schalte(k, ev.target.checked).then(() => { ev.target.disabled = false; ev.target.checked = status.skripte.find(x => x.datei === k.datei)?.an }) }}),
     h("a", {class: "haupt-text", href: "#skripte/" + k.datei}, h("b", {}, k.titel), h("span", {}, k.zustand === "fehler" ? k.fehler.text : k.text || k.datei)),
-    !k.getestet && h("span", {class: "leise klein"}, "Ohne eigenen Test"), h("a", {class: "klein", href: "#protokoll/" + k.datei, title: "Ablauf ansehen"}, k.zuletzt ? "Zuletzt " + vor(k.zuletzt) : "Ablauf"), skriptMarke(k), verschiebe]
+    h("div", {class: "neben"}, !k.getestet && h("span", {class: "leise klein"}, "Ohne eigenen Test"), h("a", {class: "klein", href: "#protokoll/" + k.datei, title: "Ablauf ansehen"}, k.zuletzt ? "Zuletzt " + vor(k.zuletzt) : "Ablauf"), skriptMarke(k)), verschiebe]
   const nachladen = async () => { await hole(); liste.neu() }, baum = skriptBaum({zeile, status: () => status, nachladen, neuMalen: () => liste.neu(true)})
   const liste = bereich(() => [status.skripte, status.ordner], () => status.skripte.length || status.ordner.length ? baum.male()
     : h("div", {class: "leer"}, h("h2", {}, "Noch keine Skripte"), h("p", {}, "Stelle eines aus echten Nachrichten zusammen, wähle eine Vorlage oder lass Claude ein Skript in dein Repository legen."), h("a", {class: "knopf haupt", href: "#live"}, "Zusammenstellen")))
-  setze(e, kopf("Skripte", "Jedes Skript wird vor dem Einschalten getestet.", h("a", {class: "knopf haupt", href: "#live"}, "Zusammenstellen"), knopf("Aus Vorlage", neuesSkript), h("a", {class: "knopf", href: "#doku"}, "Doku"), knopf("Neuer Ordner", () => ordnerDialog(status, null, nachladen)), knopf("Dateien hinzufügen", () => dateien.click(), {titel: "Skripte, Tests oder ein Zip. Du kannst sie auch auf diese Seite ziehen."})), dateien, liste)
+  setze(e, kopf("Skripte", "Jedes Skript wird vor dem Einschalten getestet.", h("a", {class: "knopf haupt", href: "#live"}, "Zusammenstellen"), knopf("Aus Vorlage", neuesSkript), ...seltene("Mehr zu Skripten", [["Doku", "#doku"], ["Neuer Ordner", () => ordnerDialog(status, null, nachladen)],
+    ["Dateien hinzufügen", () => dateien.click(), "Skripte, Tests oder ein Zip. Du kannst sie auch auf diese Seite ziehen."]])), dateien, liste)
   // Dateien dürfen irgendwo auf die Seite fallen, sonst öffnet der Browser sie
   const ziel = h("div", {class: "ablage", hidden: true}, h("p", {}, "Skripte, Tests oder Zip hier loslassen")), ende = new AbortController(), hoere = (name, tun) => window.addEventListener(name, ev => { if (ev.dataTransfer?.types.includes("Files")) { ev.preventDefault(); tun(ev) } }, {signal: ende.signal})
   e.append(ziel)
@@ -477,7 +484,7 @@ BAU.ueberwachung = async (e, s) => {
   const schweige = async (pfad, minuten) => { await api("stumm", {pfad, minuten}); await hole(); teil.forEach(t => t.neu()); hinweis(minuten ? "Stummgeschaltet" : "Meldungen kommen wieder") }
   const dauern = (pfad, stumm) => [...[["1 Stunde", 60], ["8 Stunden", 480], ["1 Tag", 1440], ["1 Woche", 10080]].map(([t, m]) => ["Stumm für " + t, () => schweige(pfad, m)]), stumm && ["Nicht mehr stummschalten", () => schweige(pfad, 0)]]
   const zeile = (w, tun) => { const k = w.art + w.name, t = h("span", {title: w.stumm_nach && `Alarm nach ${dauer(w.stumm_nach)} ohne Nachricht`}); uhren.set(k, t)
-    return h("li", {}, h("div", {class: "haupt-text"}, h("button", {type: "button", class: "name", onclick: tun, title: "Bearbeiten"}, h("b", {}, w.name)), h("span", {}, w.art === "dienst" ? w.ziel : h("a", {href: "#live/" + encodeURIComponent(w.ziel), title: "In Live ansehen"}, w.ziel)), zertifikat(w), w.ruhe && h("span", {class: "klein", style: "font-weight:600"}, gross(w.ruhe)), verlauf(w)), t, w.zeit && h("span", {class: "leise klein"}, "seit " + wann(w.zeit)), wacheMarke(w), mehr("Mehr zu " + w.name, [["Bearbeiten", tun], ...dauern(w.art + "/" + w.name, w.stumm)])) }
+    return h("li", {class: "zeile"}, h("div", {class: "haupt-text"}, h("button", {type: "button", class: "name", onclick: tun, title: "Bearbeiten"}, h("b", {}, w.name)), h("span", {}, w.art === "dienst" ? w.ziel : h("a", {href: "#live/" + encodeURIComponent(w.ziel), title: "In Live ansehen"}, w.ziel)), zertifikat(w), w.ruhe && h("span", {class: "klein", style: "font-weight:600"}, gross(w.ruhe)), verlauf(w)), h("div", {class: "neben"}, t, w.zeit && h("span", {class: "leise klein"}, "seit " + wann(w.zeit)), wacheMarke(w)), mehr("Mehr zu " + w.name, [["Bearbeiten", tun], ...dauern(w.art + "/" + w.name, w.stumm)])) }
   const zertifikat = w => { const z = w.art === "dienst" && status.wache.find(x => x.art === "zertifikat" && x.name === w.name); return z && (z.zustand === "ok" ? h("span", {}, `Zertifikat gültig bis ${tag(z.bis)}`) : h("span", {style: `color:var(--${z.zustand === "warnung" ? "achtung" : "schlecht"});font-weight:600`}, `Zertifikat ${z.grund}`)) }
   const fest = ({alarm_um, geprueft, fehler, grund, wert, ...w}) => w
   const sortiert = art => status.wache.filter(w => w.art === art).map(fest).sort((a, b) => SCHWERE.indexOf(b.zustand) - SCHWERE.indexOf(a.zustand) || a.name.localeCompare(b.name))
@@ -493,7 +500,9 @@ BAU.ueberwachung = async (e, s) => {
   const hosts = bereich(() => [status.hosts.map(({zeit, ...x}) => x.zustand === "ok" ? x : {...x, zeit}), sortiert("host").map(w => [w.ruhe, w.stumm])], () => hostListe(status.hosts, offeneHosts, danach, hostMenue))
   teil.push(bereich(() => status.alarme_zurueckgesetzt, () => h("p", {class: "leise klein", style: "margin-bottom:24px"}, status.alarme_zurueckgesetzt ? `Alarme zuletzt zurückgesetzt: ${datum(status.alarme_zurueckgesetzt * 1000)}` : "Alarme noch nie zurückgesetzt")))
   const zurueck = () => frage("Alarme zurücksetzen?", "Vergangene Alarme verschwinden aus der Liste. Was gerade gestört ist, bleibt stehen.", "Zurücksetzen", async () => { await api("alarme/zuruecksetzen", {}); await danach(); hinweis("Alarme zurückgesetzt") })
-  setze(e, kopf("Überwachung", "Störungen erscheinen hier und in Home Assistant als Problem-Sensor.", h("div", {class: "reihe"}, knopf("Als Text", ev => mache(ev, () => alsText(danach)), {art: "blass", titel: "Alle Einträge auf einmal bearbeiten"}), knopf("Alarme zurücksetzen", zurueck), knopf("Alles stummschalten", ev => { const r = ev.currentTarget.getBoundingClientRect(); menue(r.left, r.bottom + 4, {topic: "Alles stummschalten"}, dauern("*", status.stumm_bis)) }), knopf("Gruppe hinzufügen", () => gruppe({}, danach)), knopf("Dienst hinzufügen", () => dienst({}, danach), {art: "haupt"}))),
+  setze(e, kopf("Überwachung", "Störungen erscheinen hier und in Home Assistant als Problem-Sensor.", knopf("Dienst hinzufügen", () => dienst({}, danach), {art: "haupt"}), ...seltene("Mehr zur Überwachung", [["Gruppe hinzufügen", () => gruppe({}, danach)],
+    ["Alles stummschalten", k => { const r = k.getBoundingClientRect(); menue(r.left, r.bottom + 4, {topic: "Alles stummschalten"}, dauern("*", status.stumm_bis)) }],
+    ["Alarme zurücksetzen", zurueck], ["Als Text", () => mache(null, () => alsText(danach)), "Alle Einträge auf einmal bearbeiten"]])),
     teil[5], teil[6], h("section", {}, h("h2", {style: "margin-bottom:10px"}, "Dienste"), teil[0]), h("section", {class: "abschnitt"}, h("h2", {}, "Hosts und Container"), hosts), h("section", {class: "abschnitt"}, h("h2", {}, "Topic-Gruppen"), teil[1]), h("section", {class: "abschnitt"}, h("h2", {}, "Geräte"), teil[2]), h("section", {class: "abschnitt"}, h("div", {class: "reihe", style: "justify-content:space-between;margin-bottom:10px"}, h("h2", {}, "Grenzwerte"), knopf("Grenzwert hinzufügen", () => grenzwert({}, danach))), teil[3]),
     h("section", {class: "abschnitt"}, h("div", {class: "reihe", style: "justify-content:space-between;margin-bottom:10px"}, h("h2", {}, "Wartung"), knopf("Wartung hinzufügen", () => wartung({}, danach))), h("p", {class: "leise klein", style: "margin-bottom:10px"}, "In dieser Zeit kommt keine Meldung, zum Beispiel während der nächtlichen Sicherung."), teil[4]))
   teil.push(hosts); ticke(); const uhrwerk = setInterval(ticke, 1000); s.ende = () => clearInterval(uhrwerk)
