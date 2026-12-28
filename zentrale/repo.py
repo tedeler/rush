@@ -18,6 +18,7 @@ from typing import Any, Literal, overload
 ASKPASS = Path(__file__).with_name("askpass.sh")
 NAME, MAIL = "RUSH", "rush@localhost"
 EIGENES, PROGRAMM = "refs/heads/eigenes", "refs/server/rush"
+FORMAT = "%H%x1f%an%x1f%aI%x1f%s%x1f%P"      # ein Eintrag im Verlauf, gelesen von _kopf()
 QUELLE_MAIN, QUELLE_TAGS = "refs/quelle/main", "refs/quelle/v"      # was dort liegt, auch Ungeprüftes
 HINWEIS = "zentrale/vorlagen/eigenes.md"      # wird im eigenen Repository zur CLAUDE.md. Fehlt es, kennt die Version die Trennung nicht
 
@@ -244,15 +245,9 @@ class Repo:
         os.replace(neu, ziel)
         return ziel
 
-    async def _log(self, sha: str, anzahl: int, ab: int, *pfade: str) -> list[dict[str, Any]]:
-        text = await self.git("log", "--full-history", f"--skip={ab}", f"-{anzahl}",
-                              "--format=%H%x1f%an%x1f%aI%x1f%s%x1f%P%x1e", sha, "--", *pfade)
-        liste = []
-        for eintrag in filter(None, (e.strip("\n") for e in text.split("\x1e"))):
-            kennung, autor, zeit, betreff, eltern = eintrag.split("\x1f")
-            liste.append({"sha": kennung, "autor": autor, "zeit": zeit, "betreff": betreff,
-                          "zusammengefuehrt": " " in eltern})
-        return liste
+    async def _log(self, sha: str, anzahl: int, ab: int) -> list[dict[str, Any]]:
+        text = await self.git("log", "--full-history", f"--skip={ab}", f"-{anzahl}", f"--format={FORMAT}", sha)
+        return [_kopf(z) for z in text.splitlines()]
 
     async def verlauf(self, laeuft: str | None, anzahl: int = 30, ab: int = 0) -> list[dict[str, Any]]:
         """Versionen von RUSH, die neueste zuerst. laeuft: der Commit, der gerade live ist"""
@@ -269,14 +264,21 @@ class Repo:
 
     async def aenderungen(self, anzahl: int = 30, ab: int = 0) -> list[dict[str, Any]]:
         """Verlauf des Eigenen. aktuell: Die betroffenen Dateien sehen heute noch genauso aus."""
-        liste, jetzt = await self._log(await self.eigenes(), anzahl, ab, "skripte"), await self.dateien("main", "skripte")
-        for e in liste:
-            pfade, damals = await self.geaenderte_skripte(e["sha"]), await self.dateien(e["sha"], "skripte")
-            e.update(dateien=pfade, aktuell=all(damals.get(p) == jetzt.get(p) for p in pfade))
+        jetzt = await self.dateien("main", "skripte")
+        # Alles in einem Aufruf: Je Eintrag einzeln gefragt, dauert die Liste mehrere Sekunden
+        text = await self.git("log", "--full-history", f"--skip={ab}", f"-{anzahl}", "--raw", "--no-abbrev", "--no-renames",
+                              "--diff-merges=first-parent", f"--format=%x1e{FORMAT}", await self.eigenes(), "--", "skripte")
+        liste = []
+        for eintrag in text.split("\x1e")[1:]:
+            kopf, *zeilen = eintrag.splitlines()
+            # :alter Modus, neuer Modus, alter Blob, neuer Blob, Art und nach dem Tab der Pfad
+            damals = {pfad: angaben.split()[3] for angaben, pfad in (z.split("\t", 1) for z in zeilen if z) if eigene_datei(pfad)}
+            liste.append({**_kopf(kopf), "dateien": list(damals), "aktuell": all(
+                blob == jetzt.get(pfad, "0" * len(blob)) for pfad, blob in damals.items())})
         return liste
 
     async def geaenderte_skripte(self, sha: str) -> list[str]:
-        return [p for p in await self.geaendert(await self._davor(sha), sha) if p.startswith("skripte/") and p.endswith((".py", ".yml"))]
+        return [p for p in await self.geaendert(await self._davor(sha), sha) if eigene_datei(p)]
 
     async def _davor(self, sha: str) -> str:
         eltern = (await self.git("rev-list", "--parents", "-1", sha)).split()[1:]
@@ -318,6 +320,15 @@ class Repo:
     async def schiebe(self, name: str, url: str, token: str, sha: str) -> None:
         await self.git("push", "-q", url, f"{sha}:refs/heads/main", token=token)
         await self.git("update-ref", f"refs/server/{name}", sha)
+
+
+def eigene_datei(pfad: str) -> bool:
+    return pfad.startswith("skripte/") and pfad.endswith((".py", ".yml"))
+
+
+def _kopf(zeile: str) -> dict[str, Any]:
+    kennung, autor, zeit, betreff, eltern = zeile.split("\x1f")
+    return {"sha": kennung, "autor": autor, "zeit": zeit, "betreff": betreff, "zusammengefuehrt": " " in eltern}
 
 
 def kopiere(quelle: Path, ziel: Path, ohne: Collection[str] = ()) -> None:

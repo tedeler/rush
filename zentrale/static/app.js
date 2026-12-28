@@ -612,7 +612,7 @@ BAU.versionen = async (e, s, teil) => {
     return q.zustand && h("ul", {class: "liste"}, h("li", {}, h("div", {class: "haupt-text"}, h("b", {}, "Neue Versionen von RUSH"), h("span", {}, q.text)),
       q.zustand === "ok" ? marke("gut", "Abgeglichen") : q.zustand === "verfuegbar" ? marke("achtung", "Update verfügbar") : marke("schlecht", q.zustand === "abgelehnt" ? "Abgelehnt" : "Fehler")))
   })
-  const gemeinsam = {stand: () => status.sha + status.version + status.quelle.text, aktuell: () => seite === s, danach: async () => { await hole(); seite.neu?.() }}
+  const gemeinsam = {stand: () => status.vorgang ? null : status.sha + status.version + status.quelle.text, aktuell: () => seite === s, danach: async () => { await hole(); seite.neu?.() }}
   const v = verlauf(eigenes ? {...gemeinsam, pfad: "aenderungen", art: "breit", leer: "Noch nichts geändert.",
     kopf: x => h("span", {class: "leise klein"}, x.bereiche.join(", ")), marke: x => x.aktuell && marke("gut", "Aktuell"),
     frage: x => [`${x.bereiche.join(" und ")} wiederherstellen?`, `Es gilt wieder der Stand direkt nach „${x.betreff}“. Betroffen ist nur, was diese Änderung berührt hat: ${x.dateien.map(d => d.split("/").pop()).join(", ")}. Spätere Änderungen daran gelten dann nicht mehr, bleiben aber im Verlauf.`, "Testen und wiederherstellen"]}

@@ -644,6 +644,41 @@ async def test_aufgeklappte_aenderung_bleibt_offen(seite: "Page", rush: Umgebung
     await expect(dazu.locator(".plus").first).to_be_hidden()
 
 
+async def test_langsamer_verlauf_wird_nur_einmal_geholt(seite: "Page", rush: Umgebung) -> None:
+    """Der Stand kommt alle zwei Sekunden. Lädt die Liste noch, fragt die Seite nicht noch einmal."""
+    anfragen: list[str] = []
+
+    async def langsam(route: "Route") -> None:
+        anfragen.append(route.request.url)
+        await asyncio.sleep(5)
+        await route.continue_()
+    warte_bis(lambda: not rush.status()["vorgang"])
+    await seite.route("**/api/aenderungen?*", langsam)
+    await seite.goto(seite.url.split("#")[0] + "#versionen/eigenes")
+    await expect(seite.locator(".version").first).to_be_visible(timeout=15000)
+    assert len(anfragen) == 1
+
+
+async def test_verlauf_laedt_nach_wenn_live_geschaltet_ist(seite: "Page", rush: Umgebung) -> None:
+    """Beim Live-Schalten nennt der Status den neuen Stand schon, kurz bevor er im Verlauf steht."""
+    mehr: dict[str, Any] = {"sha": "neu", "vorgang": {"text": "Wird live geschaltet", "seit": 0}}
+    anfragen: list[str] = []
+
+    async def status(route: "Route") -> None:
+        antwort = await route.fetch()
+        await route.fulfill(response=antwort, json={**await antwort.json(), **mehr})
+    seite.on("request", lambda r: anfragen.append(r.url) if "/api/aenderungen?" in r.url else None)
+    warte_bis(lambda: not rush.status()["vorgang"])
+    await seite.route("**/api/status", status)
+    await seite.goto(seite.url.split("#")[0] + "#versionen/eigenes")
+    await seite.reload()
+    await expect(seite.locator(".version").first).to_be_visible()
+    vorher = len(anfragen)
+    async with seite.expect_request("**/api/aenderungen?*", timeout=10000):
+        mehr["vorgang"] = None
+    assert len(anfragen) == vorher + 1
+
+
 async def test_geraet_und_regel_aus_der_live_ansicht(seite: "Page", rush: Umgebung) -> None:
     punkt = {"name": "lmp_a", "titel": "LMP A", "lesen": "/bus/LMP_A/state", "setzen": "/bus/LMP_A/set", "typ": "schalter", "an": "on",
              "aus": "off"}

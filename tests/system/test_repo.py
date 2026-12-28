@@ -1,5 +1,6 @@
 """Programm und Eigenes liegen lokal zusammen, haben aber getrennte Verläufe."""
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -94,3 +95,24 @@ async def test_neue_versionen_nur_mit_tag(repo: Repo, tmp_path: Path) -> None:
 
     await quelle.git("tag", "v9.00", await quelle.aendere(dritte, {"README.md": "daneben\n"}, "Nicht auf main") or "")
     assert await repo.hole_programm(url) == zehnte
+
+
+async def test_verlauf_des_eigenen_fragt_git_nicht_je_eintrag(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mit einem Aufruf je Eintrag dauerte die Seite „Versionen“ mehrere Sekunden."""
+    for nr in range(4):
+        await dazu(repo, {REGEL: f"{nr}\n", "README.md": f"{nr}\n"}, f"Stand {nr}")
+    await dazu(repo, {REGEL: None, SZENEN: "szenen: []\n"}, "Skript weg, Szenen dazu")      # type: ignore[dict-item]  # None löscht
+    await dazu(repo, {REGEL: "3\n"}, "Skript wieder da")
+    git: Any = repo.git
+    aufrufe: list[str] = []
+
+    async def zaehle(*argumente: str, **mehr: Any) -> Any:
+        aufrufe.append(argumente[0])
+        return await git(*argumente, **mehr)
+    monkeypatch.setattr(repo, "git", zaehle)
+    liste = await repo.aenderungen()
+    assert len(aufrufe) <= 5
+    assert [(e["betreff"], e["dateien"], e["aktuell"]) for e in liste] == [
+        ("Skript wieder da", [REGEL], True), ("Skript weg, Szenen dazu", [REGEL, SZENEN], False), ("Stand 3", [REGEL], True),
+        ("Stand 2", [REGEL], False), ("Stand 1", [REGEL], False), ("Stand 0", [REGEL], False), ("RUSH 0.01", [TOPICS], True)]
+    assert [e["betreff"] for e in await repo.aenderungen(2, 1)] == ["Skript weg, Szenen dazu", "Stand 3"]
