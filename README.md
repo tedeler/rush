@@ -257,6 +257,7 @@ starten. Im Protokoll steht dann ein neuer Einrichtungscode.
 python3.13 -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
 playwright install chromium       # für die Tests der Weboberfläche
+sudo apt install mosquitto        # für die Tests am echten Broker, sonst werden sie übersprungen
 ruff check .
 mypy
 python -m pytest -n 4
@@ -267,7 +268,7 @@ python -m pytest -n 4
 | Job | prüft |
 |---|---|
 | `code` | Python mit Ruff und mypy (Typen sind Pflicht), JavaScript auf Syntaxfehler, keine Daten aus einem Haushalt |
-| `oberflaeche` | Weboberfläche in einem echten Browser |
+| `oberflaeche` | Weboberfläche in einem echten Browser, dazu Empfangen, Senden, Skripte und Szenen an einem echten Broker (Mosquitto) |
 | `image` | Image bauen, alle Tests darin, Start, InfluxDB, Autoupdate und Neustart des Brokers |
 
 Was auf `main` landet und diese Prüfungen besteht, übernimmt jedes RUSH mit eingeschaltetem Autoupdate innerhalb von Minuten,
