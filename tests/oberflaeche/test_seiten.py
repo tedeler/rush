@@ -377,6 +377,62 @@ async def test_wartung_und_stummschalten(seite: "Page", rush: Umgebung) -> None:
     assert rush.api("tabellen")["wartung"] == []
 
 
+async def test_menue_am_handy(seite: "Page") -> None:
+    await seite.set_viewport_size({"width": 390, "height": 844})
+    menue, navi = seite.get_by_role("button", name="Menü", exact=True), seite.get_by_role("navigation", name="Bereiche")
+    ort = await menue.bounding_box()
+    assert ort and ort["x"] < 20                       # links oben, wie bei Apps mit seitlichem Menü üblich
+    await menue.click()
+    await expect(navi).to_be_visible()
+    await seite.keyboard.press("Escape")
+    await expect(navi).to_be_hidden()
+    await expect(menue).to_be_focused()
+    await expect(menue).to_have_attribute("aria-expanded", "false")
+
+    # Seltenes liegt schmal im Menü, breit steht es als Knopf da
+    await menue.click()
+    await navi.get_by_role("link", name="Überwachung").click()
+    await expect(seite.get_by_role("button", name="Dienst hinzufügen")).to_be_visible()
+    await expect(seite.get_by_role("button", name="Alarme zurücksetzen")).to_be_hidden()
+    await seite.get_by_role("button", name="Mehr zur Überwachung").click()
+    await seite.get_by_role("menuitem", name="Alles stummschalten").click()
+    await expect(seite.get_by_role("menuitem", name="Stumm für 1 Stunde")).to_be_visible()
+    await seite.keyboard.press("Escape")
+    await menue.click()
+    await navi.get_by_role("link", name="Skripte").click()
+    await seite.get_by_role("button", name="Mehr zu Skripten").click()
+    await seite.get_by_role("menuitem", name="Neuer Ordner").click()
+    await expect(seite.get_by_role("dialog", name="Neuer Ordner")).to_be_visible()
+
+
+@pytest.mark.parametrize("breite", [390, 820, 1100, 1440])
+async def test_zeilen_brechen_gleichmaessig_um(seite: "Page", rush: Umgebung, breite: int) -> None:
+    offen = [{"beginn": 1.7e9, "ende": None, "grund": "HTTP 502"}]
+    wache = [{"art": "dienst", "name": n, "ziel": "https://dienst.example.org/", "zustand": z, "zeit": 1.7e9, "geprueft": 1.7e9,
+              "fehler": 0, "fehlversuche": 3, "grund": "Zeitüberschreitung beim Verbinden", "alarme": offen,
+              "anzahl": 1, "ruhe": "", "stumm": None}
+             for n, z in (("wiki", "gestört"), ("router", "ok"))]
+    skripte = [{"datei": f"{n}.py", "titel": n, "text": "Schaltet das Licht bei Bewegung ein und nach einer Weile wieder aus.",
+                "an": True, "zustand": "läuft", "ordner": "", "getestet": g, "zuletzt": 1.7e9, "fehler": None}
+               for n, g in (("flur", False), ("bad", True))]
+
+    async def mit_zeilen(route: "Route") -> None:
+        antwort = await route.fetch()
+        await route.fulfill(response=antwort, json={**await antwort.json(), "wache": wache, "skripte": skripte, "ordner": []})
+    await seite.route("**/api/status", mit_zeilen)
+    await seite.set_viewport_size({"width": breite, "height": 900})
+    for ziel, letzter in (("ueberwachung", ".mehr"), ("skripte", ".nurbild")):
+        await seite.goto(seite.url.split("#")[0] + "#" + ziel)
+        zeilen = seite.locator(".liste>.zeile")
+        await expect(zeilen).to_have_count(2)
+        for i in range(2):
+            zeile, knopf, text = [await o.bounding_box() for o in (
+                zeilen.nth(i), zeilen.nth(i).locator(f">{letzter}"), zeilen.nth(i).locator(".haupt-text"))]
+            assert zeile and knopf and text
+            assert zeile["x"] + zeile["width"] - knopf["x"] - knopf["width"] < 8      # immer ganz rechts
+            assert knopf["y"] < text["y"] + text["height"]                            # und neben dem Namen, nie allein darunter
+
+
 async def test_abhaengigkeit_eintragen(seite: "Page", rush: Umgebung) -> None:
     for name in ("router", "nas"):
         assert rush.api("tabellen/dienste", {"eintrag": {"name": name, "tcp": "127.0.0.1:1"}})["ok"]

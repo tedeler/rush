@@ -23,7 +23,7 @@ const PFADE = {
   laufzeit: "M4 4v16h16M8 16v-4m4 4V8m4 8v-6",
   gut: "m5 13 4 4L19 7", schlecht: "M12 7v6m0 4v.010M12 3 2.500 20h19Z", achtung: "M12 8v5m0 3v.010M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z",
   ordner: "M3 7a1.500 1.500 0 0 1 1.500-1.500H9l2 2.500h8.500A1.500 1.500 0 0 1 21 9.500v8a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 17.500Z",
-  weiter: "m9 5 7 7-7 7", zurueck: "m15 5-7 7 7 7",
+  menue: "M4 6h16M4 12h16M4 18h16", weiter: "m9 5 7 7-7 7", zurueck: "m15 5-7 7 7 7",
   ruhig: "M7 12h10M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z",
 }
 export function bild(name) {

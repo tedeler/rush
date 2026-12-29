@@ -50,7 +50,7 @@ export function skriptBaum({zeile, status, nachladen, neuMalen}) {
   let gezogen = null, ziel = null
   const markiere = e => { ziel?.classList.remove("ziel"); ziel = e; ziel?.classList.add("ziel") }
   const ziehbar = was => ({draggable: "true", ondragstart: ev => { ev.stopPropagation(); gezogen = was; ev.dataTransfer.effectAllowed = "move"; ev.dataTransfer.setData("text/plain", was.titel || was.ordner) }, ondragend: () => { gezogen = null; markiere(null) }})
-  const skript = k => h("li", ziehbar(k), zeile(k, h("button", {type: "button", class: "nurbild", "aria-label": `${k.titel} in einen Ordner verschieben`, title: "In einen Ordner verschieben", onclick: () => skriptDialog(status(), k, nachladen)}, bild("ordner"))))
+  const skript = k => h("li", {class: "zeile", ...ziehbar(k)}, zeile(k, h("button", {type: "button", class: "nurbild", "aria-label": `${k.titel} in einen Ordner verschieben`, title: "In einen Ordner verschieben", onclick: () => skriptDialog(status(), k, nachladen)}, bild("ordner"))))
 
   function ebene(o) {
     const s = status()

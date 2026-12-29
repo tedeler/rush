@@ -56,7 +56,6 @@ textarea{font-family:var(--mono);font-size:14px;resize:vertical}input::placehold
 .schalter::after{content:"";position:absolute;inset:4px auto 4px 4px;width:20px;border-radius:50%;background:#fff;transition:translate .15s}.schalter:checked{background:var(--gut)}.schalter:checked::after{translate:18px}.schalter:disabled{opacity:.5}
 .haken{display:flex;gap:12px;align-items:center;min-height:44px;font-weight:600;cursor:pointer}.haken small{display:block;font-weight:400;color:var(--leise);font-size:14px}
 .auswahl,.tage{border:0;margin:0;padding:0;min-width:0}.auswahl{max-height:260px;overflow-y:auto}.auswahl legend,.tage legend{font-weight:600;margin-bottom:6px;padding:0}.auswahl[hidden]{display:none}.tage{display:flex;flex-wrap:wrap;gap:4px 16px}.tage legend{float:left;width:100%}.tage label{display:flex;gap:6px;align-items:center;min-height:36px;cursor:pointer}.tage input{width:20px;height:20px;min-height:0;accent-color:var(--akzent)}
-@media(max-width:700px){.wache>li{position:relative;padding-right:44px}.wache .mehr{position:absolute;top:8px;right:0}}
 .formular{display:grid;gap:16px;max-width:620px;align-content:start}.zwei{align-items:start;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:16px}
 .reiter{display:flex;gap:4px;border-bottom:1px solid var(--linie);margin-bottom:16px;overflow-x:auto}
 .reiter button{flex:none;background:none;border:0;border-bottom:3px solid transparent;font:inherit;font-weight:600;color:var(--leise);padding:0 14px;min-height:44px;cursor:pointer}.reiter button[aria-selected=true]{color:var(--tinte);border-color:var(--akzent)}
@@ -85,6 +84,10 @@ textarea{font-family:var(--mono);font-size:14px;resize:vertical}input::placehold
 .liste b{font-weight:650}.liste .haupt-text span{display:block;color:var(--leise);font-size:14px;overflow-wrap:anywhere}
 .name{background:none;border:0;font:inherit;color:inherit;text-align:left;padding:0;cursor:pointer}.name:hover b{text-decoration:underline}.alarme{color:var(--leise);font-size:14px}.alarme summary{cursor:pointer}.alarme ul{list-style:none;margin:6px 0 4px;padding:0 0 0 14px;border-left:2px solid var(--linie);display:grid;gap:3px}.liste .alarme li{display:block;border:0;padding:0}.alarme p{margin:4px 0}
 .frist{display:grid;gap:4px;min-width:130px;font-variant-numeric:tabular-nums}.frist.knapp{color:var(--achtung);font-weight:600}.frist progress{appearance:none;width:100%;height:4px;border:0;border-radius:2px;overflow:hidden;background:var(--linie);color:var(--gut)}.frist progress::-webkit-progress-bar{background:var(--linie)}.frist progress::-webkit-progress-value{background:var(--gut)}.frist progress::-moz-progress-bar{background:var(--gut)}.frist.knapp progress::-webkit-progress-value{background:var(--achtung)}.frist.knapp progress::-moz-progress-bar{background:var(--achtung)}
+/* Zeile mit Angaben daneben und einem Knopf, der immer ganz rechts steht. Schmal rücken die Angaben darunter, der Zustand zuerst */
+.liste>.zeile{flex-wrap:nowrap}.zeile>.haupt-text{flex-basis:200px}.neben{display:flex;flex-wrap:wrap;gap:2px 16px;align-items:center;justify-content:flex-end}.frist:empty{display:none}
+@media(max-width:1080px){.liste>.zeile{display:grid;grid-template-columns:minmax(0,1fr) auto}.liste>.zeile:has(>.schalter){grid-template-columns:auto minmax(0,1fr) auto}.zeile>.neben{grid-row:2;grid-column:1/-1;justify-content:flex-start}.zeile:has(>.schalter)>.neben{grid-column:2/-1}.neben>.z{order:-1}.zeile>.mehr,.zeile>.nurbild{align-self:start}}
+.nur-schmal{display:none}@media(max-width:1080px){.nur-breit{display:none}.nur-schmal{display:inline-block}}
 button.haupt-text{background:none;border:0;font:inherit;text-align:left;padding:0;cursor:pointer}
 .leer{padding:36px 20px;text-align:center;background:var(--feld);border-radius:12px;display:grid;gap:12px;justify-items:center}.leer p{max-width:52ch;color:var(--leise)}
 
@@ -210,8 +213,8 @@ dialog form{padding:24px;display:grid;gap:18px}label.feld .feld-fehler{color:lig
 
 @media(max-width:1080px){.einst{grid-template-columns:minmax(0,620px)}.einst-spalte{display:none}.live{grid-template-columns:minmax(0,1fr)}.live>div{position:static}.strom{height:55dvh}.topics{grid-template-columns:minmax(0,1fr)}.detail{position:static;order:-1}}
 @media(max-width:800px){
-  .geruest{display:block}.kopfzeile{display:flex;align-items:center;justify-content:space-between;background:var(--leiste);color:#fff;padding:8px 16px;position:sticky;top:0;z-index:25}.kopfzeile .marke{padding:0}
-  .kopfzeile button{background:none;border:0;color:#fff;font:inherit;font-weight:600;min-height:44px;padding:0 4px;cursor:pointer}
+  .geruest{display:block}.kopfzeile{display:flex;align-items:center;gap:8px;background:var(--leiste);color:#fff;padding:8px 16px 8px 8px;position:sticky;top:0;z-index:25}.kopfzeile .marke{padding:0}
+  .kopfzeile button{background:none;border:0;color:#fff;width:44px;height:44px;display:grid;place-items:center;padding:0;cursor:pointer}.kopfzeile svg{width:24px}
   .leiste{position:fixed;inset:60px 0 0 0;height:auto;z-index:24;visibility:hidden}.offen .leiste{visibility:visible}.leiste .marke{display:none}
   .oben{top:60px}.statusleiste .z.gut .sagt,.statusleiste .z.ruhig .sagt{display:none}
   main{padding-top:22px}.kette{grid-template-columns:1fr}.kette li{border-top:0;border-left:3px solid #ffffff52;padding:0 0 18px 20px}.kette li::before{top:4px;left:-9px}.kette li:last-child{padding-bottom:0}
