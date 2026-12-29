@@ -64,10 +64,13 @@ class Umgebung:
         self.protokoll = open(tmp / "protokoll.txt", "w")
         self.starte()
 
-    def starte(self) -> None:
+    def starte(self, anmelden: bool = True) -> None:
         self.prozess = subprocess.Popen(
             [sys.executable, "start.py"], cwd=self.image, stdout=self.protokoll, stderr=subprocess.STDOUT,
             env=self.umgebung)
+        if not anmelden:
+            warte_bis(lambda: "eingerichtet" in self.api("sitzung"))
+            return
         warte_bis(lambda: self.api("anmelden", {"passwort": "geheim123"}).get("ok"))
         warte_bis(lambda: self.status()["motor"]["zustand"] == "läuft")
 
