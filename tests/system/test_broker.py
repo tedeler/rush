@@ -63,7 +63,7 @@ class Broker:
         assert bereit.wait(20)
 
     def _verbindet(self) -> bool:
-        assert self.prozess.poll() is None, f"mosquitto endet sofort mit Code {self.prozess.returncode}, darf es {self.konfiguration} lesen?"
+        assert self.prozess.poll() is None, f"mosquitto endet mit Code {self.prozess.returncode}, darf es {self.konfiguration} lesen?"
         return self.geraet.connect("127.0.0.1", self.port) == 0
 
     def _hoere(self, _klient: Client, _daten: Any, n: MQTTMessage) -> None:
