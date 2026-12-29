@@ -7,10 +7,11 @@ const faerbe = t => t.split("\n").flatMap(z => {
   return h("span", {class: z[0] === "+" ? "plus" : z[0] === "-" ? "minus" : z.startsWith("@@") ? "ort" : ""}, z + "\n")
 })
 
-/** pfad: Liste unter api/<pfad>. stand: ändert er sich, lädt neu() nach. kopf, marke und frage beschreiben einen Eintrag.
+/** pfad: Liste unter api/<pfad>. stand: ändert er sich, lädt neu() nach. null heißt, dass RUSH gerade etwas ändert, dann wartet
+ *  neu() das Ende ab. kopf, marke und frage beschreiben einen Eintrag.
  *  Ohne frage(v) lässt er sich nicht wiederherstellen. ja: Text des Knopfs */
 export function verlauf({pfad, stand, aktuell, danach, kopf, marke, frage, leer, ja = "Wiederherstellen", art = ""}) {
-  const liste = h("div"), mehr = knopf("Ältere anzeigen", ev => mache(ev, () => lade(true))); let geladen, n = 0
+  const liste = h("div"), mehr = knopf("Ältere anzeigen", ev => mache(ev, () => lade(true))); let geladen, n = 0, lauf = 0
   const orte = new Map()       // {sha: Unterschied}, damit beim Nachladen offen bleibt, was offen ist
   const zeile = v => {
     const ort = orte.get(v.sha) || h("div", {class: "diff", hidden: true}); orte.set(v.sha, ort)
@@ -24,9 +25,11 @@ export function verlauf({pfad, stand, aktuell, danach, kopf, marke, frage, leer,
       h("div", {class: "reihe"}, marke(v) || zurueck(), zeig), ort)
   }
   async function lade(weiter) {
-    const v = await api(`${pfad}?ab=${weiter ? n : 0}`); if (!aktuell()) return
+    const ab = weiter ? n : 0, nr = weiter ? lauf : ++lauf; if (!weiter) geladen = stand()      // gleich, sonst fragt neu() währenddessen noch einmal
+    let v; try { v = await api(`${pfad}?ab=${ab}`) } catch (f) { if (!weiter) geladen = undefined; throw f }
+    if (!aktuell() || nr !== lauf || weiter && ab !== n) return      // inzwischen hat ein neuerer Aufruf die Liste geholt
     if (!weiter) { setze(liste); n = 0 }
-    n += v.length; if (!n) setze(liste, h("p", {class: "leise"}, leer)); liste.append(...v.map(zeile)); mehr.hidden = v.length < 30; geladen = stand()
+    n += v.length; if (!n) setze(liste, h("p", {class: "leise"}, leer)); liste.append(...v.map(zeile)); mehr.hidden = v.length < 30
   }
-  return {element: h("div", {}, liste, h("div", {style: "margin-top:16px"}, mehr)), lade, neu: () => { if (geladen !== stand()) lade().catch(() => {}) }}
+  return {element: h("div", {}, liste, h("div", {style: "margin-top:16px"}, mehr)), lade, neu: () => { if (stand() && geladen !== stand()) lade().catch(() => {}) }}
 }
