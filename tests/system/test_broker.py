@@ -58,9 +58,13 @@ class Broker:
         self.geraet.on_connect = lambda k, *_: k.subscribe("#")
         self.geraet.on_subscribe = lambda *_: bereit.set()
         self.geraet.on_message = self._hoere
-        warte_bis(lambda: self.geraet.connect("127.0.0.1", self.port) == 0)
+        warte_bis(self._verbindet)
         self.geraet.loop_start()
         assert bereit.wait(20)
+
+    def _verbindet(self) -> bool:
+        assert self.prozess.poll() is None, f"mosquitto endet sofort mit Code {self.prozess.returncode}, darf es {self.konfiguration} lesen?"
+        return self.geraet.connect("127.0.0.1", self.port) == 0
 
     def _hoere(self, _klient: Client, _daten: Any, n: MQTTMessage) -> None:
         self.gehoert.append((n.topic, n.payload.decode(), n.retain))

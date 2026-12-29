@@ -58,6 +58,11 @@ jobs:
         run: |
           sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends mosquitto
           sudo systemctl disable --now mosquitto || true
+          # AppArmor lässt Mosquitto auf Ubuntu nur /etc/mosquitto lesen, die Einstellungen des Tests liegen in /tmp
+          if [ -f /etc/apparmor.d/mosquitto ]; then
+            echo 'file /tmp/pytest-of-*/** r,' | sudo tee /etc/apparmor.d/local/mosquitto
+            sudo apparmor_parser -r /etc/apparmor.d/mosquitto
+          fi
           python -m pytest tests/system/test_broker.py -n 3 -p no:cacheprovider
 
   image:
