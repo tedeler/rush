@@ -356,7 +356,7 @@ class Zentrale:
     async def _hole_rush(self, jetzt: bool) -> dict[str, Any]:
         """Übernimmt neue Versionen von RUSH selbst. Eigene Skripte bleiben, dorthin übertragen wird nichts."""
         ok = {"zustand": "ok", "text": "RUSH ist aktuell"}
-        neu = await self.repo.hole("rush", QUELLE, "")
+        neu = await self.repo.hole_programm(QUELLE)
         stand = aktiv()
         if self.programm is None:
             await self._bestimme_programm()

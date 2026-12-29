@@ -70,3 +70,27 @@ async def test_vom_server_kommt_nur_eigenes(repo: Repo) -> None:
     fremd = await repo.aendere("main", {REGEL: "a = 1\n", "zentrale/ablauf.py": "böse\n"}, "Von außen")
     sha = await repo.ersetze_eigenes("main", fremd, "Von außen")
     assert await repo.datei(sha, REGEL) == "a = 1\n" and await repo.datei(sha, "zentrale/ablauf.py") == "1\n"
+
+
+async def test_neue_versionen_nur_mit_tag(repo: Repo, tmp_path: Path) -> None:
+    """Den Tag vergibt die CI nach grünen Prüfungen. Ein roter Stand auf main kommt so nie an."""
+    quelle, url = Repo(tmp_path / "rush"), str(tmp_path / "rush")
+    await quelle.anlegen(tmp_path / "quelle", ZEIT)
+    erste = await quelle.kopf()
+    assert await repo.hole_programm(url) == erste       # eine Quelle ganz ohne Tags, etwa eine eigene: main zählt
+
+    ohne_tag = await dazu(quelle, {"README.md": "zwei\n"}, "Zwei")
+    assert await repo.hole_programm(url) == ohne_tag
+    await quelle.git("tag", "v0.01", erste)
+    assert await repo.hole_programm(url) == ohne_tag       # nie zurück auf eine ältere
+
+    dritte = await dazu(quelle, {"README.md": "drei\n"}, "Drei")
+    assert await repo.hole_programm(url) == ohne_tag == await repo.kopf(PROGRAMM)
+    await quelle.git("tag", "v0.03", dritte)
+    zehnte = await dazu(quelle, {"README.md": "zehn\n"}, "Zehn")
+    await quelle.git("tag", "-a", "-m", "Zehn", "v0.10", zehnte)
+    await dazu(quelle, {"README.md": "rot\n"}, "Rot")
+    assert await repo.hole_programm(url) == zehnte == await repo.kopf(PROGRAMM)
+
+    await quelle.git("tag", "v9.00", await quelle.aendere(dritte, {"README.md": "daneben\n"}, "Nicht auf main") or "")
+    assert await repo.hole_programm(url) == zehnte
