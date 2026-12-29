@@ -53,6 +53,17 @@ jobs:
       - run: playwright install --with-deps --only-shell chromium
       - name: Weboberfläche im Browser
         run: python -m pytest tests/oberflaeche -p no:cacheprovider
+      # Im Image fehlt Mosquitto, dort wird dieser Test übersprungen
+      - name: RUSH an einem echten Broker
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends mosquitto
+          sudo systemctl disable --now mosquitto || true
+          # AppArmor lässt Mosquitto auf Ubuntu nur /etc/mosquitto lesen, die Einstellungen des Tests liegen in /tmp
+          if [ -f /etc/apparmor.d/mosquitto ]; then
+            echo 'file /tmp/pytest-of-*/** r,' | sudo tee /etc/apparmor.d/local/mosquitto
+            sudo apparmor_parser -r /etc/apparmor.d/mosquitto
+          fi
+          python -m pytest tests/system/test_broker.py -n 3 -p no:cacheprovider
 
   image:
     needs: [code, oberflaeche]
