@@ -305,8 +305,19 @@ def test_lage() -> None:
                 server={"gitea": {"name": "Gitea", "eingerichtet": True}, "github": {"name": "GitHub", "eingerichtet": False}})
     assert [p["titel"] for p in probleme(s)] == [
         "Licht meldet einen Fehler", "wiki ist nicht erreichbar", "RUSH: Neue Version nicht übernommen"]
-    assert probleme(s)[1] == {"titel": "wiki ist nicht erreichbar", "text": "http://wiki/, HTTP 502", "seite": "ueberwachung", "zeit": 5}
+    assert probleme(s)[1] == {"titel": "wiki ist nicht erreichbar", "text": "http://wiki/, HTTP 502", "seite": "ueberwachung", "zeit": 5,
+                              "stufe": "gestört"}
     assert lage(s)["geraet/bad/temperatur"]["zustand"] == "gut" and lage(s)["server/gitea"]["zustand"] == "unklar"
+
+
+def test_warnung_ist_kein_ausfall() -> None:
+    offen = [{"beginn": 5, "ende": None, "grund": ""}]
+    s = zustand(wache=[{"art": "grenzwert", "name": n, "ziel": "", "zustand": z, "alarme": offen}
+                       for n, z in (("truhe", "warnung"), ("akku", "gestört"))],
+                hosts=[{"name": "nas", "zustand": "ok", "stoerungen": [
+                    {"teil": "ram", "stufe": "warnung", "grund": "", "ruhe": ""},
+                    {"teil": "docker", "stufe": "gestört", "grund": "", "ruhe": ""}]}])
+    assert [p["stufe"] for p in probleme(s)] == ["warnung", "gestört", "warnung", "gestört"]
 
 
 def test_ohne_broker_gilt_kein_geraet_als_kaputt() -> None:

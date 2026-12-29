@@ -270,6 +270,29 @@ async def test_hosts_und_container(seite: "Page", rush: Umgebung) -> None:
     assert "web" in rush.api("datei?pfad=skripte/tabellen/dienste.yml")["inhalt"]
 
 
+async def test_uebersicht_trennt_warnungen_von_problemen(seite: "Page") -> None:
+    def eintrag(titel: str, stufe: str) -> dict[str, Any]:
+        return {"titel": titel, "text": "", "seite": "ueberwachung", "zeit": None, "stufe": stufe}
+    liste = [eintrag("truhe: Warnung", "warnung"), eintrag("nas ist nicht erreichbar", "gestört")]
+
+    async def mit_problemen(route: "Route") -> None:
+        antwort = await route.fetch()
+        s = await antwort.json()
+        await route.fulfill(response=antwort, json={**s, "probleme": liste, "mqtt": {**s["mqtt"], "eingerichtet": True}})
+    await seite.route("**/api/status", mit_problemen)
+    await seite.reload()
+    kopf, zeilen = seite.locator(".lage"), seite.locator(".abschnitt", has_text="Das braucht Aufmerksamkeit").get_by_role("listitem")
+    await expect(kopf.get_by_role("heading")).to_have_text("1 Problem, 1 Warnung")
+    await expect(kopf).to_have_class("lage schlecht")
+    await expect(zeilen).to_contain_text(["nas ist nicht erreichbar", "truhe: Warnung"])       # das Schlimmere zuerst
+    await expect(zeilen.nth(0).locator(".z")).to_have_class("z schlecht")
+    await expect(zeilen.nth(1).locator(".z")).to_have_class("z achtung")
+
+    del liste[1]
+    await expect(kopf.get_by_role("heading")).to_have_text("1 Warnung")
+    await expect(kopf).to_have_class("lage achtung")
+
+
 async def test_stack_fuer_den_host_helfer(seite: "Page") -> None:
     await seite.route("**/api/einstellungen", mit_broker)
     await oeffne_einstellung(seite, "Hosts und Container")
